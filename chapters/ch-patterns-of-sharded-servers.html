@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 16: Patterns of sharded servers – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-designing-a-sharded-application.html" />
+  <link rel="next" href="part-io.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-designing-a-sharded-application.html" accesskey="p">Chapter 15: Designing a sharded application</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="part-io.html" accesskey="n">Part IV: I/O</a></span>
+</nav>
+<main>
+<h1 data-number="16" id="ch-patterns-of-sharded-servers"><span
+class="header-section-number">16</span> Patterns of sharded servers</h1>
+<p><a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">Chapter 15</a>
+designed one sharded server, Shoal, step by step. This chapter steps
+back, to the patterns that its design used, which sharded servers use in
+general, and to a few that Shoal didn’t need, but that larger servers,
+such as ScyllaDB and Redpanda, depend on.</p>
+<h2 class="main unnumbered" id="the-patterns-so-far">The patterns so
+far</h2>
+<p><a
+href="ch-talking-between-shards.html#ch-talking-between-shards">Chapter 14</a>
+and <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+met most of the patterns that a sharded server uses, some of them under
+other names. Here they are together. The sections named are <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>’s,
+unless another chapter is named, and “below” means this chapter:</p>
+<table>
+<colgroup>
+<col style="width: 27%" />
+<col style="width: 45%" />
+<col style="width: 27%" />
+</colgroup>
+<thead>
+<tr>
+<th style="text-align: left;">Pattern</th>
+<th style="text-align: left;">The problem it solves</th>
+<th style="text-align: left;">Where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Partitioning</td>
+<td style="text-align: left;">Each piece of data has one owner, which
+keeps it and serves it</td>
+<td style="text-align: left;">“Dividing the data”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Connections on every shard</td>
+<td style="text-align: left;">Every shard shares the work of reading
+requests and writing replies</td>
+<td style="text-align: left;">“Connections on every shard”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Forwarding</td>
+<td style="text-align: left;">A request arrives at one shard, for data
+that another owns</td>
+<td style="text-align: left;">“Forwarding a request”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Batching</td>
+<td style="text-align: left;">One message between shards carries many
+requests</td>
+<td style="text-align: left;">“Many requests in flight”; <a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>,
+“One word at a time, or in batches”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Ordering across shards</td>
+<td style="text-align: left;">A client’s requests go to several shards,
+but are executed and answered in order</td>
+<td style="text-align: left;">“Many requests in flight”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Fan-out</td>
+<td style="text-align: left;">A request on many shards’ data, whose
+results are combined</td>
+<td style="text-align: left;">“Commands on many keys”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Broadcast</td>
+<td style="text-align: left;">Every shard must do something, or know
+something</td>
+<td style="text-align: left;">“Commands on many keys”; “Pub/Sub on every
+shard”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Data that every shard reads</td>
+<td style="text-align: left;">Data that is read on every request, and
+rarely changes</td>
+<td style="text-align: left;">“Pub/Sub on every shard”; below</td>
+</tr>
+<tr>
+<td style="text-align: left;">Control plane on one shard</td>
+<td style="text-align: left;">Decisions about the whole server or
+cluster</td>
+<td style="text-align: left;">Below</td>
+</tr>
+<tr>
+<td style="text-align: left;">Only on shard 0</td>
+<td style="text-align: left;">A limit or count for the whole server</td>
+<td style="text-align: left;">“Limits and stopping”; <a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>,
+“A service with one instance”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Waiting on several shards</td>
+<td style="text-align: left;">One wait for an event on any of several
+shards</td>
+<td style="text-align: left;">“Waiting on several shards”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Limiting calls between shards</td>
+<td style="text-align: left;">One shard floods another with calls</td>
+<td style="text-align: left;"><a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>,
+“Limiting the calls a shard receives”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Hot spots</td>
+<td style="text-align: left;">Load that dividing the data doesn’t
+divide</td>
+<td style="text-align: left;">“Hot spots”</td>
+</tr>
+<tr>
+<td style="text-align: left;">Moving data</td>
+<td style="text-align: left;">A division of the data that must change
+while the server runs</td>
+<td style="text-align: left;">Below</td>
+</tr>
+</tbody>
+</table>
+<p>Within each shard, a server uses patterns of another kind, which
+earlier chapters showed: limiting the work in progress with semaphores
+(<a href="ch-coordination.html#ch-coordination">chapter 10</a>), running
+background work under a gate, and stopping it (<a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>), and
+isolating kinds of work from each other with scheduling groups (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 20</a>).</p>
+<p>The rest of this chapter looks closer at the three patterns that <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+used only in a small way, or not at all, and that larger servers depend
+on.</p>
+<h2 class="main unnumbered" id="data-that-every-shard-reads">Data that
+every shard reads</h2>
+<p>Shoal’s Pub/Sub channel sets (<a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>)
+are one example of data that most sharded servers have: data that every
+shard reads, often on every request, and that changes much less often
+than it’s read. Shoal has a little of it: besides the channel sets, its
+TLS credentials, which <a
+href="ch-networking.html#ch-networking">chapter 17</a> reloads on every
+shard when the certificate changes. ScyllaDB has much more: the schemas
+of its tables, and which nodes of the cluster hold which data. There are
+three places to keep such data, and each suits a different kind of
+it:</p>
+<table>
+<colgroup>
+<col style="width: 23%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+<col style="width: 23%" />
+</colgroup>
+<thead>
+<tr>
+<th style="text-align: left;">Where</th>
+<th style="text-align: left;">Reading it</th>
+<th style="text-align: left;">Changing it</th>
+<th style="text-align: left;">Memory</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Only on shard 0</td>
+<td style="text-align: left;">A hop to shard 0, except on shard 0</td>
+<td style="text-align: left;">One write, on shard 0</td>
+<td style="text-align: left;">One copy</td>
+</tr>
+<tr>
+<td style="text-align: left;">A copy on every shard</td>
+<td style="text-align: left;">Free: the shard’s own copy</td>
+<td style="text-align: left;">Every shard must be told</td>
+<td style="text-align: left;">A copy per shard</td>
+</tr>
+<tr>
+<td style="text-align: left;">One shared immutable version</td>
+<td style="text-align: left;">Free: any shard reads it</td>
+<td style="text-align: left;">A new version, handed to every shard</td>
+<td style="text-align: left;">One copy</td>
+</tr>
+</tbody>
+</table>
+<p>Only on shard 0, the design of Shoal’s <code>--maxclients</code>,
+suits data that changes about as often as it’s read, or is read rarely.
+A copy on every shard suits small data that is read often. Its memory is
+multiplied by the number of shards, which a server with a hundred shards
+notices.</p>
+<p>Pub/Sub’s channel sets could have been kept only on shard 0. But then
+a <code>PUBLISH</code> on any other shard would first make a hop to
+shard 0, to ask for the set, before the hops to the subscribers’ shards.
+With a copy on every shard, <code>PUBLISH</code> makes no such hop, and
+the price is paid when a set changes, since every copy must change. A
+set changes only when a shard gets its first subscriber to a channel, or
+loses its last, which in the usual uses of Pub/Sub, such as chat rooms
+and notifications, is rare: subscribers stay for a long time, and
+receive many messages. Shoal is built for these uses. (Exercise 2 of <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+asks when shard 0’s copy would be better.)</p>
+<p>Copies stay correct under three rules, which Pub/Sub followed. Each
+change is decided by one shard, which tells all the others. While a
+change is on its way, some shards know it and others don’t, so every
+reader must be correct with either version, or the shard that made the
+change must wait until every shard knows it before it acts on the
+change, as <code>SUBSCRIBE</code> waits before it confirms. And one
+shard’s changes must reach every shard in the order in which they were
+made, which Pub/Sub ensures by telling one change at a time.</p>
+<p>Pub/Sub changes its copies in place, which is enough for it: a
+<code>PUBLISH</code> reads its shard’s copy once, and doesn’t wait in
+between. But code that reads such data, waits, and reads it again, may
+need to find the same version, and then the data shouldn’t change in
+place at all. Each version of it is an immutable object, held by an
+<code>lw_shared_ptr&lt;const T&gt;</code> (<a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>). A
+reader copies the pointer when it starts, and keeps it until it’s done,
+so it sees one version throughout, however long it waits. A change
+builds a new version, often by copying the current one and changing the
+copy, and then replaces the pointer that new readers copy. Readers that
+started earlier keep the old version, which is destroyed when the last
+of them lets go of it.</p>
+<p>That’s also the third place to keep the data. A version that never
+changes can be read by any number of shards simultaneously, so it
+doesn’t need a copy on every shard. The shard that builds a version
+hands each shard a <code>foreign_ptr</code> to it, made with
+<code>foreign_ptr::copy()</code> (<a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>), which
+makes sure that it’s destroyed on the shard that allocated it. This
+saves memory, at the price of reading memory that another shard
+allocated, which on a large server may be on another NUMA node, and
+slower to reach.</p>
+<p>ScyllaDB and Redpanda use all of these, on data much larger than
+Shoal’s, as the next sections show.</p>
+<h2 class="unnumbered" id="a-control-plane-on-one-shard">A control plane
+on one shard</h2>
+<p>Where do the changes to such data come from? In Shoal’s Pub/Sub, any
+shard makes them, for its own subscribers. But data that describes the
+whole server, or the whole cluster, is usually changed in one place: one
+shard, usually shard 0, decides every change, and the other shards only
+receive the results. This splits the server into a <em>control
+plane</em>, which decides how the server is set up, and a <em>data
+plane</em>, which serves the requests, on every shard. ScyllaDB’s group
+0, the Raft group through which a cluster’s nodes agree on its schemas
+and its topology, runs on shard 0 of each node, and so does Redpanda’s
+controller, which manages its topics. Changes are rare, and need care,
+such as agreement with the other nodes, so it’s simpler to make them in
+one place, while the requests, which are many, are served on every
+shard, from its own copy.</p>
+<h2 class="unnumbered"
+id="data-that-every-shard-reads-in-large-servers">Data that every shard
+reads, in large servers</h2>
+<p>ScyllaDB and Redpanda have much more data that every shard reads than
+Shoal has; their live configuration (<a
+href="ch-lessons-from-large-code-bases.html#ch-lessons-from-large-code-bases">chapter 36</a>)
+is only one example. In ScyllaDB, the largest are the schemas of the
+tables, and the <em>token metadata</em>, which says which nodes of the
+cluster hold which data. In Redpanda, they’re the cluster’s topics, its
+members, and the leaders of its partitions. Every request reads some of
+it, on whatever shard the request runs. Both projects keep it the way
+Shoal does: only one shard, the control plane’s, decides on a change,
+and every shard reads its own copy. But they need three things that
+Shoal’s channel sets don’t.</p>
+<p>The first is that a request must see one version of the data, from
+its start to its end. A write that reads the token metadata once to
+choose its replicas, waits, and reads it again to count their replies,
+must not see a different version the second time. So ScyllaDB uses the
+immutable versions above, and never changes a version in place. A
+version is held by a <code>token_metadata_ptr</code>, an
+<code>lw_shared_ptr&lt;const token_metadata&gt;</code>, and a request
+keeps the pointer for as long as it runs. A change makes a new version,
+and points the shard to it, while the old version lives until the last
+request that holds it ends. ScyllaDB can then wait for that: before it
+goes on to the next step of a change to the cluster, it waits, on every
+shard of every node, until no request uses an older version.</p>
+<p>The second is that every shard must switch to the new version, or
+none. Making a shard’s copy allocates memory, and may fail; if one shard
+failed after the others had switched, the shards would disagree. So
+ScyllaDB’s <code>replicate_to_all_cores()</code> works in two steps.
+First, every shard makes its copy of the new version, and switches to
+nothing yet; this step may fail. Then every shard switches, which only
+replaces a pointer, and can’t fail. Schemas change shard by shard too,
+and a schema that a request carries to another shard, in a
+<code>global_schema_ptr</code>, waits there until that shard has the
+schema itself.</p>
+<p>The third is memory. A copy on every shard multiplies the data’s
+memory by the number of shards, which on a large server is over a
+hundred. ScyllaDB’s <em>tablet map</em>, which says where each piece of
+each table is, grows with the number of tables, so since 2023, ScyllaDB
+keeps one copy of it, which all the shards share. Each shard’s token
+metadata holds a
+<code>foreign_ptr&lt;lw_shared_ptr&lt;const tablet_map&gt;&gt;</code> to
+it. Sharing is safe because the map never changes: a change makes a new
+map, copied from the old one, and replaces the pointer. And the
+<code>foreign_ptr</code> frees the map on the shard that allocated it
+(<a href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>). The
+price is reading memory that another shard allocated, which may be on
+another NUMA node, and slower to reach. A comment in ScyllaDB’s code,
+about another structure that it copies to every shard, suggests the
+middle way: one copy for each NUMA node.</p>
+<p>Redpanda keeps its copies the same in another way: it copies the
+changes, not the data. Its controller, on shard 0, is a Raft state
+machine. Every command that it applies, such as creating a topic, it
+applies on every shard, to that shard’s copy of the topic table, and
+then it checks that every shard got the same result. The copies stay the
+same as long as applying a command is deterministic, without the cost of
+copying data between shards, at the cost of doing the same work on every
+shard.</p>
+<h2 class="unnumbered" id="data-that-moves-between-shards">Data that
+moves between shards</h2>
+<p>Shoal’s hash never changes, so a key stays on its shard for as long
+as the server runs. That’s simple: every shard computes any key’s owner
+by itself, and a request always finds its key where it was. But a fixed
+division can’t adapt: a shard that happens to hold more data, or more
+popular data, than the others, stays busier than they are.</p>
+<p>ScyllaDB and Redpanda divide their data into larger pieces, and keep
+a map of which shard holds each piece: ScyllaDB’s <em>tablets</em>, each
+a range of a table’s rows, and Redpanda’s partitions. The map is data
+that every shard reads, and because it’s a map, and not a fixed
+function, they can change it, and move a piece from one shard to another
+while the server runs. ScyllaDB has moved tablets between the shards of
+a node, to balance their load, since 2024, and Redpanda moves partitions
+between cores, continuously if its
+<code>core_balancing_continuous</code> setting asks for it.</p>
+<p>Moving a piece without stopping its requests takes a careful sequence
+of steps. ScyllaDB’s, for a tablet, are these. First, writes go to both
+the old shard and the new one, while reads still go to the old one. Then
+the tablet’s data is copied to the new shard. Then reads go to the new
+shard, and only then do writes stop going to the old one, which drops
+its copy. Each step is a new version of the tablet map, and before the
+next step, ScyllaDB waits until no request still uses an older version,
+so that no request misses a write, or reads from a shard that doesn’t
+have the data yet. Moving data doesn’t help with one hot key, though: as
+<a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>’s
+“Hot spots” said, no division of the data can divide the requests of one
+key.</p>
+<h2 class="unnumbered" id="exercises-15">Exercises</h2>
+<ol type="1">
+<li><p>Shoal’s TLS credentials (<a
+href="ch-networking.html#ch-networking">chapter 17</a>) are data that
+every shard reads, and that changes rarely, when the certificate is
+renewed. Which of the three places of “Data that every shard reads” does
+Shoal keep them in? Why not in one immutable version that all the shards
+share?</p></li>
+<li><p>Shoal’s <code>--maxclients</code> count is kept only on shard 0
+(<a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>,
+“Limits and stopping”). Could it be kept in a copy on every shard
+instead, under the three rules that keep copies correct? What would
+admitting a connection cost then, and what could go wrong?</p></li>
+<li><p>In the steps that move a tablet from one shard to another, in
+“Data that moves between shards”, what would go wrong if reads moved to
+the new shard before the data was copied? And if writes stopped going to
+the old shard before reads moved to the new one?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-designing-a-sharded-application.html">Chapter 15: Designing a sharded application</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="part-io.html">Part IV: I/O</a></span>
+</nav>
+</body>
+</html>
