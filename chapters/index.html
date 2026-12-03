@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Asynchronous Programming with Seastar</title>
+  <link rel="next" href="preface.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"></span>
+<span class="pagenav-contents"></span>
+<span class="pagenav-next"><a href="preface.html" accesskey="n">Preface</a></span>
+</nav>
+<main>
+<header id="title-block-header">
+<h1 class="title">Asynchronous Programming with Seastar</h1>
+<p class="subtitle">Draft</p>
+<p class="author">Edited by Nadav Har’El</p>
+<p class="date">December 2026</p>
+</header>
+<p class="title-art"><img src="cover-art.svg" alt="A shoal of fish in the shape of a sea star"></p>
+<section class="copyright">
+<p>Copyright © 2026 ScyllaDB.</p>
+<p>This book, including its example programs, is licensed under the
+Apache License, Version 2.0, the same license as Seastar itself. You may
+obtain a copy of the License at <a
+href="https://www.apache.org/licenses/LICENSE-2.0"
+class="uri">https://www.apache.org/licenses/LICENSE-2.0</a>. Unless
+required by applicable law or agreed to in writing, the book is
+distributed on an “as is” basis, without warranties or conditions of any
+kind, either express or implied.</p>
+<p>The book’s code was tested with Seastar commit aefd8aa0e, of December
+2, 2026, at API level 10, built with GCC 16.2.1 and with Clang 22.1.8,
+each in C++23 and in C++26, on Fedora 44. Shoal’s tests also ran against
+Valkey 9.0.6.</p>
+<p>Redis, Valkey, ScyllaDB, Redpanda, Apache Cassandra, Apache Kafka,
+Linux, Intel, NVMe, GitHub, Fedora, Ubuntu, Docker, Java, Python and
+Amazon DynamoDB, and the other names of products and companies in this
+book, may be trademarks of their respective owners. They are used only
+to name the products, and their use doesn’t imply any endorsement.</p>
+<p>This book was written by Claude Opus 5.5, an AI model made by
+Anthropic, under the guidance of its editor, Nadav Har’El. The Colophon
+tells how.</p>
+</section>
+
+<nav id="TOC" role="doc-toc">
+<h2 id="toc-title">Contents</h2>
+<ul>
+<li><a href="preface.html#preface" id="toc-preface">Preface</a></li>
+<li><a href="part-introduction.html#part-introduction"
+id="toc-part-introduction"><span class="part-number">Part I</span>
+Getting to know Seastar</a></li>
+<li><a href="ch-case-for-seastar.html#ch-case-for-seastar"
+id="toc-ch-case-for-seastar"><span class="toc-section-number">1</span>
+The case for Seastar</a>
+<ul>
+<li><a href="ch-case-for-seastar.html#the-machine-has-changed"
+id="toc-the-machine-has-changed">The machine has changed</a></li>
+<li><a href="ch-case-for-seastar.html#what-sharing-costs"
+id="toc-what-sharing-costs">What sharing costs</a></li>
+<li><a href="ch-case-for-seastar.html#how-server-applications-evolved"
+id="toc-how-server-applications-evolved">How server applications
+evolved</a></li>
+<li><a href="ch-case-for-seastar.html#what-seastar-gives-you"
+id="toc-what-seastar-gives-you">What Seastar gives you</a></li>
+<li><a
+href="ch-case-for-seastar.html#seastar-and-other-asynchronous-frameworks"
+id="toc-seastar-and-other-asynchronous-frameworks">Seastar and other
+asynchronous frameworks</a></li>
+<li><a href="ch-case-for-seastar.html#why-c" id="toc-why-c">Why
+C++</a></li>
+<li><a href="ch-case-for-seastar.html#what-seastar-asks-in-return"
+id="toc-what-seastar-asks-in-return">What Seastar asks in
+return</a></li>
+<li><a href="ch-case-for-seastar.html#a-brief-history"
+id="toc-a-brief-history">A brief history</a></li>
+<li><a href="ch-case-for-seastar.html#the-license"
+id="toc-the-license">The license</a></li>
+<li><a href="ch-case-for-seastar.html#what-people-have-built"
+id="toc-what-people-have-built">What people have built</a></li>
+<li><a href="ch-case-for-seastar.html#meet-shoal"
+id="toc-meet-shoal">Meet Shoal</a></li>
+<li><a href="ch-case-for-seastar.html#exercises"
+id="toc-exercises">Exercises</a></li>
+</ul></li>
+<li><a href="ch-tutorial-introduction.html#ch-tutorial-introduction"
+id="toc-ch-tutorial-introduction"><span
+class="toc-section-number">2</span> A tutorial introduction</a>
+<ul>
+<li><a href="ch-tutorial-introduction.html#hello-world"
+id="toc-hello-world">Hello, world</a></li>
+<li><a href="ch-tutorial-introduction.html#every-core-says-hello"
+id="toc-every-core-says-hello">Every core says hello</a></li>
+<li><a href="ch-tutorial-introduction.html#waiting-without-blocking"
+id="toc-waiting-without-blocking">Waiting without blocking</a></li>
+<li><a href="ch-tutorial-introduction.html#an-echo-server"
+id="toc-an-echo-server">An echo server</a></li>
+<li><a href="ch-tutorial-introduction.html#using-every-core"
+id="toc-using-every-core">Using every core</a></li>
+<li><a href="ch-tutorial-introduction.html#measuring-it"
+id="toc-measuring-it">Measuring it</a></li>
+<li><a href="ch-tutorial-introduction.html#what-we-skipped"
+id="toc-what-we-skipped">What we skipped</a></li>
+<li><a href="ch-tutorial-introduction.html#exercises-1"
+id="toc-exercises-1">Exercises</a></li>
+</ul></li>
+<li><a href="ch-getting-started.html#ch-getting-started"
+id="toc-ch-getting-started"><span class="toc-section-number">3</span>
+Getting started</a>
+<ul>
+<li><a href="ch-getting-started.html#getting-seastar"
+id="toc-getting-seastar">Getting Seastar</a></li>
+<li><a href="ch-getting-started.html#building-seastar"
+id="toc-building-seastar">Building Seastar</a></li>
+<li><a href="ch-getting-started.html#building-your-own-program"
+id="toc-building-your-own-program">Building your own program</a></li>
+<li><a href="ch-getting-started.html#the-c-this-book-assumes"
+id="toc-the-c-this-book-assumes">The C++ this book assumes</a></li>
+<li><a href="ch-getting-started.html#shoal-version-0"
+id="toc-shoal-version-0">Shoal, version 0</a></li>
+<li><a href="ch-getting-started.html#getting-help-and-helping"
+id="toc-getting-help-and-helping">Getting help, and helping</a></li>
+<li><a href="ch-getting-started.html#exercises-2"
+id="toc-exercises-2">Exercises</a></li>
+</ul></li>
+<li><a href="part-one-shard.html#part-one-shard"
+id="toc-part-one-shard"><span class="part-number">Part II</span> One
+core</a></li>
+<li><a href="ch-coroutines.html#ch-coroutines"
+id="toc-ch-coroutines"><span class="toc-section-number">4</span>
+Coroutines</a>
+<ul>
+<li><a href="ch-coroutines.html#futures"
+id="toc-futures">Futures</a></li>
+<li><a href="ch-coroutines.html#coroutines"
+id="toc-coroutines">Coroutines</a></li>
+<li><a href="ch-coroutines.html#errors" id="toc-errors">Errors</a></li>
+<li><a href="ch-coroutines.html#reading-and-writing"
+id="toc-reading-and-writing">Reading and writing</a></li>
+<li><a href="ch-coroutines.html#shoal-version-1"
+id="toc-shoal-version-1">Shoal, version 1</a></li>
+<li><a href="ch-coroutines.html#trying-it-out"
+id="toc-trying-it-out">Trying it out</a></li>
+<li><a href="ch-coroutines.html#exercises-3"
+id="toc-exercises-3">Exercises</a></li>
+</ul></li>
+<li><a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code"
+id="toc-ch-how-seastar-runs-your-code"><span
+class="toc-section-number">5</span> How Seastar runs your code</a>
+<ul>
+<li><a href="ch-how-seastar-runs-your-code.html#the-reactor"
+id="toc-the-reactor">The reactor</a></li>
+<li><a
+href="ch-how-seastar-runs-your-code.html#when-a-coroutine-gives-up-the-cpu"
+id="toc-when-a-coroutine-gives-up-the-cpu">When a coroutine gives up the
+CPU</a></li>
+<li><a href="ch-how-seastar-runs-your-code.html#stalls"
+id="toc-stalls">Stalls</a></li>
+<li><a
+href="ch-how-seastar-runs-your-code.html#one-thread-many-coroutines"
+id="toc-one-thread-many-coroutines">One thread, many coroutines</a></li>
+<li><a href="ch-how-seastar-runs-your-code.html#shoal-version-2"
+id="toc-shoal-version-2">Shoal, version 2</a></li>
+<li><a
+href="ch-how-seastar-runs-your-code.html#how-the-reactor-talks-to-the-kernel"
+id="toc-how-the-reactor-talks-to-the-kernel">How the reactor talks to
+the kernel</a></li>
+<li><a href="ch-how-seastar-runs-your-code.html#exercises-4"
+id="toc-exercises-4">Exercises</a></li>
+</ul></li>
+<li><a href="ch-futures-and-promises.html#ch-futures-and-promises"
+id="toc-ch-futures-and-promises"><span
+class="toc-section-number">6</span> Futures and promises</a>
+<ul>
+<li><a href="ch-futures-and-promises.html#a-future-up-close"
+id="toc-a-future-up-close">A future, up close</a></li>
+<li><a href="ch-futures-and-promises.html#futures-without-coroutines"
+id="toc-futures-without-coroutines">Futures without coroutines</a></li>
+<li><a href="ch-futures-and-promises.html#promises"
+id="toc-promises">Promises</a></li>
+<li><a href="ch-futures-and-promises.html#many-waiters"
+id="toc-many-waiters">Many waiters</a></li>
+<li><a href="ch-futures-and-promises.html#futures-that-nobody-waits-for"
+id="toc-futures-that-nobody-waits-for">Futures that nobody waits
+for</a></li>
+<li><a href="ch-futures-and-promises.html#what-futures-cost"
+id="toc-what-futures-cost">What futures cost</a></li>
+<li><a href="ch-futures-and-promises.html#shoal-version-3"
+id="toc-shoal-version-3">Shoal, version 3</a></li>
+<li><a href="ch-futures-and-promises.html#exercises-5"
+id="toc-exercises-5">Exercises</a></li>
+</ul></li>
+<li><a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard"
+id="toc-ch-concurrency-within-a-shard"><span
+class="toc-section-number">7</span> Concurrency within a shard</a>
+<ul>
+<li><a href="ch-concurrency-within-a-shard.html#fibers"
+id="toc-fibers">Fibers</a></li>
+<li><a href="ch-concurrency-within-a-shard.html#work-in-the-background"
+id="toc-work-in-the-background">Work in the background</a></li>
+<li><a
+href="ch-concurrency-within-a-shard.html#many-operations-concurrently"
+id="toc-many-operations-concurrently">Many operations
+concurrently</a></li>
+<li><a href="ch-concurrency-within-a-shard.html#shoal-version-4"
+id="toc-shoal-version-4">Shoal, version 4</a></li>
+<li><a href="ch-concurrency-within-a-shard.html#exercises-6"
+id="toc-exercises-6">Exercises</a></li>
+</ul></li>
+<li><a href="ch-object-lifetime.html#ch-object-lifetime"
+id="toc-ch-object-lifetime"><span class="toc-section-number">8</span>
+Object lifetime in asynchronous code</a>
+<ul>
+<li><a
+href="ch-object-lifetime.html#what-a-coroutine-keeps-and-what-it-doesnt"
+id="toc-what-a-coroutine-keeps-and-what-it-doesnt">What a coroutine
+keeps, and what it doesn’t</a></li>
+<li><a
+href="ch-object-lifetime.html#passing-objects-to-asynchronous-functions"
+id="toc-passing-objects-to-asynchronous-functions">Passing objects to
+asynchronous functions</a></li>
+<li><a href="ch-object-lifetime.html#sharing-ownership"
+id="toc-sharing-ownership">Sharing ownership</a></li>
+<li><a href="ch-object-lifetime.html#this-in-member-coroutines"
+id="toc-this-in-member-coroutines"><code>this</code> in member
+coroutines</a></li>
+<li><a href="ch-object-lifetime.html#lambda-coroutines"
+id="toc-lambda-coroutines">Lambda coroutines</a></li>
+<li><a
+href="ch-object-lifetime.html#constructors-and-destructors-cant-wait"
+id="toc-constructors-and-destructors-cant-wait">Constructors and
+destructors can’t wait</a></li>
+<li><a href="ch-object-lifetime.html#finding-lifetime-bugs"
+id="toc-finding-lifetime-bugs">Finding lifetime bugs</a></li>
+<li><a href="ch-object-lifetime.html#exercises-7"
+id="toc-exercises-7">Exercises</a></li>
+</ul></li>
+<li><a href="ch-time.html#ch-time" id="toc-ch-time"><span
+class="toc-section-number">9</span> Time</a>
+<ul>
+<li><a href="ch-time.html#clocks" id="toc-clocks">Clocks</a></li>
+<li><a href="ch-time.html#timers" id="toc-timers">Timers</a></li>
+<li><a href="ch-time.html#shoal-version-5-keys-that-expire"
+id="toc-shoal-version-5-keys-that-expire">Shoal, version 5: keys that
+expire</a></li>
+<li><a href="ch-time.html#timeouts" id="toc-timeouts">Timeouts</a></li>
+<li><a href="ch-time.html#abort-sources" id="toc-abort-sources">Abort
+sources</a></li>
+<li><a href="ch-time.html#testing-code-that-waits"
+id="toc-testing-code-that-waits">Testing code that waits</a></li>
+<li><a href="ch-time.html#exercises-8"
+id="toc-exercises-8">Exercises</a></li>
+</ul></li>
+<li><a href="ch-coordination.html#ch-coordination"
+id="toc-ch-coordination"><span class="toc-section-number">10</span>
+Coordination</a>
+<ul>
+<li><a href="ch-coordination.html#why-a-shard-still-needs-coordination"
+id="toc-why-a-shard-still-needs-coordination">Why a shard still needs
+coordination</a></li>
+<li><a href="ch-coordination.html#semaphores"
+id="toc-semaphores">Semaphores</a></li>
+<li><a href="ch-coordination.html#condition-variables"
+id="toc-condition-variables">Condition variables</a></li>
+<li><a href="ch-coordination.html#read-write-locks"
+id="toc-read-write-locks">Read-write locks</a></li>
+<li><a href="ch-coordination.html#gates" id="toc-gates">Gates</a></li>
+<li><a href="ch-coordination.html#queues"
+id="toc-queues">Queues</a></li>
+<li><a href="ch-coordination.html#shoal-version-6"
+id="toc-shoal-version-6">Shoal, version 6</a></li>
+<li><a href="ch-coordination.html#exercises-9"
+id="toc-exercises-9">Exercises</a></li>
+</ul></li>
+<li><a href="ch-errors.html#ch-errors" id="toc-ch-errors"><span
+class="toc-section-number">11</span> Errors</a>
+<ul>
+<li><a href="ch-errors.html#seastars-exceptions"
+id="toc-seastars-exceptions">Seastar’s exceptions</a></li>
+<li><a href="ch-errors.html#printing-an-exception"
+id="toc-printing-an-exception">Printing an exception</a></li>
+<li><a href="ch-errors.html#exceptions-under-overload"
+id="toc-exceptions-under-overload">Exceptions under overload</a></li>
+<li><a href="ch-errors.html#exceptions-with-backtraces"
+id="toc-exceptions-with-backtraces">Exceptions with backtraces</a></li>
+<li><a href="ch-errors.html#internal-errors"
+id="toc-internal-errors">Internal errors</a></li>
+<li><a href="ch-errors.html#exercises-10"
+id="toc-exercises-10">Exercises</a></li>
+</ul></li>
+<li><a href="ch-clean-shutdown.html#ch-clean-shutdown"
+id="toc-ch-clean-shutdown"><span class="toc-section-number">12</span>
+Clean shutdown</a>
+<ul>
+<li><a href="ch-clean-shutdown.html#signals"
+id="toc-signals">Signals</a></li>
+<li><a href="ch-clean-shutdown.html#asking-and-waiting"
+id="toc-asking-and-waiting">Asking and waiting</a></li>
+<li><a href="ch-clean-shutdown.html#shoal-version-7"
+id="toc-shoal-version-7">Shoal, version 7</a></li>
+<li><a href="ch-clean-shutdown.html#objects-you-must-close"
+id="toc-objects-you-must-close">Objects you must close</a></li>
+<li><a href="ch-clean-shutdown.html#why-not-just-exit"
+id="toc-why-not-just-exit">Why not just exit?</a></li>
+<li><a href="ch-clean-shutdown.html#shutdown-in-large-programs"
+id="toc-shutdown-in-large-programs">Shutdown in large programs</a></li>
+<li><a href="ch-clean-shutdown.html#exercises-11"
+id="toc-exercises-11">Exercises</a></li>
+</ul></li>
+<li><a href="part-many-cores.html#part-many-cores"
+id="toc-part-many-cores"><span class="part-number">Part III</span> Many
+cores</a></li>
+<li><a href="ch-shared-nothing.html#ch-shared-nothing"
+id="toc-ch-shared-nothing"><span class="toc-section-number">13</span>
+Shared nothing</a>
+<ul>
+<li><a href="ch-shared-nothing.html#what-a-shard-owns"
+id="toc-what-a-shard-owns">What a shard owns</a></li>
+<li><a href="ch-shared-nothing.html#sharing-anyway"
+id="toc-sharing-anyway">Sharing anyway</a></li>
+<li><a href="ch-shared-nothing.html#handing-an-object-to-another-shard"
+id="toc-handing-an-object-to-another-shard">Handing an object to another
+shard</a></li>
+<li><a href="ch-shared-nothing.html#exercises-12"
+id="toc-exercises-12">Exercises</a></li>
+</ul></li>
+<li><a href="ch-talking-between-shards.html#ch-talking-between-shards"
+id="toc-ch-talking-between-shards"><span
+class="toc-section-number">14</span> Talking between shards</a>
+<ul>
+<li><a
+href="ch-talking-between-shards.html#sending-work-to-another-shard"
+id="toc-sending-work-to-another-shard">Sending work to another
+shard</a></li>
+<li><a href="ch-talking-between-shards.html#sharded-services"
+id="toc-sharded-services">Sharded services</a></li>
+<li><a
+href="ch-talking-between-shards.html#limiting-the-calls-a-shard-receives"
+id="toc-limiting-the-calls-a-shard-receives">Limiting the calls a shard
+receives</a></li>
+<li><a href="ch-talking-between-shards.html#exercises-13"
+id="toc-exercises-13">Exercises</a></li>
+</ul></li>
+<li><a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application"
+id="toc-ch-designing-a-sharded-application"><span
+class="toc-section-number">15</span> Designing a sharded application</a>
+<ul>
+<li><a href="ch-designing-a-sharded-application.html#dividing-the-data"
+id="toc-dividing-the-data">Dividing the data</a></li>
+<li><a
+href="ch-designing-a-sharded-application.html#connections-on-every-shard"
+id="toc-connections-on-every-shard">Connections on every shard</a></li>
+<li><a
+href="ch-designing-a-sharded-application.html#forwarding-a-request"
+id="toc-forwarding-a-request">Forwarding a request</a></li>
+<li><a
+href="ch-designing-a-sharded-application.html#many-requests-in-flight"
+id="toc-many-requests-in-flight">Many requests in flight</a></li>
+<li><a
+href="ch-designing-a-sharded-application.html#commands-on-many-keys"
+id="toc-commands-on-many-keys">Commands on many keys</a></li>
+<li><a
+href="ch-designing-a-sharded-application.html#pubsub-on-every-shard"
+id="toc-pubsub-on-every-shard">Pub/Sub on every shard</a></li>
+<li><a
+href="ch-designing-a-sharded-application.html#waiting-on-several-shards"
+id="toc-waiting-on-several-shards">Waiting on several shards</a></li>
+<li><a
+href="ch-designing-a-sharded-application.html#limits-and-stopping"
+id="toc-limits-and-stopping">Limits and stopping</a></li>
+<li><a href="ch-designing-a-sharded-application.html#did-it-pay-off"
+id="toc-did-it-pay-off">Did it pay off?</a></li>
+<li><a href="ch-designing-a-sharded-application.html#hot-spots"
+id="toc-hot-spots">Hot spots</a></li>
+<li><a href="ch-designing-a-sharded-application.html#exercises-14"
+id="toc-exercises-14">Exercises</a></li>
+</ul></li>
+<li><a href="part-io.html#part-io" id="toc-part-io"><span
+class="part-number">Part IV</span> I/O</a></li>
+<li><a href="ch-networking.html#ch-networking"
+id="toc-ch-networking"><span class="toc-section-number">16</span>
+Networking in depth</a>
+<ul>
+<li><a href="ch-networking.html#where-connections-come-from"
+id="toc-where-connections-come-from">Where connections come
+from</a></li>
+<li><a href="ch-networking.html#giving-up-on-a-connection"
+id="toc-giving-up-on-a-connection">Giving up on a connection</a></li>
+<li><a href="ch-networking.html#socket-options"
+id="toc-socket-options">Socket options</a></li>
+<li><a href="ch-networking.html#addresses-and-names"
+id="toc-addresses-and-names">Addresses and names</a></li>
+<li><a href="ch-networking.html#reading-a-protocol-from-a-stream"
+id="toc-reading-a-protocol-from-a-stream">Reading a protocol from a
+stream</a></li>
+<li><a href="ch-networking.html#zero-copy-writes-of-large-replies"
+id="toc-zero-copy-writes-of-large-replies">Zero-copy writes of large
+replies</a></li>
+<li><a href="ch-networking.html#clients-that-send-faster-than-we-answer"
+id="toc-clients-that-send-faster-than-we-answer">Clients that send
+faster than we answer</a></li>
+<li><a href="ch-networking.html#your-own-data-source-and-sink"
+id="toc-your-own-data-source-and-sink">Your own data source and
+sink</a></li>
+<li><a href="ch-networking.html#tls" id="toc-tls">TLS</a></li>
+<li><a href="ch-networking.html#udp" id="toc-udp">UDP</a></li>
+<li><a href="ch-networking.html#seastars-tcpip-stack-over-dpdk"
+id="toc-seastars-tcpip-stack-over-dpdk">Seastar’s TCP/IP stack over
+DPDK</a></li>
+<li><a href="ch-networking.html#exercises-15"
+id="toc-exercises-15">Exercises</a></li>
+</ul></li>
+<li><a href="ch-files-and-storage.html#ch-files-and-storage"
+id="toc-ch-files-and-storage"><span class="toc-section-number">17</span>
+Files and storage</a>
+<ul>
+<li><a href="ch-files-and-storage.html#direct-io"
+id="toc-direct-io">Direct I/O</a></li>
+<li><a href="ch-files-and-storage.html#random-access-reads"
+id="toc-random-access-reads">Random-access reads</a></li>
+<li><a href="ch-files-and-storage.html#writing-and-making-it-last"
+id="toc-writing-and-making-it-last">Writing, and making it last</a></li>
+<li><a href="ch-files-and-storage.html#file-systems"
+id="toc-file-systems">File systems</a></li>
+<li><a href="ch-files-and-storage.html#the-system-call-thread"
+id="toc-the-system-call-thread">The system-call thread</a></li>
+<li><a href="ch-files-and-storage.html#file-streams"
+id="toc-file-streams">File streams</a></li>
+<li><a href="ch-files-and-storage.html#shoal-version-10"
+id="toc-shoal-version-10">Shoal, version 10</a></li>
+<li><a href="ch-files-and-storage.html#your-own-file"
+id="toc-your-own-file">Your own file</a></li>
+<li><a href="ch-files-and-storage.html#exercises-16"
+id="toc-exercises-16">Exercises</a></li>
+</ul></li>
+<li><a href="ch-io-scheduler.html#ch-io-scheduler"
+id="toc-ch-io-scheduler"><span class="toc-section-number">18</span> The
+I/O scheduler</a>
+<ul>
+<li><a
+href="ch-io-scheduler.html#what-seastar-needs-to-know-about-the-disk"
+id="toc-what-seastar-needs-to-know-about-the-disk">What Seastar needs to
+know about the disk</a></li>
+<li><a href="ch-io-scheduler.html#measuring-the-disk"
+id="toc-measuring-the-disk">Measuring the disk</a></li>
+<li><a href="ch-io-scheduler.html#how-the-scheduler-decides"
+id="toc-how-the-scheduler-decides">How the scheduler decides</a></li>
+<li><a href="ch-io-scheduler.html#reads-and-writes-together"
+id="toc-reads-and-writes-together">Reads and writes, together</a></li>
+<li><a href="ch-io-scheduler.html#capping-a-groups-bandwidth"
+id="toc-capping-a-groups-bandwidth">Capping a group’s bandwidth</a></li>
+<li><a href="ch-io-scheduler.html#cancelling-io"
+id="toc-cancelling-io">Cancelling I/O</a></li>
+<li><a href="ch-io-scheduler.html#watching-the-scheduler"
+id="toc-watching-the-scheduler">Watching the scheduler</a></li>
+<li><a href="ch-io-scheduler.html#exercises-17"
+id="toc-exercises-17">Exercises</a></li>
+</ul></li>
+<li><a href="part-performance.html#part-performance"
+id="toc-part-performance"><span class="part-number">Part V</span>
+Isolation and performance</a></li>
+<li><a href="ch-scheduling-groups.html#ch-scheduling-groups"
+id="toc-ch-scheduling-groups"><span class="toc-section-number">19</span>
+Scheduling groups</a>
+<ul>
+<li><a href="ch-scheduling-groups.html#one-queue" id="toc-one-queue">One
+queue</a></li>
+<li><a href="ch-scheduling-groups.html#groups-and-shares"
+id="toc-groups-and-shares">Groups and shares</a></li>
+<li><a href="ch-scheduling-groups.html#which-group-runs-your-code"
+id="toc-which-group-runs-your-code">Which group runs your code</a></li>
+<li><a href="ch-scheduling-groups.html#shoal-version-11"
+id="toc-shoal-version-11">Shoal, version 11</a></li>
+<li><a href="ch-scheduling-groups.html#shares-that-change"
+id="toc-shares-that-change">Shares that change</a></li>
+<li><a href="ch-scheduling-groups.html#groups-of-groups"
+id="toc-groups-of-groups">Groups of groups</a></li>
+<li><a href="ch-scheduling-groups.html#data-for-each-group"
+id="toc-data-for-each-group">Data for each group</a></li>
+<li><a href="ch-scheduling-groups.html#execution-stages"
+id="toc-execution-stages">Execution stages</a></li>
+<li><a href="ch-scheduling-groups.html#watching-the-scheduler-1"
+id="toc-watching-the-scheduler-1">Watching the scheduler</a></li>
+<li><a href="ch-scheduling-groups.html#exercises-18"
+id="toc-exercises-18">Exercises</a></li>
+</ul></li>
+<li><a href="ch-memory.html#ch-memory" id="toc-ch-memory"><span
+class="toc-section-number">20</span> Memory</a>
+<ul>
+<li><a href="ch-memory.html#a-shards-memory" id="toc-a-shards-memory">A
+shard’s memory</a></li>
+<li><a href="ch-memory.html#small-allocations"
+id="toc-small-allocations">Small allocations</a></li>
+<li><a href="ch-memory.html#large-allocations"
+id="toc-large-allocations">Large allocations</a></li>
+<li><a href="ch-memory.html#freeing-on-another-shard"
+id="toc-freeing-on-another-shard">Freeing on another shard</a></li>
+<li><a href="ch-memory.html#watching-memory"
+id="toc-watching-memory">Watching memory</a></li>
+<li><a href="ch-memory.html#running-out-of-memory"
+id="toc-running-out-of-memory">Running out of memory</a></li>
+<li><a href="ch-memory.html#giving-memory-back-reclaimers"
+id="toc-giving-memory-back-reclaimers">Giving memory back:
+reclaimers</a></li>
+<li><a href="ch-memory.html#shoal-version-12"
+id="toc-shoal-version-12">Shoal, version 12</a></li>
+<li><a href="ch-memory.html#exercises-19"
+id="toc-exercises-19">Exercises</a></li>
+</ul></li>
+<li><a href="ch-outside-world.html#ch-outside-world"
+id="toc-ch-outside-world"><span class="toc-section-number">21</span>
+Blocking code and the outside world</a>
+<ul>
+<li><a href="ch-outside-world.html#seastars-own-threads"
+id="toc-seastars-own-threads">Seastar’s own threads</a></li>
+<li><a href="ch-outside-world.html#threads-that-arent-seastars"
+id="toc-threads-that-arent-seastars">Threads that aren’t
+Seastar’s</a></li>
+<li><a href="ch-outside-world.html#running-other-programs"
+id="toc-running-other-programs">Running other programs</a></li>
+<li><a href="ch-outside-world.html#exercises-20"
+id="toc-exercises-20">Exercises</a></li>
+</ul></li>
+<li><a href="ch-stalls.html#ch-stalls" id="toc-ch-stalls"><span
+class="toc-section-number">22</span> Stalls: finding and preventing
+them</a>
+<ul>
+<li><a href="ch-stalls.html#where-stalls-come-from"
+id="toc-where-stalls-come-from">Where stalls come from</a></li>
+<li><a href="ch-stalls.html#preventing-them"
+id="toc-preventing-them">Preventing them</a></li>
+<li><a href="ch-stalls.html#finding-them" id="toc-finding-them">Finding
+them</a></li>
+<li><a href="ch-stalls.html#a-stall-hunt-in-shoal"
+id="toc-a-stall-hunt-in-shoal">A stall hunt in Shoal</a></li>
+<li><a href="ch-stalls.html#exercises-21"
+id="toc-exercises-21">Exercises</a></li>
+</ul></li>
+<li><a href="part-more-seastar.html#part-more-seastar"
+id="toc-part-more-seastar"><span class="part-number">Part VI</span> More
+Seastar</a></li>
+<li><a href="ch-continuations.html#ch-continuations"
+id="toc-ch-continuations"><span class="toc-section-number">23</span>
+Continuations</a>
+<ul>
+<li><a href="ch-continuations.html#from-callbacks-to-continuations"
+id="toc-from-callbacks-to-continuations">From callbacks to
+continuations</a></li>
+<li><a href="ch-continuations.html#objects-that-continuations-use"
+id="toc-objects-that-continuations-use">Objects that continuations
+use</a></li>
+<li><a href="ch-continuations.html#loops" id="toc-loops">Loops</a></li>
+<li><a href="ch-continuations.html#seastar-and-c-a-short-history"
+id="toc-seastar-and-c-a-short-history">Seastar and C++: a short
+history</a></li>
+<li><a href="ch-continuations.html#errors-1"
+id="toc-errors-1">Errors</a></li>
+<li><a href="ch-continuations.html#waiting-for-several-futures"
+id="toc-waiting-for-several-futures">Waiting for several
+futures</a></li>
+<li><a href="ch-continuations.html#when-continuations-are-faster"
+id="toc-when-continuations-are-faster">When continuations are
+faster</a></li>
+<li><a
+href="ch-continuations.html#translating-continuations-into-coroutines"
+id="toc-translating-continuations-into-coroutines">Translating
+continuations into coroutines</a></li>
+<li><a href="ch-continuations.html#exercises-22"
+id="toc-exercises-22">Exercises</a></li>
+</ul></li>
+<li><a href="ch-seastar-threads.html#ch-seastar-threads"
+id="toc-ch-seastar-threads"><span class="toc-section-number">24</span>
+Seastar threads</a>
+<ul>
+<li><a href="ch-seastar-threads.html#waiting-in-an-ordinary-function"
+id="toc-waiting-in-an-ordinary-function">Waiting in an ordinary
+function</a></li>
+<li><a href="ch-seastar-threads.html#what-a-thread-costs"
+id="toc-what-a-thread-costs">What a thread costs</a></li>
+<li><a href="ch-seastar-threads.html#where-threads-fit"
+id="toc-where-threads-fit">Where threads fit</a></li>
+<li><a href="ch-seastar-threads.html#waiting-in-a-destructor"
+id="toc-waiting-in-a-destructor">Waiting in a destructor</a></li>
+<li><a href="ch-seastar-threads.html#long-synchronous-code"
+id="toc-long-synchronous-code">Long synchronous code</a></li>
+<li><a href="ch-seastar-threads.html#exercises-23"
+id="toc-exercises-23">Exercises</a></li>
+</ul></li>
+<li><a href="ch-how-coroutines-work.html#ch-how-coroutines-work"
+id="toc-ch-how-coroutines-work"><span
+class="toc-section-number">25</span> How coroutines work</a>
+<ul>
+<li><a href="ch-how-coroutines-work.html#what-c20-provides"
+id="toc-what-c20-provides">What C++20 provides</a></li>
+<li><a href="ch-how-coroutines-work.html#how-seastar-builds-on-it"
+id="toc-how-seastar-builds-on-it">How Seastar builds on it</a></li>
+<li><a
+href="ch-how-coroutines-work.html#seastars-awaitables-from-the-inside"
+id="toc-seastars-awaitables-from-the-inside">Seastar’s awaitables, from
+the inside</a></li>
+<li><a href="ch-how-coroutines-work.html#generators"
+id="toc-generators">Generators</a></li>
+<li><a href="ch-how-coroutines-work.html#exercises-24"
+id="toc-exercises-24">Exercises</a></li>
+</ul></li>
+<li><a href="ch-http.html#ch-http" id="toc-ch-http"><span
+class="toc-section-number">26</span> HTTP</a>
+<ul>
+<li><a href="ch-http.html#a-server-routes-and-handlers"
+id="toc-a-server-routes-and-handlers">A server, routes and
+handlers</a></li>
+<li><a href="ch-http.html#an-api-defined-in-json"
+id="toc-an-api-defined-in-json">An API defined in JSON</a></li>
+<li><a href="ch-http.html#a-reply-too-large-to-build"
+id="toc-a-reply-too-large-to-build">A reply too large to build</a></li>
+<li><a href="ch-http.html#https" id="toc-https">HTTPS</a></li>
+<li><a href="ch-http.html#a-data-path-over-http"
+id="toc-a-data-path-over-http">A data path over HTTP</a></li>
+<li><a href="ch-http.html#the-http-client" id="toc-the-http-client">The
+HTTP client</a></li>
+<li><a href="ch-http.html#http2-http3-and-websocket"
+id="toc-http2-http3-and-websocket">HTTP/2, HTTP/3 and WebSocket</a></li>
+<li><a href="ch-http.html#exercises-25"
+id="toc-exercises-25">Exercises</a></li>
+</ul></li>
+<li><a href="ch-rpc.html#ch-rpc" id="toc-ch-rpc"><span
+class="toc-section-number">27</span> Seastar RPC</a>
+<ul>
+<li><a href="ch-rpc.html#verbs-and-a-serializer"
+id="toc-verbs-and-a-serializer">Verbs and a serializer</a></li>
+<li><a href="ch-rpc.html#when-a-call-fails"
+id="toc-when-a-call-fails">When a call fails</a></li>
+<li><a href="ch-rpc.html#changing-a-protocol"
+id="toc-changing-a-protocol">Changing a protocol</a></li>
+<li><a href="ch-rpc.html#shoal-replicates"
+id="toc-shoal-replicates">Shoal replicates</a></li>
+<li><a href="ch-rpc.html#compression-memory-and-isolation"
+id="toc-compression-memory-and-isolation">Compression, memory and
+isolation</a></li>
+<li><a href="ch-rpc.html#streams" id="toc-streams">Streams</a></li>
+<li><a href="ch-rpc.html#exercises-26"
+id="toc-exercises-26">Exercises</a></li>
+</ul></li>
+<li><a href="part-production.html#part-production"
+id="toc-part-production"><span class="part-number">Part VII</span> From
+development to production</a></li>
+<li><a href="ch-observability.html#ch-observability"
+id="toc-ch-observability"><span class="toc-section-number">28</span>
+Observability</a>
+<ul>
+<li><a href="ch-observability.html#metrics"
+id="toc-metrics">Metrics</a></li>
+<li><a href="ch-observability.html#prometheus"
+id="toc-prometheus">Prometheus</a></li>
+<li><a href="ch-observability.html#how-much-cpu-is-seastar-using"
+id="toc-how-much-cpu-is-seastar-using">How much CPU is Seastar
+using?</a></li>
+<li><a href="ch-observability.html#logging-again"
+id="toc-logging-again">Logging, again</a></li>
+<li><a href="ch-observability.html#tracing"
+id="toc-tracing">Tracing</a></li>
+<li><a href="ch-observability.html#exercises-27"
+id="toc-exercises-27">Exercises</a></li>
+</ul></li>
+<li><a href="ch-testing.html#ch-testing" id="toc-ch-testing"><span
+class="toc-section-number">29</span> Testing</a>
+<ul>
+<li><a href="ch-testing.html#integration-tests"
+id="toc-integration-tests">Integration tests</a></li>
+<li><a href="ch-testing.html#unit-tests" id="toc-unit-tests">Unit
+tests</a></li>
+<li><a href="ch-testing.html#the-debug-build"
+id="toc-the-debug-build">The debug build</a></li>
+<li><a href="ch-testing.html#code-coverage" id="toc-code-coverage">Code
+coverage</a></li>
+<li><a href="ch-testing.html#fuzzing" id="toc-fuzzing">Fuzzing</a></li>
+<li><a href="ch-testing.html#benchmarks"
+id="toc-benchmarks">Benchmarks</a></li>
+<li><a href="ch-testing.html#exercises-28"
+id="toc-exercises-28">Exercises</a></li>
+</ul></li>
+<li><a href="ch-memory-leaks.html#ch-memory-leaks"
+id="toc-ch-memory-leaks"><span class="toc-section-number">30</span>
+Finding memory leaks</a>
+<ul>
+<li><a href="ch-memory-leaks.html#leaksanitizer"
+id="toc-leaksanitizer">LeakSanitizer</a></li>
+<li><a href="ch-memory-leaks.html#memory-that-keeps-growing"
+id="toc-memory-that-keeps-growing">Memory that keeps growing</a></li>
+<li><a href="ch-memory-leaks.html#a-repeat-test-of-a-server"
+id="toc-a-repeat-test-of-a-server">A repeat test of a server</a></li>
+<li><a href="ch-memory-leaks.html#in-production"
+id="toc-in-production">In production</a></li>
+<li><a href="ch-memory-leaks.html#exercises-29"
+id="toc-exercises-29">Exercises</a></li>
+</ul></li>
+<li><a href="ch-debugging-and-profiling.html#ch-debugging-and-profiling"
+id="toc-ch-debugging-and-profiling"><span
+class="toc-section-number">31</span> Debugging and profiling</a>
+<ul>
+<li><a href="ch-debugging-and-profiling.html#backtraces"
+id="toc-backtraces">Backtraces</a></li>
+<li><a href="ch-debugging-and-profiling.html#gdb"
+id="toc-gdb">gdb</a></li>
+<li><a href="ch-debugging-and-profiling.html#a-gdb-script-of-your-own"
+id="toc-a-gdb-script-of-your-own">A gdb script of your own</a></li>
+<li><a href="ch-debugging-and-profiling.html#core-dumps"
+id="toc-core-dumps">Core dumps</a></li>
+<li><a href="ch-debugging-and-profiling.html#profiling-with-perf"
+id="toc-profiling-with-perf">Profiling with perf</a></li>
+<li><a href="ch-debugging-and-profiling.html#exercises-30"
+id="toc-exercises-30">Exercises</a></li>
+</ul></li>
+<li><a href="ch-deploying-and-tuning.html#ch-deploying-and-tuning"
+id="toc-ch-deploying-and-tuning"><span
+class="toc-section-number">32</span> Deploying and tuning</a>
+<ul>
+<li><a href="ch-deploying-and-tuning.html#cores"
+id="toc-cores">Cores</a></li>
+<li><a href="ch-deploying-and-tuning.html#memory"
+id="toc-memory">Memory</a></li>
+<li><a href="ch-deploying-and-tuning.html#operating-system-limits"
+id="toc-operating-system-limits">Operating-system limits</a></li>
+<li><a href="ch-deploying-and-tuning.html#the-networks-interrupts"
+id="toc-the-networks-interrupts">The network’s interrupts</a></li>
+<li><a href="ch-deploying-and-tuning.html#choosing-a-reactor-backend"
+id="toc-choosing-a-reactor-backend">Choosing a reactor backend</a></li>
+<li><a href="ch-deploying-and-tuning.html#building-for-production"
+id="toc-building-for-production">Building for production</a></li>
+<li><a href="ch-deploying-and-tuning.html#reactor-statistics"
+id="toc-reactor-statistics">Reactor statistics</a></li>
+<li><a href="ch-deploying-and-tuning.html#exercises-31"
+id="toc-exercises-31">Exercises</a></li>
+</ul></li>
+<li><a href="ch-upgrading-seastar.html#ch-upgrading-seastar"
+id="toc-ch-upgrading-seastar"><span class="toc-section-number">33</span>
+Upgrading Seastar</a>
+<ul>
+<li><a href="ch-upgrading-seastar.html#compatibility"
+id="toc-compatibility">Compatibility</a></li>
+<li><a href="ch-upgrading-seastar.html#public-and-internal-names"
+id="toc-public-and-internal-names">Public and internal names</a></li>
+<li><a href="ch-upgrading-seastar.html#deprecation"
+id="toc-deprecation">Deprecation</a></li>
+<li><a href="ch-upgrading-seastar.html#api-levels"
+id="toc-api-levels">API levels</a></li>
+<li><a href="ch-upgrading-seastar.html#experimental-apis"
+id="toc-experimental-apis">Experimental APIs</a></li>
+<li><a href="ch-upgrading-seastar.html#compilers-and-standards"
+id="toc-compilers-and-standards">Compilers and standards</a></li>
+<li><a href="ch-upgrading-seastar.html#upgrading-step-by-step"
+id="toc-upgrading-step-by-step">Upgrading, step by step</a></li>
+<li><a href="ch-upgrading-seastar.html#exercises-32"
+id="toc-exercises-32">Exercises</a></li>
+</ul></li>
+<li><a href="part-world.html#part-world" id="toc-part-world"><span
+class="part-number">Part VIII</span> Seastar in the world</a></li>
+<li><a href="ch-who-uses-seastar.html#ch-who-uses-seastar"
+id="toc-ch-who-uses-seastar"><span class="toc-section-number">34</span>
+Who uses Seastar, and why</a>
+<ul>
+<li><a href="ch-who-uses-seastar.html#the-first-years"
+id="toc-the-first-years">The first years</a></li>
+<li><a href="ch-who-uses-seastar.html#seastars-evolution"
+id="toc-seastars-evolution">Seastar’s evolution</a></li>
+<li><a href="ch-who-uses-seastar.html#scylladb"
+id="toc-scylladb">ScyllaDB</a></li>
+<li><a href="ch-who-uses-seastar.html#redpanda"
+id="toc-redpanda">Redpanda</a></li>
+<li><a href="ch-who-uses-seastar.html#cephs-crimson"
+id="toc-cephs-crimson">Ceph’s Crimson</a></li>
+<li><a href="ch-who-uses-seastar.html#smaller-users"
+id="toc-smaller-users">Smaller users</a></li>
+<li><a href="ch-who-uses-seastar.html#what-users-find-hard"
+id="toc-what-users-find-hard">What users find hard</a></li>
+<li><a href="ch-who-uses-seastar.html#how-seastar-is-developed"
+id="toc-how-seastar-is-developed">How Seastar is developed</a></li>
+<li><a href="ch-who-uses-seastar.html#exercises-33"
+id="toc-exercises-33">Exercises</a></li>
+</ul></li>
+<li><a
+href="ch-lessons-from-large-code-bases.html#ch-lessons-from-large-code-bases"
+id="toc-ch-lessons-from-large-code-bases"><span
+class="toc-section-number">35</span> Lessons from large Seastar code
+bases</a>
+<ul>
+<li><a
+href="ch-lessons-from-large-code-bases.html#what-both-of-them-wrote"
+id="toc-what-both-of-them-wrote">What both of them wrote</a></li>
+<li><a href="ch-lessons-from-large-code-bases.html#retry-with-backoff"
+id="toc-retry-with-backoff">Retry with backoff</a></li>
+<li><a
+href="ch-lessons-from-large-code-bases.html#configuration-that-changes-while-running"
+id="toc-configuration-that-changes-while-running">Configuration that
+changes while running</a></li>
+<li><a
+href="ch-lessons-from-large-code-bases.html#two-bugs-and-their-lessons"
+id="toc-two-bugs-and-their-lessons">Two bugs and their lessons</a></li>
+<li><a
+href="ch-lessons-from-large-code-bases.html#what-seastar-doesnt-have-yet"
+id="toc-what-seastar-doesnt-have-yet">What Seastar doesn’t have
+yet</a></li>
+<li><a href="ch-lessons-from-large-code-bases.html#exercises-34"
+id="toc-exercises-34">Exercises</a></li>
+</ul></li>
+<li><a href="app-building-seastar.html#app-building-seastar"
+id="toc-app-building-seastar">Appendix A: Building Seastar</a>
+<ul>
+<li><a href="app-building-seastar.html#what-configure.py-does"
+id="toc-what-configure.py-does">What <code>configure.py</code>
+does</a></li>
+<li><a href="app-building-seastar.html#building-with-cmake-directly"
+id="toc-building-with-cmake-directly">Building with CMake
+directly</a></li>
+<li><a
+href="app-building-seastar.html#using-seastar-without-installing-it"
+id="toc-using-seastar-without-installing-it">Using Seastar without
+installing it</a></li>
+<li><a href="app-building-seastar.html#pitfalls"
+id="toc-pitfalls">Pitfalls</a></li>
+<li><a href="app-building-seastar.html#building-with-dpdk"
+id="toc-building-with-dpdk">Building with DPDK</a></li>
+<li><a href="app-building-seastar.html#building-in-a-container"
+id="toc-building-in-a-container">Building in a container</a></li>
+<li><a href="app-building-seastar.html#seastar-as-a-c-module"
+id="toc-seastar-as-a-c-module">Seastar as a C++ module</a></li>
+</ul></li>
+<li><a href="app-command-line-options.html#app-command-line-options"
+id="toc-app-command-line-options">Appendix B: Command-line options</a>
+<ul>
+<li><a href="app-command-line-options.html#help"
+id="toc-help">Help</a></li>
+<li><a href="app-command-line-options.html#shards-cores-and-memory"
+id="toc-shards-cores-and-memory">Shards, cores and memory</a></li>
+<li><a href="app-command-line-options.html#the-reactor-1"
+id="toc-the-reactor-1">The reactor</a></li>
+<li><a
+href="app-command-line-options.html#stalls-and-memory-diagnostics"
+id="toc-stalls-and-memory-diagnostics">Stalls and memory
+diagnostics</a></li>
+<li><a href="app-command-line-options.html#disks"
+id="toc-disks">Disks</a></li>
+<li><a href="app-command-line-options.html#networking"
+id="toc-networking">Networking</a></li>
+<li><a href="app-command-line-options.html#logging"
+id="toc-logging">Logging</a></li>
+</ul></li>
+<li><a href="colophon.html#colophon" id="toc-colophon">Colophon</a>
+<ul>
+<li><a href="colophon.html#how-this-book-was-written"
+id="toc-how-this-book-was-written">How this book was written</a></li>
+<li><a href="colophon.html#what-the-book-draws-on"
+id="toc-what-the-book-draws-on">What the book draws on</a></li>
+<li><a href="colophon.html#how-the-book-was-typeset"
+id="toc-how-the-book-was-typeset">How the book was typeset</a></li>
+</ul></li>
+</ul>
+</nav>
+
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"></span>
+<span class="pagenav-contents"></span>
+<span class="pagenav-next"><a href="preface.html">Preface</a></span>
+</nav>
+</body>
+</html>

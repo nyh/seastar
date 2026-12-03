@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Appendix B: Command-line options – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="app-building-seastar.html" />
+  <link rel="next" href="colophon.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="app-building-seastar.html" accesskey="p">Appendix A: Building Seastar</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="colophon.html" accesskey="n">Colophon</a></span>
+</nav>
+<main>
+<h1 class="unnumbered" id="app-command-line-options">Appendix B:
+Command-line options</h1>
+<p>A program that <code>app_template</code> starts (<a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>) accepts
+Seastar’s options besides its own. This appendix lists them, as of the
+Seastar that this book was tested with, grouped by subject, each with
+its default, and with the chapter that explains it, where one does.
+<code>--help-seastar</code> prints the list for the Seastar that a
+program was built with, which may have more or fewer: some options exist
+only in builds that enabled a feature, such as DPDK or heap
+profiling.</p>
+<p>An option’s value follows it, after a space or an <code>=</code>:
+<code>--smp 4</code> and <code>--smp=4</code> are the same. Some options
+are flags, given without a value, such as <code>--poll-mode</code>;
+others take a yes-or-no value, written <code>1</code> or <code>0</code>,
+such as <code>--thread-affinity 0</code>. A size of memory, as for
+<code>-m</code>, may end with <code>k</code>, <code>M</code>,
+<code>G</code> or <code>T</code>, which are powers of 1024:
+<code>-m4G</code> is four gibibytes.</p>
+<h2 class="unnumbered" id="help">Help</h2>
+<dl>
+<dt><code>-h</code>, <code>--help</code></dt>
+<dd>
+Print the program’s own options, and exit (<a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>).
+</dd>
+<dt><code>--help-seastar</code></dt>
+<dd>
+Print Seastar’s options, and exit.
+</dd>
+<dt><code>--help-loggers</code></dt>
+<dd>
+Print the names of the program’s loggers, Seastar’s and its own, and
+exit (<a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>).
+</dd>
+</dl>
+<h2 class="unnumbered" id="shards-cores-and-memory">Shards, cores and
+memory</h2>
+<dl>
+<dt><code>-c</code>, <code>--smp</code> <em>N</em> (default: one per
+core)</dt>
+<dd>
+The number of shards (<a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>,
+<a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>).
+</dd>
+<dt><code>--cpuset</code> <em>list</em> (default: all)</dt>
+<dd>
+The cores to run the shards on, in the format of <code>cpuset(7)</code>,
+such as <code>0,2-5</code> (<a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>).
+</dd>
+<dt><code>--thread-affinity</code> <em>0|1</em> (default 1)</dt>
+<dd>
+Pin each shard’s thread to its core (<a
+href="ch-testing.html#ch-testing">chapter 29</a>).
+</dd>
+<dt><code>--overprovisioned</code></dt>
+<dd>
+For machines whose cores are shared with other programs, such as a
+laptop or a test machine: the same as
+<code>--idle-poll-time-us 0 --thread-affinity 0 --poll-aio 0</code>, for
+each of those not given explicitly; it also lets <code>-c</code> ask for
+more shards than there are cores, and doesn’t ask for transparent huge
+pages (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+</dd>
+<dt><code>-m</code>, <code>--memory</code> <em>size</em> (default: all,
+less a reserve)</dt>
+<dd>
+The memory for all the shards together, divided equally among them (<a
+href="ch-memory.html#ch-memory">chapter 20</a>).
+</dd>
+<dt><code>--reserve-memory</code> <em>size</em></dt>
+<dd>
+Without <code>-m</code>, how much memory to leave to the operating
+system and other programs (<a
+href="ch-memory.html#ch-memory">chapter 20</a>).
+</dd>
+<dt><code>--lock-memory</code> <em>0|1</em> (default 0)</dt>
+<dd>
+Lock the program’s memory, so that it’s never swapped out (<a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>).
+</dd>
+<dt><code>--hugepages</code> <em>path</em></dt>
+<dd>
+Take the memory from huge pages, through a <code>hugetlbfs</code> file
+system mounted at the path (<a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>).
+</dd>
+<dt><code>--mbind</code> <em>0|1</em> (default 1)</dt>
+<dd>
+Ask the kernel to allocate each shard’s memory on the shard’s own NUMA
+node (<a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>).
+</dd>
+<dt><code>--allow-cpus-in-remote-numa-nodes</code> <em>0|1</em> (default
+1)</dt>
+<dd>
+If a core has no NUMA node with memory of its own, give its shard memory
+from another node, rather than fail.
+</dd>
+<dt><code>--num-io-groups</code> <em>N</em> (default: one per NUMA
+node)</dt>
+<dd>
+The number of groups among which the shards divide each disk’s capacity
+(<a href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>).
+</dd>
+</dl>
+<h2 class="unnumbered" id="the-reactor-1">The reactor</h2>
+<dl>
+<dt><code>--reactor-backend</code> <em>name</em> (default: the first of
+<code>io_uring</code>, <code>linux-aio</code> and <code>epoll</code>
+that works)</dt>
+<dd>
+How the reactor waits for I/O: <code>io_uring</code>,
+<code>linux-aio</code>, <code>epoll</code>, or
+<code>asymmetric_io_uring</code> (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>,
+<a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>).
+</dd>
+<dt><code>--async-workers-cpuset</code> <em>list</em></dt>
+<dd>
+The cores for the kernel’s I/O workers of the
+<code>asymmetric_io_uring</code> backend, which requires it (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+</dd>
+<dt><code>--task-quota-ms</code> <em>ms</em> (default 0.5)</dt>
+<dd>
+How long the reactor runs tasks before it polls again (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+</dd>
+<dt><code>--idle-poll-time-us</code> <em>µs</em> (default 200)</dt>
+<dd>
+How long an idle reactor keeps polling before it sleeps (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+</dd>
+<dt><code>--poll-mode</code></dt>
+<dd>
+Poll forever, never sleeping: a core at 100% all the time (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+</dd>
+<dt><code>--poll-aio</code> <em>0|1</em> (default 1)</dt>
+<dd>
+Busy-poll for completed disk I/O (<a
+href="ch-testing.html#ch-testing">chapter 29</a>).
+</dd>
+<dt><code>--max-task-backlog</code> <em>N</em> (default 1000)</dt>
+<dd>
+When it’s time to poll, but a task queue holds more tasks than this,
+keep running tasks rather than poll, and log a warning, “Too long queue
+accumulated”.
+</dd>
+<dt><code>--abort-on-too-long-task-queue</code> <em>0|1</em> (default
+0)</dt>
+<dd>
+Abort, instead of only logging, when a queue exceeds
+<code>--max-task-backlog</code>.
+</dd>
+<dt><code>--no-handle-interrupt</code></dt>
+<dd>
+Ignore <code>SIGINT</code>, rather than stop the program; meant for
+running it under gdb.
+</dd>
+<dt><code>--enable-glibc-exception-scaling-workaround</code>
+<em>0|1</em> (default 1)</dt>
+<dd>
+Throwing an exception searches the program’s loaded libraries, and
+glibc’s function for that takes a lock that all threads share, so that
+shards throwing simultaneously wait for each other. Seastar replaces the
+function with one that takes no lock.
+</dd>
+</dl>
+<h2 class="unnumbered" id="stalls-and-memory-diagnostics">Stalls and
+memory diagnostics</h2>
+<dl>
+<dt><code>--blocked-reactor-notify-ms</code> <em>ms</em> (default
+25)</dt>
+<dd>
+The stall detector’s threshold (<a
+href="ch-stalls.html#ch-stalls">chapter 22</a>).
+</dd>
+<dt><code>--blocked-reactor-reports-per-minute</code> <em>N</em>
+(default 5)</dt>
+<dd>
+The most stall reports to log per minute (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+</dd>
+<dt><code>--blocked-reactor-report-format-oneline</code> <em>0|1</em>
+(default 1)</dt>
+<dd>
+Print a stall report’s backtrace on one line.
+</dd>
+<dt><code>--abort-on-seastar-bad-alloc</code></dt>
+<dd>
+Abort when an allocation fails, rather than throw
+<code>std::bad_alloc</code> (<a
+href="ch-memory.html#ch-memory">chapter 20</a>).
+</dd>
+<dt><code>--dump-memory-diagnostics-on-alloc-failure-kind</code>
+<em>kind</em> (default <code>critical</code>)</dt>
+<dd>
+When an allocation fails, log the state of the shard’s memory:
+<code>none</code>, <code>critical</code> (only for allocations in a
+critical section), or <code>all</code> (<a
+href="ch-memory.html#ch-memory">chapter 20</a>).
+</dd>
+<dt><code>--heapprof</code> <em>bytes</em> (default 0, off)</dt>
+<dd>
+Sample one allocation in about this many bytes, for heap profiling; only
+in a Seastar built with it (<a
+href="ch-memory.html#ch-memory">chapter 20</a>, <a
+href="ch-memory-leaks.html#ch-memory-leaks">chapter 30</a>).
+</dd>
+</dl>
+<h2 class="unnumbered" id="disks">Disks</h2>
+<dl>
+<dt><code>--io-properties-file</code> <em>path</em>,
+<code>--io-properties</code> <em>YAML</em></dt>
+<dd>
+The disks’ measured capacity, from <code>iotune</code>, in a file or as
+a string (<a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>).
+</dd>
+<dt><code>--io-latency-goal-ms</code> <em>ms</em> (default: 1.5 times
+<code>--task-quota-ms</code>)</dt>
+<dd>
+The latency that the I/O scheduler aims for (<a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>).
+</dd>
+<dt><code>--io-flow-rate-threshold</code> <em>ratio</em> (default
+1.1)</dt>
+<dd>
+How far the rate of dispatching requests may exceed the rate of their
+completion before the scheduler slows down (<a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>).
+</dd>
+<dt><code>--io-completion-notify-ms</code> <em>ms</em> (default:
+off)</dt>
+<dd>
+Log a warning for a disk request that took longer than this; the
+threshold doubles after each warning, so that a slow disk doesn’t flood
+the log.
+</dd>
+<dt><code>--kernel-page-cache</code> <em>0|1</em> (default 0)</dt>
+<dd>
+Read and write files through the kernel’s page cache, not with direct
+I/O, for short tests with little data (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>).
+</dd>
+<dt><code>--relaxed-dma</code></dt>
+<dd>
+On a file system that doesn’t support direct I/O, use buffered I/O
+rather than fail. (<code>tmpfs</code> needs no option: it supports
+direct I/O since Linux 6.6, and on older kernels, Seastar falls back to
+buffered I/O on it by itself.)
+</dd>
+<dt><code>--unsafe-bypass-fsync</code> <em>0|1</em> (default 0)</dt>
+<dd>
+Make <code>flush()</code> of a file return immediately, without making
+its data durable: fast, and unsafe, for tests (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>).
+</dd>
+<dt><code>--aio-fsync</code> <em>0|1</em> (default 1 if the kernel
+supports it)</dt>
+<dd>
+Send <code>fsync()</code> through the kernel’s asynchronous I/O, rather
+than through a system-call thread.
+</dd>
+<dt><code>--linux-aio-nowait</code> <em>0|1</em> (default:
+detected)</dt>
+<dd>
+Ask the kernel not to block when it submits asynchronous I/O.
+</dd>
+<dt><code>--force-aio-syscalls</code> <em>0|1</em> (default 0)</dt>
+<dd>
+Collect completed I/O with a system call every time, which is slower,
+but shows it in <code>strace</code>.
+</dd>
+<dt><code>--max-networking-io-control-blocks</code> <em>N</em> (default
+10000), <code>--reserve-io-control-blocks</code> <em>N</em> (default
+0)</dt>
+<dd>
+For the <code>linux-aio</code> backend: the kernel’s I/O control blocks
+to allocate per shard, which limit the sockets per shard, and those to
+leave to other programs (<a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>).
+</dd>
+</dl>
+<h2 class="unnumbered" id="networking">Networking</h2>
+<dl>
+<dt><code>--network-stack</code> <em>name</em> (default
+<code>posix</code>)</dt>
+<dd>
+<code>posix</code>, the kernel’s TCP/IP, or <code>native</code>,
+Seastar’s own (<a
+href="ch-networking.html#ch-networking">chapter 16</a>).
+</dd>
+<dt><code>--crypto-provider</code> <em>name</em> (default
+<code>gnutls</code>)</dt>
+<dd>
+The library for TLS: <code>gnutls</code> or <code>openssl</code> (<a
+href="ch-networking.html#ch-networking">chapter 16</a>).
+</dd>
+</dl>
+<p>The native stack has options of its own (<a
+href="ch-networking.html#ch-networking">chapter 16</a>). The device is
+either a network card driven by DPDK, with <code>--dpdk-pmd</code> (only
+in a Seastar built with DPDK, with <code>--dpdk-port-index</code> to
+choose the card’s port and <code>--hw-fc</code> to turn its flow control
+on or off), or a Linux tap device, with <code>--tap-device</code>
+(default <code>tap0</code>). The address comes from <code>--dhcp</code>
+(default 1), or from <code>--host-ipv4-addr</code>,
+<code>--gw-ipv4-addr</code> and <code>--netmask-ipv4-addr</code>. The
+options for tuning are <code>--lro</code>,
+<code>--hw-queue-weight</code> and <code>--udpv4-queue-size</code>. A
+tap device is driven through virtio, whose own options,
+<code>--event-index</code>, <code>--csum-offload</code>,
+<code>--tso</code>, <code>--ufo</code> and
+<code>--virtio-ring-size</code>, turn its features on or off.</p>
+<h2 class="unnumbered" id="logging">Logging</h2>
+<dl>
+<dt><code>--default-log-level</code> <em>level</em> (default
+<code>info</code>)</dt>
+<dd>
+The level of every logger whose level isn’t set otherwise:
+<code>trace</code>, <code>debug</code>, <code>info</code>,
+<code>warn</code> or <code>error</code> (<a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>).
+</dd>
+<dt><code>--logger-log-level</code> <em>levels</em></dt>
+<dd>
+The levels of individual loggers, as <code>name=level</code>, several
+separated by colons; may be repeated (<a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>).
+</dd>
+<dt><code>--log-to-stdout</code> <em>0|1</em> (default 1),
+<code>--logger-ostream-type</code> <em>where</em> (default
+<code>stderr</code>)</dt>
+<dd>
+Whether to write the log to a stream, and which: <code>stdout</code>,
+<code>stderr</code>, or <code>none</code> (<a
+href="ch-observability.html#ch-observability">chapter 28</a>).
+</dd>
+<dt><code>--logger-stdout-timestamps</code> <em>style</em> (default
+<code>real</code>)</dt>
+<dd>
+The time on each line of the log: <code>real</code> (the date and time),
+<code>boot</code> (the time since the machine started), or
+<code>none</code> (<a
+href="ch-observability.html#ch-observability">chapter 28</a>).
+</dd>
+<dt><code>--log-to-syslog</code> <em>0|1</em> (default 0)</dt>
+<dd>
+Also send the log to syslog (<a
+href="ch-observability.html#ch-observability">chapter 28</a>).
+</dd>
+<dt><code>--log-with-color</code> <em>0|1</em> (default 0)</dt>
+<dd>
+Color each line’s level.
+</dd>
+</dl>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="app-building-seastar.html">Appendix A: Building Seastar</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="colophon.html">Colophon</a></span>
+</nav>
+</body>
+</html>

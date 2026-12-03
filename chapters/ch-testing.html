@@ -1,0 +1,1373 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 29: Testing – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-observability.html" />
+  <link rel="next" href="ch-memory-leaks.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-observability.html" accesskey="p">Chapter 28: Observability</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-memory-leaks.html" accesskey="n">Chapter 30: Finding memory leaks</a></span>
+</nav>
+<main>
+<h1 data-number="29" id="ch-testing"><span
+class="header-section-number">29</span> Testing</h1>
+<p>This chapter explains how to test a Seastar application, with Shoal
+as the example:</p>
+<ul>
+<li><em>Integration tests</em>, which start a whole server and test it
+from the outside, with a client, and what to take care of when that
+server is a Seastar server.</li>
+<li><em>Unit tests</em>, which test one part of a program from the
+inside, with Seastar’s testing library, which runs each test in a
+reactor.</li>
+<li>The <code>debug</code> build, which changes how the reactor runs
+tasks, to find bugs that the <code>release</code> build hides. Tests
+should run in it too.</li>
+<li>Code coverage: measuring how much of a program’s code its tests
+run.</li>
+<li><em>Fuzzing</em>, which lets a program make up inputs, to find the
+bugs that the tests’ inputs miss.</li>
+<li>Benchmarks, with Seastar’s library for them.</li>
+</ul>
+<p>Shoal’s version 16 adds unit tests, a fuzz test, and the fix of a bug
+that the <code>debug</code> build found, and also, for <a
+href="ch-memory-leaks.html#ch-memory-leaks">chapter 30</a>, routes of
+its admin API for heap profiling.</p>
+<h2 class="unnumbered" id="integration-tests">Integration tests</h2>
+<p>An integration test starts the server, talks to it with a client, as
+its users would, and checks the replies. Since it’s outside the server,
+it can be written in any language. ScyllaDB’s are mostly in Python, with
+<code>pytest</code>, and so are Shoal’s, which have come with every
+version since the first: <code>shoal/test/</code> has a file of tests
+for each version, which use the <code>redis</code> client library, and a
+script, <code>run</code>, which starts a Shoal, runs the tests of its
+version and of all the versions before it, and stops it. A few things
+make such tests better, and some are particular to Seastar servers.</p>
+<p><strong>Test the tests.</strong> If there’s another server with the
+same protocol, run the tests against it too.
+<code>./run 16 --valkey</code> runs Shoal’s tests against a real Valkey
+server. A test that fails against Valkey tests the wrong thing, or tests
+Shoal’s quirks rather than Redis’s behavior; a test that passes against
+both tests what Shoal promises. Tests of what Valkey doesn’t have, such
+as Shoal’s admin API, skip themselves when they find Valkey. This has
+caught mistakes in our tests more than once. ScyllaDB does the same: its
+CQL tests can run against Cassandra, and the tests of its
+DynamoDB-compatible API against Amazon’s DynamoDB.</p>
+<p><strong>Share one server among the tests that can.</strong> Starting
+and stopping a Shoal takes about a quarter of a second, more than ten
+times as long as half of Shoal’s 123 tests take, less than 20
+milliseconds each. A server for each test would add about half a minute
+to a run that takes 45 seconds, two thirds of them in eleven slow tests.
+So most tests share the one server that <code>run</code> started, and
+each uses keys of its own, so that the tests don’t see each other’s
+keys. Only a test that can’t share the server starts servers of its own:
+a test that stops the server, restarts it, or needs other options, such
+as a replica. It starts them with <code>start_server()</code> of
+<code>conftest.py</code>, which picks a free port, gives each server its
+own directory, and waits until the server accepts connections. That
+waiting must allow for one surprise: a killed Seastar server’s port may
+go on accepting connections for a moment, so the replication test of <a
+href="ch-rpc.html#ch-rpc">chapter 27</a>, which kills a server and
+starts another on the same port, first waits until connections to the
+port are refused. When the test ends, servers still running are stopped
+as a user would stop them, with <code>SIGTERM</code>, and are killed
+only if they don’t stop in 10 seconds: a server that’s killed doesn’t do
+what it does as it exits, such as writing its code coverage, as a
+section below shows.</p>
+<p><strong>The server runs as tests need.</strong> <code>run</code>
+starts Shoal with <code>-c2 -m1G --overprovisioned</code>, the same
+options with which ScyllaDB’s test framework starts its servers. Two
+shards are the fewest that find the bugs of talking between shards, and
+a gigabyte is enough. <code>--overprovisioned</code>, which <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+introduced, is
+<code>--idle-poll-time-us 0 --thread-affinity 0 --poll-aio 0</code>.
+With it, the shards don’t poll when they have nothing to do. Tests often
+run several servers on one machine, such as a primary and its replica,
+together with the clients that test them, and all of these need to share
+the machine’s cores. The shards’ threads aren’t pinned to cores, so that
+two servers’ shards don’t fight over the same ones. And disk I/O isn’t
+polled either. It also lets <code>-c</code> ask for more shards than the
+machine has cores, which a small machine or container for continuous
+integration may need: without it, a test that asks for two shards where
+there is one core doesn’t start, with “insufficient processing units”.
+<a href="ch-observability.html#ch-observability">Chapter 28</a> measured
+what idle polling costs a machine, and what turning it off costs a
+server.</p>
+<h2 class="unnumbered" id="unit-tests">Unit tests</h2>
+<p>A unit test tests a piece of a program, such as Shoal’s parser, by
+calling it, in a program of its own, which is faster than a server and a
+client, and can try what a client can’t easily make happen. Seastar’s
+testing library, <code>seastar_testing</code>, which Seastar installs
+next to Seastar itself, runs tests written with Boost.Test, the testing
+framework of the Boost libraries, in a Seastar program. Shoal’s version
+16 builds one, <code>shoal_unit_tests</code>, from
+<code>unit_tests.cc</code> and the Shoal sources that it tests:</p>
+<div class="code-file">
+<code>shoal/v16/CMakeLists.txt</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># The unit tests (version 16): a program of their own, with the parts of</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="co"># Shoal that they test, and Seastar&#39;s testing library, which gives it its</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="co"># main(). &quot;ctest&quot; runs it, or it can be run directly.</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="kw">add_executable</span>(<span class="bn">shoal_unit_tests</span> unit_tests.cc resp.cc commands.cc log.cc</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>  feed.cc)</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">shoal_unit_tests</span> <span class="ot">PRIVATE</span> <span class="bn">Seastar::seastar_testing</span>)</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="kw">enable_testing</span>()</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="kw">add_test</span>(<span class="ot">NAME</span> unit_tests <span class="ot">COMMAND</span> shoal_unit_tests -- -c2 -m1G)</span></code></pre></div>
+<p><code>unit_tests.cc</code> has no <code>main()</code> of its own. It
+starts like this:</p>
+<div class="code-file">
+<code>shoal/v16/unit_tests.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#define SEASTAR_TESTING_MAIN</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&quot;commands.hh&quot;</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&quot;feed.hh&quot;</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&quot;latency.hh&quot;</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&quot;resp.hh&quot;</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/core/coroutine.hh&gt;</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/core/sharded.hh&gt;</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/testing/test_case.hh&gt;</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/testing/test_fixture.hh&gt;</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/testing/thread_test_case.hh&gt;</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/util/memory-data-source.hh&gt;</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;boost/test/unit_test.hpp&gt;</span></span></code></pre></div>
+<p>Because <code>SEASTAR_TESTING_MAIN</code> is defined before Seastar’s
+testing headers are included, those headers define <code>main()</code>.
+That <code>main()</code> runs Boost.Test, in the program’s main thread,
+and starts a Seastar application, on a thread of its own, which runs
+each test case that needs Seastar, one at a time, on shard 0.
+Boost.Test’s own options come before a <code>--</code> on the command
+line, and Seastar’s after it:</p>
+<pre><code>$ build/shoal_unit_tests -- -c2 -m1G
+Running 5 test cases...
+build_id=23856dfc81d6e5305d482a58ea87f3eda46be193
+random-seed=3711795196
+
+*** No errors detected</code></pre>
+<p>There are three kinds of test case, in one program.
+<code>SEASTAR_TEST_CASE</code>, from
+<code>&lt;seastar/testing/test_case.hh&gt;</code>, is a test whose body
+returns a future, usually a coroutine, which runs in the reactor.
+Shoal’s parser is given a request cut in two at every possible place,
+and must find the same requests every time:</p>
+<div class="code-file">
+<code>shoal/v16/unit_tests.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Parses the input, given in these pieces, and returns its requests.</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="bu">std::</span>vector<span class="op">&lt;</span>request<span class="op">&gt;&gt;</span> parse<span class="op">(</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">&gt;</span> pieces<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&gt;</span> buffers<span class="op">;</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span> piece <span class="op">:</span> pieces<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>        <span class="co">// An empty buffer would be the end of the stream.</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>piece<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>            buffers<span class="op">.</span>emplace_back<span class="op">(</span>piece<span class="op">.</span>data<span class="op">(),</span> piece<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> util<span class="op">::</span>as_input_stream<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>buffers<span class="op">));</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    semaphore memory<span class="op">(</span><span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">int32_t</span><span class="op">&gt;::</span>max<span class="op">());</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>    request_reader reader<span class="op">(</span>in<span class="op">,</span> memory<span class="op">,</span> memory<span class="op">.</span>available_units<span class="op">());</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>request<span class="op">&gt;</span> requests<span class="op">;</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">auto</span> req <span class="op">=</span> <span class="cf">co_await</span> reader<span class="op">.</span>read<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>        requests<span class="op">.</span>push_back<span class="op">(</span><span class="bu">std::</span>move<span class="op">(*</span>req<span class="op">));</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> requests<span class="op">;</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a><span class="co">// A test that runs in the reactor: its body is a coroutine. The parser</span></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a><span class="co">// must find the same requests wherever the input is cut in two.</span></span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>SEASTAR_TEST_CASE<span class="op">(</span>test_reader_cut_anywhere<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string_view input <span class="op">=</span> <span class="st">&quot;*2</span><span class="sc">\r\n</span><span class="st">$3</span><span class="sc">\r\n</span><span class="st">GET</span><span class="sc">\r\n</span><span class="st">$3</span><span class="sc">\r\n</span><span class="st">key</span><span class="sc">\r\n</span><span class="st">*1</span><span class="sc">\r\n</span><span class="st">$4</span><span class="sc">\r\n</span><span class="st">PING</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">;</span></span>
+<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>request<span class="op">&gt;</span> expected<span class="op">{{</span><span class="st">&quot;GET&quot;</span><span class="op">,</span> <span class="st">&quot;key&quot;</span><span class="op">},</span> <span class="op">{</span><span class="st">&quot;PING&quot;</span><span class="op">}};</span></span>
+<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> cut <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> cut <span class="op">&lt;=</span> input<span class="op">.</span>size<span class="op">();</span> cut<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> requests <span class="op">=</span> <span class="cf">co_await</span> parse<span class="op">({</span>input<span class="op">.</span>substr<span class="op">(</span><span class="dv">0</span><span class="op">,</span> cut<span class="op">),</span></span>
+<span id="cb4-27"><a href="#cb4-27" aria-hidden="true" tabindex="-1"></a>                                        input<span class="op">.</span>substr<span class="op">(</span>cut<span class="op">)});</span></span>
+<span id="cb4-28"><a href="#cb4-28" aria-hidden="true" tabindex="-1"></a>        <span class="ex">BOOST_</span>REQUIRE<span class="op">(</span>requests <span class="op">==</span> expected<span class="op">);</span></span>
+<span id="cb4-29"><a href="#cb4-29" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-30"><a href="#cb4-30" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>util::as_input_stream()</code>, from
+<code>&lt;seastar/util/memory-data-source.hh&gt;</code>, makes an input
+stream of the buffers that it’s given, which is how a test feeds a
+parser what would otherwise come from a socket. Our first version of
+this test failed, at the first cut, and not because of the parser: an
+empty buffer, which a cut at either end makes, is the end of the stream,
+so the parser saw no input at all.</p>
+<p><code>SEASTAR_THREAD_TEST_CASE</code>, from
+<code>&lt;seastar/testing/thread_test_case.hh&gt;</code>, runs its body
+in a Seastar thread (<a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>), where
+<code>get()</code> waits for a future, which suits a test that reads as
+a list of steps:</p>
+<div class="code-file">
+<code>shoal/v16/unit_tests.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A test in a Seastar thread, which may wait with get(): a fetch from a</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="co">// feed that has nothing new waits until its deadline, and a feed that</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="co">// dropped the change at an offset says so.</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>SEASTAR_THREAD_TEST_CASE<span class="op">(</span>test_feed_fetch<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    replication_feed feed<span class="op">(</span><span class="dv">64</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">);</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> lowres_clock<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE<span class="op">(</span>feed<span class="op">.</span>fetch<span class="op">(</span><span class="dv">0</span><span class="op">,</span> <span class="dv">1000</span><span class="op">,</span> start <span class="op">+</span> <span class="dv">50</span><span class="bu">ms</span><span class="op">).</span>get<span class="op">().</span>empty<span class="op">());</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE<span class="op">(</span>lowres_clock<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start <span class="op">&gt;=</span> <span class="dv">40</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>    feed<span class="op">.</span>append<span class="op">(</span><span class="bu">std::</span>initializer_list<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">&gt;{</span><span class="st">&quot;SET&quot;</span><span class="op">,</span> <span class="st">&quot;k&quot;</span><span class="op">,</span> <span class="st">&quot;v&quot;</span><span class="op">});</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span>feed<span class="op">.</span>fetch<span class="op">(</span><span class="dv">0</span><span class="op">,</span> <span class="dv">1000</span><span class="op">,</span> start<span class="op">).</span>get<span class="op">(),</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>                        <span class="st">&quot;*3</span><span class="sc">\r\n</span><span class="st">$3</span><span class="sc">\r\n</span><span class="st">SET</span><span class="sc">\r\n</span><span class="st">$1</span><span class="sc">\r\n</span><span class="st">k</span><span class="sc">\r\n</span><span class="st">$1</span><span class="sc">\r\n</span><span class="st">v</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Ten times the feed&#39;s limit pushes the first change out.</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">10000</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>        feed<span class="op">.</span>append<span class="op">(</span><span class="bu">std::</span>initializer_list<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">&gt;{</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>            <span class="st">&quot;SET&quot;</span><span class="op">,</span> <span class="st">&quot;key&quot;</span><span class="op">,</span> <span class="bu">std::</span>string<span class="op">(</span><span class="dv">50</span><span class="op">,</span> <span class="ch">&#39;x&#39;</span><span class="op">)});</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EXCEPTION<span class="op">(</span>feed<span class="op">.</span>fetch<span class="op">(</span><span class="dv">0</span><span class="op">,</span> <span class="dv">1000</span><span class="op">,</span> start<span class="op">).</span>get<span class="op">(),</span></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>runtime_error<span class="op">,</span></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>        testing<span class="op">::</span>exception_predicate<span class="op">::</span>message_contains<span class="op">(</span><span class="st">&quot;no longer has&quot;</span><span class="op">));</span></span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>BOOST_REQUIRE_EXCEPTION</code> checks that an expression throws
+an exception of a type, which a predicate also accepts. Seastar’s
+<code>testing::exception_predicate</code> has two functions that make
+predicates that check the exception’s message,
+<code>message_contains()</code> and <code>message_equals()</code>, in
+<code>&lt;seastar/testing/seastar_test.hh&gt;</code>. And a test that
+needs no reactor at all is a plain <code>BOOST_AUTO_TEST_CASE</code>,
+which the same program runs, in its main thread:</p>
+<div class="code-file">
+<code>shoal/v16/unit_tests.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A test that needs no reactor: a plain Boost.Test test case, which the</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co">// same program runs.</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="ex">BOOST_</span>AUTO_TEST_CASE<span class="op">(</span>test_latency_buckets<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    latency_histogram h<span class="op">;</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    h<span class="op">.</span>add<span class="op">(</span><span class="dv">1</span><span class="bu">us</span><span class="op">);</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    h<span class="op">.</span>add<span class="op">(</span><span class="dv">3</span><span class="bu">us</span><span class="op">);</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    h<span class="op">.</span>add<span class="op">(</span><span class="dv">1</span><span class="bu">s</span><span class="op">);</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> m <span class="op">=</span> h<span class="op">.</span>to_metrics<span class="op">();</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span>m<span class="op">.</span>sample_count<span class="op">,</span> <span class="dv">3</span><span class="op">);</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span>m<span class="op">.</span>buckets<span class="op">[</span><span class="dv">0</span><span class="op">].</span>count<span class="op">,</span> <span class="dv">1</span><span class="op">);</span>   <span class="co">// up to 1 µs</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span>m<span class="op">.</span>buckets<span class="op">[</span><span class="dv">2</span><span class="op">].</span>count<span class="op">,</span> <span class="dv">2</span><span class="op">);</span>   <span class="co">// up to 4 µs</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span>m<span class="op">.</span>buckets<span class="op">.</span>back<span class="op">().</span>count<span class="op">,</span> <span class="dv">3</span><span class="op">);</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The test cases share one Seastar application, so what one leaves on a
+shard, such as a <code>thread_local</code> variable that it set, or a
+background fiber that it didn’t wait for, the next one finds. The runner
+checks one thing at the end: if any failed future was abandoned, without
+anyone looking at its exception, the program fails at the end, with exit
+code 3. It also prints the seed of the random-number engine that it
+gives each shard, <code>testing::local_random_engine</code>, from
+<code>&lt;seastar/testing/random.hh&gt;</code>: a test that draws its
+random numbers from it can be run again with the same numbers, with
+<code>--random-seed</code>.</p>
+<h3 class="unnumbered" id="fixtures">Fixtures</h3>
+<p>Many tests need the same thing set up before them, and taken down
+after them, even when they fail: a <em>fixture</em>. Boost.Test’s
+fixtures can’t wait, so Seastar has its own:
+<code>SEASTAR_FIXTURE_TEST_CASE</code>, from
+<code>&lt;seastar/testing/test_fixture.hh&gt;</code>. The fixture is a
+class whose <code>setup()</code> and <code>teardown()</code> may return
+futures; the test’s body is a member function of a class derived from
+the fixture, so it uses the fixture’s members as its own. Shoal’s
+fixture starts the store on every shard:</p>
+<div class="code-file">
+<code>shoal/v16/unit_tests.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The data of all the shards, which a test that uses this fixture finds</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="co">// started before it runs, and empty, and which is stopped after it, even</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="co">// if it fails.</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> shoal_fixture <span class="op">{</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// A test is a const member function of a class derived from the</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// fixture, so what it changes must be mutable.</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">mutable</span> sharded<span class="op">&lt;</span>store<span class="op">&gt;</span> db<span class="op">;</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    <span class="at">mutable</span> abort_source never<span class="op">;</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> setup<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Real scheduling groups aren&#39;t needed in tests.</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> db<span class="op">.</span>start<span class="op">(</span>scheduling_groups<span class="op">{</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>            <span class="op">.</span>keys <span class="op">=</span> default_scheduling_group<span class="op">(),</span></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>            <span class="op">.</span>rewrite <span class="op">=</span> default_scheduling_group<span class="op">()});</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> teardown<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> db<span class="op">.</span>stop<span class="op">();</span></span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Executes a request, made of these words, and returns its reply.</span></span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span>sstring<span class="op">&gt;</span> run<span class="op">(</span>request req<span class="op">)</span> <span class="at">const</span> <span class="op">{</span></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> r <span class="op">=</span> <span class="cf">co_await</span> execute<span class="op">(</span>db<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>req<span class="op">),</span> never<span class="op">);</span></span>
+<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="bu">std::</span>get<span class="op">&lt;</span>sstring<span class="op">&gt;(*</span>r<span class="op">);</span></span>
+<span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb7-25"><a href="#cb7-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-26"><a href="#cb7-26" aria-hidden="true" tabindex="-1"></a>SEASTAR_FIXTURE_TEST_CASE<span class="op">(</span>test_keys_on_every_shard<span class="op">,</span> shoal_fixture<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-27"><a href="#cb7-27" aria-hidden="true" tabindex="-1"></a>    request mset<span class="op">{</span><span class="st">&quot;MSET&quot;</span><span class="op">};</span></span>
+<span id="cb7-28"><a href="#cb7-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">100</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb7-29"><a href="#cb7-29" aria-hidden="true" tabindex="-1"></a>        mset<span class="op">.</span>push_back<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;key</span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> i<span class="op">));</span></span>
+<span id="cb7-30"><a href="#cb7-30" aria-hidden="true" tabindex="-1"></a>        mset<span class="op">.</span>push_back<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;value</span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> i<span class="op">));</span></span>
+<span id="cb7-31"><a href="#cb7-31" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-32"><a href="#cb7-32" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span><span class="cf">co_await</span> run<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>mset<span class="op">)),</span> <span class="st">&quot;+OK</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb7-33"><a href="#cb7-33" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span><span class="cf">co_await</span> run<span class="op">({</span><span class="st">&quot;DBSIZE&quot;</span><span class="op">}),</span> <span class="st">&quot;:100</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb7-34"><a href="#cb7-34" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span><span class="cf">co_await</span> run<span class="op">({</span><span class="st">&quot;GET&quot;</span><span class="op">,</span> <span class="st">&quot;key42&quot;</span><span class="op">}),</span></span>
+<span id="cb7-35"><a href="#cb7-35" aria-hidden="true" tabindex="-1"></a>                        <span class="st">&quot;$7</span><span class="sc">\r\n</span><span class="st">value42</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb7-36"><a href="#cb7-36" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Each shard has its part of the keys, all of them.</span></span>
+<span id="cb7-37"><a href="#cb7-37" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> keys <span class="op">=</span> <span class="cf">co_await</span> db<span class="op">.</span>map_reduce0<span class="op">([]</span> <span class="op">(</span>store<span class="op">&amp;</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-38"><a href="#cb7-38" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> s<span class="op">.</span>data<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb7-39"><a href="#cb7-39" aria-hidden="true" tabindex="-1"></a>    <span class="op">},</span> <span class="dt">size_t</span><span class="op">(</span><span class="dv">0</span><span class="op">),</span> <span class="bu">std::</span>plus<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;());</span></span>
+<span id="cb7-40"><a href="#cb7-40" aria-hidden="true" tabindex="-1"></a>    <span class="ex">BOOST_</span>REQUIRE_EQUAL<span class="op">(</span>keys<span class="op">,</span> <span class="dv">100</span><span class="op">);</span></span>
+<span id="cb7-41"><a href="#cb7-41" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Test cases run on shard 0, so a test reaches the other shards as the
+program does, through <code>sharded&lt;&gt;</code> services and
+<code>invoke_on()</code>: here, <code>execute()</code> forwards each
+request to its key’s shard, so these tests cross shards, as long as they
+run with <code>-c2</code> or more, as above. The test’s body is a
+<code>const</code> member function, as the macro declares it, so the
+members that it changes must be <code>mutable</code>. A fixture can also
+be shared by the tests of a test suite, with
+<code>BOOST_AUTO_TEST_SUITE(name, *testing::async_fixture&lt;F&gt;())</code>,
+which sets it up once before the suite’s first test, and takes it down
+after the last.</p>
+<h3 class="unnumbered" id="files-time-and-failures">Files, time and
+failures</h3>
+<p>Three more of Seastar’s tools for tests are worth knowing, though
+Shoal’s unit tests don’t need them.</p>
+<p><code>tmp_dir</code>, from
+<code>&lt;seastar/util/tmp_file.hh&gt;</code>, makes a new directory for
+a test’s files, under <code>$TMPDIR</code>, or <code>/tmp</code>, and
+removes it, with everything in it, when the test is done, even if it
+failed: <code>tmp_dir::do_with()</code> calls a function with the
+<code>tmp_dir</code>, whose <code>get_path()</code> is the directory,
+and <code>tmp_dir::do_with_thread()</code> calls it in a Seastar
+thread.</p>
+<p><code>manual_clock</code>, which <a
+href="ch-time.html#ch-time">chapter 9</a> introduced, is a clock whose
+time moves only when a test calls <code>manual_clock::advance()</code>,
+which schedules the functions of the timers that it made due, on every
+shard. A test of something that happens after an hour then takes no time
+at all, if the code that it tests lets it choose the clock, as a
+template parameter. Shoal’s store doesn’t: its timers are
+<code>timer&lt;expiry_clock&gt;</code>, and <code>expiry_clock</code> is
+<code>lowres_clock</code>, so Shoal’s tests of expiry wait in real time,
+with margins.</p>
+<p>Code that handles a failure is code too, and is rarely run. As <a
+href="ch-memory.html#ch-memory">chapter 20</a> explained, Seastar’s
+allocator can fail on purpose:
+<code>memory::with_allocation_failures()</code>, from
+<code>&lt;seastar/util/alloc_failure_injector.hh&gt;</code>, calls a
+function again and again, making its first allocation throw
+<code>std::bad_alloc</code>, then its second, and so on, until a call
+has no failure, so that a test can check that every failure leaves
+things as they should be. It needs Seastar’s own allocator, which the
+<code>debug</code> build replaces, so the failures are injected only in
+the <code>dev</code> build, or in a Seastar configured with
+<code>--enable-alloc-failure-injector</code>. For other failures,
+Seastar has nothing, and both of the large Seastar projects wrote their
+own <em>error injection</em>: named points in the server’s code at which
+a test, through the server’s REST API, makes it throw an exception,
+sleep, or wait. ScyllaDB’s <code>utils::error_injection</code> is
+compiled in only in its <code>debug</code>, <code>dev</code> and
+<code>sanitize</code> builds, and Redpanda’s
+<code>finjector::honey_badger</code> only in builds without
+<code>NDEBUG</code>, so that a <code>release</code> build pays nothing
+for them.</p>
+<h2 class="unnumbered" id="the-debug-build">The debug build</h2>
+<p>Seastar’s <code>debug</code> build helps find bugs that in a
+<code>release</code> build happen only rarely, or are hard to diagnose
+when they do happen. It makes such bugs happen quickly, and reports them
+where they happen. For example, a bug that shows only when tasks run in
+an unusual order may hide in a <code>release</code> build for a long
+time, but the <code>debug</code> build runs tasks in a random order, so
+the bug soon shows. And a use of memory after it was freed may crash a
+<code>release</code> build much later, somewhere else, or not at all,
+but the <code>debug</code> build stops the program at the bad access,
+and reports where the memory was allocated and where it was freed.</p>
+<p>This makes the <code>debug</code> build slow: about 150 times slower
+than the <code>release</code> build, in <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>’s
+measurement. So during development, a developer normally builds and
+tests in the <code>dev</code> build, whose tests build and run much
+faster. The tests run in the <code>debug</code> build when the code is
+ready, before it’s accepted, and when the developer looks for a bug that
+the <code>debug</code> build is good at finding, such as a use of freed
+memory.</p>
+<p>These are the changes that the <code>debug</code> mode makes in
+Seastar, and so does the <code>sanitize</code> mode, which is the same
+but optimized:</p>
+<ul>
+<li><strong>Sanitizers check the program as it runs.</strong> The
+compiler adds checks to every memory access and to many other
+operations, and these checks cause much of the <code>debug</code>
+build’s slowness. Three sanitizers are on:
+<ul>
+<li><em>AddressSanitizer</em> stops the program at an access to memory
+after it was freed, or beyond the end of an allocation, and reports
+where the memory was allocated and where it was freed.</li>
+<li><em>LeakSanitizer</em> reports, when the program exits, the memory
+that was never freed (<a
+href="ch-memory-leaks.html#ch-memory-leaks">chapter 30</a>). On Linux,
+the compiler option that turns on AddressSanitizer,
+<code>-fsanitize=address</code>, also turns on LeakSanitizer.</li>
+<li><em>UndefinedBehaviorSanitizer</em> checks for what C++ leaves
+undefined, such as a signed integer that overflows, a shift by too many
+bits, or a <code>static_cast</code> to a derived class that the object
+isn’t. Unlike AddressSanitizer, it only prints a message, and lets the
+program go on, so a test that runs into undefined behavior still passes,
+unless it runs with the environment variable
+<code>UBSAN_OPTIONS=halt_on_error=1</code>, as Seastar’s own tests
+do.</li>
+</ul></li>
+<li><strong>Every <code>co_await</code> and every continuation
+yields.</strong> <code>need_preempt()</code> always says yes, and a
+continuation of a future that is already ready, which a
+<code>release</code> build runs immediately, is scheduled as a task. So
+code that works correctly only when some future is always ready, or only
+when nothing else happens across a preemption point, is much more likely
+to break, and to break quickly.</li>
+<li><strong>Tasks run in a shuffled order.</strong> Each new task swaps
+places with a random one in the queue, and the reactor runs a random
+number of tasks between polls, so code that works correctly only when
+independent tasks run in a particular order is likely to break quickly
+too.</li>
+<li><strong>The system’s allocator replaces Seastar’s,</strong> so that
+AddressSanitizer can watch every allocation. Memory isn’t divided among
+the shards, and <code>-m</code> has no effect.</li>
+<li><strong>Extra checks.</strong> Seastar checks things that are too
+expensive to check in production, and stops the program when a check
+fails. For example, it checks for:
+<ul>
+<li>a <code>shared_ptr</code> or <code>lw_shared_ptr</code> whose
+reference count is used on a shard other than the one that created it,
+and a <code>foreign_ptr</code> used on a shard other than its owner’s
+(<a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>);</li>
+<li>a promise made ready on a shard other than the one where a
+continuation was attached to its future;</li>
+<li>a <code>gate</code> that is moved or destroyed while a
+<code>gate::holder</code> still holds it;</li>
+<li>a <code>data_sink</code>, which is what an
+<code>output_stream</code> writes to, given a <code>put()</code> before
+its previous <code>put()</code> finished, or destroyed while a
+<code>put()</code> is in progress.</li>
+</ul></li>
+<li><strong>Stacks are guarded.</strong> A Seastar thread’s stack gets a
+guard page, and the compiler adds stack-clash protection, so an overflow
+crashes immediately, rather than overwriting memory. The
+<code>dev</code> build has these guards too, but the
+<code>release</code> build doesn’t.</li>
+</ul>
+<p>A program built against a <code>debug</code> Seastar gets its
+debug-mode definitions, such as <code>SEASTAR_DEBUG</code>, whatever the
+program’s own build type, as <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>
+explained; building it as <code>Debug</code> too leaves its own code
+unoptimized, which is easier to follow in gdb. For Shoal, in a build
+directory of its own, with an installed <code>debug</code> Seastar (as
+<a href="ch-getting-started.html#ch-getting-started">chapter 3</a>
+configured Shoal with an installed <code>release</code> one), and its
+tests run against that build:</p>
+<pre><code>$ cmake -S . -B build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_PREFIX_PATH=\
+&quot;$HOME/seastar-install-debug;$SEASTAR_SRC/build/debug/_cooking/installed&quot;
+$ cmake --build build-debug
+$ cd ../test &amp;&amp; ./run 16 --shoal ../v16/build-debug/shoal</code></pre>
+<blockquote>
+<p><strong>Draft note, for the editors:</strong> the paragraph above
+assumes that Seastar pull request <a
+href="https://github.com/scylladb/seastar/pull/3817"
+class="uri">https://github.com/scylladb/seastar/pull/3817</a> is merged,
+as <a href="ch-getting-started.html#ch-getting-started">chapter 3</a>’s
+note does. Until it is, the debug-mode definitions apply only to a
+program built as <code>Debug</code>, so a program built against a
+<code>debug</code> Seastar must be built as <code>Debug</code>, as the
+command above does. Remove this note when the pull request is
+merged.</p>
+</blockquote>
+<p>Shoal 16 in a <code>debug</code> build passes its unit tests, but the
+first time we ran its integration tests in one, nine of them failed.
+Seven failed because Shoal crashed when it started with a log to replay,
+with an assertion:</p>
+<pre><code>future.cc:144: void seastar::future_state_base::ignore(): Assertion `0 &amp;&amp; &quot;invalid state for ignore&quot;&#39; failed.</code></pre>
+<p>The replay of the log, since version 10 (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>),
+executed each request with <code>execute_here()</code>, and ignored the
+future that it returned, with <code>ignore_ready_future()</code>, which
+assumes that the future is ready: with no log to commit to yet, nothing
+waits. In a <code>release</code> build it was ready. But
+<code>execute_here()</code> ends with a <code>handle_exception()</code>,
+a continuation, which a <code>debug</code> build schedules instead of
+running, so the future wasn’t ready yet. That was a bug in every version
+since 10, which only the <code>debug</code> build showed: the code
+relied on something that Seastar doesn’t promise. Version 16 replays a
+request with the command’s own function, which doesn’t wait at all:</p>
+<div class="code-file">
+<code>shoal/v16/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Executes a request from the log, as Shoal starts. The log holds only</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// requests that Shoal itself recorded; one that failed then, such as an</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">// LPUSH to a key that held a string, fails again, and changes nothing.</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">// Version 16: until now, this called execute_here(), and ignored the</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="co">// future that it returned, which it assumed was ready: the store has no</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="co">// log yet, so nothing waits for a commit. In a release build it was, but</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="co">// in a debug build, a continuation of a ready future, such as</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="co">// execute_here()&#39;s handle_exception(), is scheduled, rather than run at</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="co">// once, so the future wasn&#39;t ready yet, and ignore_ready_future() aborted.</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="co">// The command&#39;s own function doesn&#39;t wait, and returns its reply immediately.</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> replay<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">0</span><span class="op">])</span> <span class="op">==</span> <span class="st">&quot;flushall&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>expirations<span class="op">.</span>clear<span class="op">();</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>data<span class="op">.</span>clear<span class="op">();</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>used_memory <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span><span class="op">;</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>db<span class="op">.</span>maxmemory <span class="op">&amp;&amp;</span> db<span class="op">.</span>used_memory <span class="op">&gt;</span> db<span class="op">.</span>maxmemory<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>        evict<span class="op">(</span>db<span class="op">);</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">*</span> cmd <span class="op">=</span> find_command<span class="op">(</span>req<span class="op">);</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>cmd <span class="op">&amp;&amp;</span> right_arity<span class="op">(*</span>cmd<span class="op">,</span> req<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>        cmd<span class="op">-&gt;</span>on_shard<span class="op">(</span>db<span class="op">,</span> req<span class="op">);</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Of the other two failures, one was a mistake in a test.
+<code>test_copy_keys</code>, from <a
+href="ch-rpc.html#ch-rpc">chapter 27</a>, gives a key 1,000 seconds to
+live, starts a replica, and checked that the replica’s copy of the key
+had more than 990 seconds left. In a <code>debug</code> build the copy
+took more than 10 seconds. The test now allows 100: a margin in a test
+must allow for the slowest build that it runs in.</p>
+<p>The last one was a bug in Seastar.
+<code>test_many_large_values</code>, which <a
+href="ch-coordination.html#ch-coordination">chapter 10</a> added, sends
+ten values of 60 MB simultaneously, 600 MB that Shoal writes to its log.
+In a <code>debug</code> build, the test timed out in about half of the
+runs, because Shoal wrote its log at about 2.4 MB a second. That wasn’t
+the <code>debug</code> build’s slowness: in the other runs of the same
+program, the test passed. And the slow processes weren’t busy. Their
+threads were asleep most of the time, while each write, which the disk
+finished in about a millisecond, took about 75.</p>
+<p>The reactor’s loop, as <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+explained, calls its pollers one after another, small objects that each
+check for one kind of event. Two of them must run in a fixed order. The
+I/O scheduler’s poller (<a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>) puts the
+requests that it decides to send now in a buffer, and the kernel
+submission poller, which must come after it, gives the buffer’s requests
+to the kernel. The reactor creates the two in that order, but it adds
+each poller to its list with a task, and the <code>debug</code> build
+shuffles all tasks, these too. So in a <code>debug</code> build each
+shard gets its pollers in a random order, and in about half of the
+processes the shard that wrote the log had these two the wrong way
+around. Then a request that the I/O scheduler put in the buffer waited
+there until the next pass. With the io_uring backend, the reactor may
+sleep while I/O is in flight, and the I/O scheduler’s poller doesn’t
+report that it did anything, so the reactor often went to sleep first.
+The request stayed in the buffer until something else, a timer, woke the
+reactor up, about 75 milliseconds later. Every write of the log waited
+that long.</p>
+<p>A <code>release</code> build runs tasks in order, so it adds the
+pollers in the order that it creates them, and has no such bug. The
+<code>debug</code> build didn’t make the bug more likely; it made it
+possible, in code that relied on something that the <code>debug</code>
+build deliberately doesn’t keep, the order of tasks. That’s twice in one
+chapter: Shoal’s replay relied on a future being ready, and Seastar’s
+reactor on the order of its tasks, and both worked in
+<code>release</code> only because of something that they weren’t
+promised. We reported the bug as Seastar issue <a
+href="https://github.com/scylladb/seastar/issues/3844"
+class="uri">https://github.com/scylladb/seastar/issues/3844</a>. Until
+it’s fixed, the tests of a <code>debug</code> build can avoid it with a
+longer <code>--idle-poll-time-us</code>, which <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+introduced: the reactor polls for that long before it sleeps, so a
+request in the buffer is sent in the next pass:</p>
+<pre><code>$ ./run 16 --shoal ../v16/build-debug/shoal --server-option=&quot;--idle-poll-time-us 100000&quot;</code></pre>
+<p>With it, all of Shoal 16’s tests pass in a <code>debug</code> build,
+in 116 seconds, against 30 in a <code>release</code> build.</p>
+<h2 class="unnumbered" id="code-coverage">Code coverage</h2>
+<p>How much of a program do its tests run? A <em>coverage</em> build
+records, as the program runs, which pieces of its code ran, and a tool
+then shows the lines that no test reached. The tools aren’t particular
+to Seastar. The most precise today is Clang’s <em>source-based</em>
+coverage, which ties what it records to the source rather than to the
+compiled code, so that its report follows the source even in an
+optimized build: the compiler options
+<code>-fprofile-instr-generate -fcoverage-mapping</code>, and the tools
+<code>llvm-profdata</code> and <code>llvm-cov</code>. GCC has its own,
+the option <code>--coverage</code> and the tool <code>gcov</code>.
+Redpanda uses Clang’s, through its Bazel build, and so does ScyllaDB,
+whose <code>test.py --coverage</code> runs its tests and makes the
+report. For Shoal, with a Seastar built by Clang, and with two more
+options, which the third point below explains:</p>
+<pre><code>$ cmake -S . -B build-coverage -G Ninja -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_PREFIX_PATH=&quot;$HOME/seastar-install-clang;$SEASTAR_SRC/build/release/_cooking/installed&quot; \
+    -DCMAKE_CXX_FLAGS=&quot;-fprofile-instr-generate -fcoverage-mapping \
+        -mllvm -enable-single-byte-coverage -mllvm -conditional-counter-update&quot; \
+    -DCMAKE_EXE_LINKER_FLAGS=-fprofile-instr-generate
+$ cmake --build build-coverage
+$ export LLVM_PROFILE_FILE=$PWD/coverage/%p.profraw
+$ build-coverage/shoal_unit_tests -- -c2 -m1G
+$ (cd ../test &amp;&amp; ./run 16 --shoal ../v16/build-coverage/shoal)
+$ llvm-profdata merge -o shoal.profdata coverage/*.profraw
+$ llvm-cov report build-coverage/shoal -object build-coverage/shoal_unit_tests \
+      -instr-profile shoal.profdata -ignore-filename-regex=unit_tests.cc $PWD</code></pre>
+<p>Each process writes what it recorded to a file of its own, which
+<code>LLVM_PROFILE_FILE</code> names, with <code>%p</code> for its
+process ID, since the tests start many servers;
+<code>llvm-profdata</code> adds them up, and
+<code>llvm-cov report</code> gives each file’s coverage, of Shoal’s own
+files (Seastar’s weren’t compiled for coverage), and
+<code>llvm-cov show</code> the source, with whether each line ran. Three
+things about a Seastar program matter here.</p>
+<p><strong>The coverage is written when the program exits.</strong> The
+coverage runtime writes it in a function that runs when the process
+exits normally, from <code>exit()</code> or a return from
+<code>main()</code>. A server that’s killed, or ends with
+<code>_exit()</code> or an abort, writes nothing. Shoal’s tests killed,
+with <code>SIGKILL</code>, the servers of their own that were still
+running when a test ended, and the first time we measured Shoal’s
+coverage, 34 of the 56 servers that the tests started left empty
+files:</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+<col style="width: 26%" />
+</colgroup>
+<thead>
+<tr>
+<th>Servers left running are stopped by</th>
+<th style="text-align: right;">Servers whose coverage was written</th>
+<th style="text-align: right;">Lines</th>
+<th style="text-align: right;">Functions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SIGKILL</code></td>
+<td style="text-align: right;">22 of 56</td>
+<td style="text-align: right;">81.2%</td>
+<td style="text-align: right;">82.2%</td>
+</tr>
+<tr>
+<td><code>SIGTERM</code></td>
+<td style="text-align: right;">52 of 56</td>
+<td style="text-align: right;">94.4%</td>
+<td style="text-align: right;">96.8%</td>
+</tr>
+</tbody>
+</table>
+<p>With <code>SIGTERM</code>, which makes Shoal stop cleanly, as <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>
+explained, the tests now find that they run 94.4% of Shoal’s lines, not
+81.2%: the code of the admin API, for example, was run by tests whose
+servers were killed, and seemed never to run at all. The 4 servers whose
+coverage is still lost are those that tests kill on purpose, to check
+that Shoal survives a crash. A server that ends with
+<code>_exit()</code> must write its coverage itself, by calling the
+runtime’s <code>__llvm_profile_dump()</code>, as ScyllaDB does before
+its own <code>_exit()</code>; ScyllaDB’s REST API can also call it, so
+that a test can collect the coverage of a server that it’s about to
+kill.</p>
+<p>Stopping the servers cleanly found something else, too. Two tests’
+servers now took 10 seconds each to stop: tests of Shoal’s TLS port,
+which left a client connected. When a Seastar TLS connection closes,
+Seastar sends the TLS alert that closes the session, and then, in the
+background, waits for the client’s, up to
+<code>tls::options::bye_timeout</code>, 10 seconds by default, and the
+reactor doesn’t exit until that wait is over. A server can’t choose a
+shorter one, since <code>tls::listen()</code> takes no options, though
+TLS doesn’t require the wait at all. We reported it as Seastar issue <a
+href="https://github.com/scylladb/seastar/issues/3845"
+class="uri">https://github.com/scylladb/seastar/issues/3845</a>, and the
+tests now close their clients.</p>
+<p><strong>Use bytes, set only once, instead of counters.</strong> By
+default, each piece of code gets a counter, an ordinary global variable,
+which every shard’s thread increments. Shards that run the same code
+then write the same memory, whose cache line moves from core to core at
+every increment, as <a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a> explained
+for any memory that shards share. But coverage doesn’t need counts, only
+whether each piece of code ran. With
+<code>-mllvm -enable-single-byte-coverage</code>, each piece of code
+gets a byte instead of a counter, and with
+<code>-mllvm -conditional-counter-update</code>, the code sets the byte
+only if it isn’t set yet: after the first time, the shards only read it,
+and each keeps the cache line in its own cache. The build above uses
+both options. We measured Shoal’s speed with
+<code>valkey-benchmark</code>, as <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+did: 20 million <code>SET</code>s and then <code>GET</code>s of random
+keys out of ten million, in pipelines of 64 requests on 64 connections,
+without the log. In thousands of requests a second, the best of three to
+six runs:</p>
+<table>
+<colgroup>
+<col style="width: 15%" />
+<col style="width: 21%" />
+<col style="width: 21%" />
+<col style="width: 21%" />
+<col style="width: 21%" />
+</colgroup>
+<thead>
+<tr>
+<th>Build</th>
+<th style="text-align: right;">1 shard: <code>SET</code></th>
+<th style="text-align: right;">1 shard: <code>GET</code></th>
+<th style="text-align: right;">2 shards: <code>SET</code></th>
+<th style="text-align: right;">2 shards: <code>GET</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No coverage</td>
+<td style="text-align: right;">2,809</td>
+<td style="text-align: right;">3,210</td>
+<td style="text-align: right;">3,977</td>
+<td style="text-align: right;">4,465</td>
+</tr>
+<tr>
+<td>Counters (the default)</td>
+<td style="text-align: right;">2,534</td>
+<td style="text-align: right;">2,938</td>
+<td style="text-align: right;">1,798</td>
+<td style="text-align: right;">2,288</td>
+</tr>
+<tr>
+<td>Bytes, set only once</td>
+<td style="text-align: right;">2,150</td>
+<td style="text-align: right;">2,600</td>
+<td style="text-align: right;">3,202</td>
+<td style="text-align: right;">3,787</td>
+</tr>
+</tbody>
+</table>
+<p>With counters, two shards serve fewer requests than one did, because
+they fight over the cache lines. With bytes set only once, two shards
+keep 80% to 85% of the speed that they have without coverage. Shoal’s
+tests, which run it on two shards, took 55 seconds with counters, 31
+with bytes set once, and 29 without coverage.</p>
+<p>Bytes give up two things that counters give. One is how many times
+each line ran: <code>llvm-cov show</code> reports 1 for every line that
+ran. The other is <em>branch coverage</em>, whether each condition in an
+<code>if</code> was both true and false, which <code>llvm-cov</code>
+then doesn’t report at all. That’s because Clang doesn’t give every
+branch a counter of its own: it computes how many times a condition was
+false by subtracting, from how many times the <code>if</code> ran, how
+many times the condition was true. Bytes, which only say whether code
+ran, can’t be subtracted, so Clang 22 records no branches with them.
+Also, both <code>-mllvm</code> options are LLVM’s own settings, not
+documented options of Clang, so a new version of Clang may change them;
+we used Clang 22. Clang’s other kind of coverage,
+<code>-fsanitize-coverage</code>, made for fuzzers, is also cheap. But
+it records which pieces of the optimized code ran, and finds their
+source lines only through the debug information, so in an optimized
+build, where the compiler merged or removed pieces of code, it can’t say
+as exactly which lines ran.</p>
+<p><strong>Coverage has nothing to do with the build’s checks.</strong>
+A coverage build can be any build: it tells which code ran, not whether
+it ran correctly, so the <code>debug</code> build’s shuffling and
+sanitizers add nothing to it, and its slowness only makes the tests take
+longer. The build above is Shoal’s ordinary optimized one.</p>
+<p>A line that no test runs is a question, not necessarily a fault: most
+of Shoal’s are the handling of errors that tests don’t make happen, such
+as a short write to the log, the kind of code that the error injection
+earlier in this chapter is for. But some are a test that’s missing.
+<code>llvm-cov show</code> prints a file’s source, with each line
+preceded by its number and by how many times it ran, which with bytes is
+1 or 0, and empty for a line with no code. Here it shows part of Shoal’s
+rewrite of its log (we removed some of the source’s indentation, to fit
+the page):</p>
+<pre><code>$ llvm-cov show build-coverage/shoal -object build-coverage/shoal_unit_tests \
+      -instr-profile shoal.profdata commands.cc
+...
+ 1529|      1|size_t position = 0;
+ 1530|      1|do {
+ 1531|      1|    position = data.scan(position, [this] (auto&amp; element) {
+ ...
+ 1536|      1|    if (rewriting-&gt;uncommitted() &gt;= max_uncommitted) {
+ 1537|       |        // Written, but not flushed: the new log must be durable
+ 1538|       |        // only when it replaces the old one, and hand_over()
+ 1539|       |        // commits it then.
+ 1540|      0|        co_await rewriting-&gt;write();
+ 1541|      1|    } else {
+ 1542|      1|        co_await coroutine::maybe_yield();
+ 1543|      1|    }
+ 1544|      1|} while (position != 0 &amp;&amp; !stopping.abort_requested());
+...</code></pre>
+<p>Line 1540 never ran. It writes the new log before the rewrite is
+done, when more than a megabyte of it waits in memory, and no test
+rewrote a log that large (exercise 5).</p>
+<h2 class="unnumbered" id="fuzzing">Fuzzing</h2>
+<p>A test checks the inputs that its author thought of. Shoal’s unit
+test of its parser cuts a request at every possible place, but it’s
+still one input, which we chose. A server’s parser gets whatever its
+clients send, cut into buffers wherever the network happened to cut it,
+and its bugs hide in combinations that nobody thought to write a test
+for: a buffer that ends between a <code>\r</code> and its
+<code>\n</code>, or in the middle of a length, or just after a request
+that was refused.</p>
+<p>A <em>fuzzer</em> looks for those combinations. libFuzzer, which is
+part of Clang, calls a function of the program again and again, each
+time with an input that it made by changing an earlier one: flipping
+bits, inserting and erasing bytes, splicing two inputs together. It also
+measures each input’s code coverage, which parts of the program it ran,
+as the previous section measured the tests’, and keeps the inputs that
+ran something that no earlier input ran, so that its next changes start
+from them. In this way it works its way into the program, thousands of
+inputs a second, for as long as it’s allowed to run, until the function
+crashes, a sanitizer reports a bug, or a check that the function makes
+fails. Then it saves the input that did it, which is a ready reproducer
+of the bug.</p>
+<h3 class="unnumbered" id="a-fuzz-test-of-shoals-parser">A fuzz test of
+Shoal’s parser</h3>
+<p>The function that libFuzzer calls is
+<code>LLVMFuzzerTestOneInput()</code>, with the input’s bytes. Crashes
+and the sanitizers’ reports come for free, but a fuzz test finds more
+bugs if it can also tell whether a result is correct, without knowing
+what the correct result is. A common way to do that is to compute the
+same thing in two ways that must agree. For a parser of a stream there’s
+a natural pair: parsing the input in one buffer, and parsing it cut into
+small buffers. Shoal’s parser must find the same requests, and the same
+error, either way. This is Shoal 16’s fuzz test, in
+<code>resp_fuzz.cc</code>:</p>
+<div class="code-file">
+<code>shoal/v16/resp_fuzz.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The parser must find the same requests, and the same error, wherever</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="co">// the stream&#39;s buffers cut the input: in one buffer, and in buffers of 1</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="co">// to 8 bytes.</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> check<span class="op">(</span><span class="bu">std::</span>string_view input<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> whole <span class="op">=</span> <span class="cf">co_await</span> parse<span class="op">({</span>input<span class="op">});</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> size <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> size <span class="op">&lt;=</span> <span class="dv">8</span><span class="op">;</span> size<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">&gt;</span> pieces<span class="op">;</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> input<span class="op">.</span>size<span class="op">();</span> i <span class="op">+=</span> size<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>            pieces<span class="op">.</span>push_back<span class="op">(</span>input<span class="op">.</span>substr<span class="op">(</span>i<span class="op">,</span> size<span class="op">));</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span><span class="cf">co_await</span> parse<span class="op">(</span>pieces<span class="op">)</span> <span class="op">!=</span> whole<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>            fmt<span class="op">::</span>print<span class="op">(</span>stderr<span class="op">,</span> <span class="st">&quot;different in buffers of </span><span class="sc">{}</span><span class="st"> bytes</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> size<span class="op">);</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>abort<span class="op">();</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>parse()</code> is like the unit test’s helper, but it also
+returns the protocol error that ended the input, if one did, and its
+memory semaphore has only a megabyte, so that a large length after a
+<code>$</code> makes the parser refuse the request, rather than allocate
+up to half a gigabyte.</p>
+<p>Why buffers of 1 to 8 bytes? Buffers of one byte end after every byte
+of the input, so the parser meets the end of a buffer at every place
+where one can be. But such a buffer never holds the end of one part of a
+request together with the beginning of the next, as a real buffer
+usually does, and buffers of 2 to 8 bytes do. Cutting the input in two
+at every place, as the unit test does, would test both too, but it would
+parse an input of 200 bytes 200 times. With the eight sizes, each input
+is parsed only nine times, counting the parse in one buffer, so
+libFuzzer can try more inputs.</p>
+<p>The parser needs a reactor: it reads an <code>input_stream</code>,
+waits on a semaphore, and returns futures. But libFuzzer gives the
+program its <code>main()</code>, and calls
+<code>LLVMFuzzerTestOneInput()</code> in its own thread, where no
+reactor runs. Seastar’s own fuzz test, of <code>sstring</code>, doesn’t
+need one, and Seastar’s documentation of fuzzing is about such code. But
+a Seastar application’s interesting code usually does need a reactor,
+and it can be fuzzed too: the reactor can run in a thread of its own, as
+Seastar’s testing library runs it for unit tests.
+<code>testing::global_test_runner()</code>, from
+<code>&lt;seastar/testing/test_runner.hh&gt;</code>, starts it, and its
+<code>run_sync()</code> gives the reactor a function that returns a
+future, and waits until that future resolves. The reactor starts in
+<code>LLVMFuzzerInitialize()</code>, which libFuzzer calls, if the
+program defines it, once before the first input:</p>
+<div class="code-file">
+<code>shoal/v16/resp_fuzz.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co">// libFuzzer looks for leaks while the reactor runs, and would report the</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="co">// queue through which other threads send work to the reactor: the queue</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="co">// keeps a tag in its pointers&#39; high bits, so LeakSanitizer doesn&#39;t see them.</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="at">extern</span> <span class="st">&quot;C&quot;</span> <span class="at">const</span> <span class="dt">char</span><span class="op">*</span> __lsan_default_suppressions<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="st">&quot;leak:seastar::alien::message_queue</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">;</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a><span class="co">// The signals of a crash, which libFuzzer handles: it saves the input</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a><span class="co">// that crashed the program.</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">int</span> crash_signals<span class="op">[]</span> <span class="op">=</span> <span class="op">{</span>SIGSEGV<span class="op">,</span> SIGABRT<span class="op">,</span> SIGILL<span class="op">,</span> SIGFPE<span class="op">};</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a><span class="co">// Unblocks the crash signals in the calling thread.</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> unblock_crash_signals<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">sigset_t</span> set<span class="op">;</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>    sigemptyset<span class="op">(&amp;</span>set<span class="op">);</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> sig <span class="op">:</span> crash_signals<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>        sigaddset<span class="op">(&amp;</span>set<span class="op">,</span> sig<span class="op">);</span></span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a>    pthread_sigmask<span class="op">(</span>SIG_UNBLOCK<span class="op">,</span> <span class="op">&amp;</span>set<span class="op">,</span> <span class="kw">nullptr</span><span class="op">);</span></span>
+<span id="cb15-20"><a href="#cb15-20" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-21"><a href="#cb15-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-22"><a href="#cb15-22" aria-hidden="true" tabindex="-1"></a><span class="co">// libFuzzer calls this once, before the first input. It starts the</span></span>
+<span id="cb15-23"><a href="#cb15-23" aria-hidden="true" tabindex="-1"></a><span class="co">// reactor, on one shard, in a thread of its own. The test runner blocks</span></span>
+<span id="cb15-24"><a href="#cb15-24" aria-hidden="true" tabindex="-1"></a><span class="co">// most signals, so that only the reactor handles them, and the reactor</span></span>
+<span id="cb15-25"><a href="#cb15-25" aria-hidden="true" tabindex="-1"></a><span class="co">// installs its own handlers of the crash signals, which print a</span></span>
+<span id="cb15-26"><a href="#cb15-26" aria-hidden="true" tabindex="-1"></a><span class="co">// backtrace. libFuzzer installs its handlers after this, but only where</span></span>
+<span id="cb15-27"><a href="#cb15-27" aria-hidden="true" tabindex="-1"></a><span class="co">// no other handler is installed: put back the handlers that were there</span></span>
+<span id="cb15-28"><a href="#cb15-28" aria-hidden="true" tabindex="-1"></a><span class="co">// before, and unblock the signals, in both threads.</span></span>
+<span id="cb15-29"><a href="#cb15-29" aria-hidden="true" tabindex="-1"></a><span class="at">extern</span> <span class="st">&quot;C&quot;</span> <span class="dt">int</span> LLVMFuzzerInitialize<span class="op">(</span><span class="dt">int</span><span class="op">*</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">***</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-30"><a href="#cb15-30" aria-hidden="true" tabindex="-1"></a>    <span class="kw">struct</span> sigaction saved<span class="op">[</span><span class="bu">std::</span>size<span class="op">(</span>crash_signals<span class="op">)];</span></span>
+<span id="cb15-31"><a href="#cb15-31" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="bu">std::</span>size<span class="op">(</span>crash_signals<span class="op">);</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb15-32"><a href="#cb15-32" aria-hidden="true" tabindex="-1"></a>        sigaction<span class="op">(</span>crash_signals<span class="op">[</span>i<span class="op">],</span> <span class="kw">nullptr</span><span class="op">,</span> <span class="op">&amp;</span>saved<span class="op">[</span>i<span class="op">]);</span></span>
+<span id="cb15-33"><a href="#cb15-33" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-34"><a href="#cb15-34" aria-hidden="true" tabindex="-1"></a>    <span class="at">static</span> <span class="dt">char</span><span class="op">*</span> reactor_argv<span class="op">[]</span> <span class="op">=</span> <span class="op">{</span><span class="kw">const_cast</span><span class="op">&lt;</span><span class="dt">char</span><span class="op">*&gt;(</span><span class="st">&quot;resp_fuzz&quot;</span><span class="op">),</span></span>
+<span id="cb15-35"><a href="#cb15-35" aria-hidden="true" tabindex="-1"></a>                                   <span class="kw">const_cast</span><span class="op">&lt;</span><span class="dt">char</span><span class="op">*&gt;(</span><span class="st">&quot;-c1&quot;</span><span class="op">),</span> <span class="kw">nullptr</span><span class="op">};</span></span>
+<span id="cb15-36"><a href="#cb15-36" aria-hidden="true" tabindex="-1"></a>    testing<span class="op">::</span>global_test_runner<span class="op">().</span>start<span class="op">(</span><span class="dv">2</span><span class="op">,</span> reactor_argv<span class="op">);</span></span>
+<span id="cb15-37"><a href="#cb15-37" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The reactor starts with the first task given to it.</span></span>
+<span id="cb15-38"><a href="#cb15-38" aria-hidden="true" tabindex="-1"></a>    testing<span class="op">::</span>global_test_runner<span class="op">().</span>run_sync<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb15-39"><a href="#cb15-39" aria-hidden="true" tabindex="-1"></a>        unblock_crash_signals<span class="op">();</span></span>
+<span id="cb15-40"><a href="#cb15-40" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> make_ready_future<span class="op">();</span></span>
+<span id="cb15-41"><a href="#cb15-41" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb15-42"><a href="#cb15-42" aria-hidden="true" tabindex="-1"></a>    unblock_crash_signals<span class="op">();</span></span>
+<span id="cb15-43"><a href="#cb15-43" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="bu">std::</span>size<span class="op">(</span>crash_signals<span class="op">);</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb15-44"><a href="#cb15-44" aria-hidden="true" tabindex="-1"></a>        sigaction<span class="op">(</span>crash_signals<span class="op">[</span>i<span class="op">],</span> <span class="op">&amp;</span>saved<span class="op">[</span>i<span class="op">],</span> <span class="kw">nullptr</span><span class="op">);</span></span>
+<span id="cb15-45"><a href="#cb15-45" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-46"><a href="#cb15-46" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb15-47"><a href="#cb15-47" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-48"><a href="#cb15-48" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-49"><a href="#cb15-49" aria-hidden="true" tabindex="-1"></a><span class="at">extern</span> <span class="st">&quot;C&quot;</span> <span class="dt">int</span> LLVMFuzzerTestOneInput<span class="op">(</span><span class="at">const</span> <span class="dt">uint8_t</span><span class="op">*</span> data<span class="op">,</span> <span class="dt">size_t</span> size<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-50"><a href="#cb15-50" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string_view input<span class="op">(</span><span class="kw">reinterpret_cast</span><span class="op">&lt;</span><span class="at">const</span> <span class="dt">char</span><span class="op">*&gt;(</span>data<span class="op">),</span> size<span class="op">);</span></span>
+<span id="cb15-51"><a href="#cb15-51" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Run check() in the reactor, and wait for it.</span></span>
+<span id="cb15-52"><a href="#cb15-52" aria-hidden="true" tabindex="-1"></a>    testing<span class="op">::</span>global_test_runner<span class="op">().</span>run_sync<span class="op">([</span>input<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb15-53"><a href="#cb15-53" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> check<span class="op">(</span>input<span class="op">);</span></span>
+<span id="cb15-54"><a href="#cb15-54" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb15-55"><a href="#cb15-55" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb15-56"><a href="#cb15-56" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Two parts of this code are there because the reactor and libFuzzer
+share one program:</p>
+<ul>
+<li><strong>libFuzzer must get the crash signals.</strong> It saves the
+input that crashed the program from its handlers of the signals of a
+crash, such as <code>SIGABRT</code>, which <code>abort()</code> raises.
+But when the reactor starts, it installs its own handlers, which print a
+backtrace and kill the program, and libFuzzer, which installs its
+handlers after <code>LLVMFuzzerInitialize()</code>, doesn’t replace
+another’s. And the test runner blocks most signals in the thread that
+starts it, so that only the reactor handles them, and the reactor’s
+thread, which starts from there, inherits that. Without putting back the
+old handlers and unblocking the signals, a failed check would kill the
+program without saving the input that failed it.</li>
+<li><strong>A false leak must be suppressed.</strong> After an input
+that allocated more memory than it freed, libFuzzer asks LeakSanitizer
+to look for leaks, while the reactor runs, unlike LeakSanitizer’s usual
+check at the program’s exit, after the reactor stopped. A running
+reactor has a queue through which other threads send it work, a
+<code>boost::lockfree::queue</code>, which keeps a tag in its pointers’
+high bits, so LeakSanitizer doesn’t recognize them as pointers, and
+reports the queue’s memory as leaked.
+<code>__lsan_default_suppressions()</code> tells LeakSanitizer to ignore
+it. Redpanda suppresses the same report.</li>
+</ul>
+<h3 class="unnumbered" id="building-and-running-it">Building and running
+it</h3>
+<p>The fuzz test is built with Clang, against a Seastar built in its
+<code>fuzz</code> mode (by
+<code>./configure.py --mode=fuzz --compiler=clang++</code>, and
+installed, here, in <code>$HOME/seastar-install-fuzz</code>). This mode
+is the <code>sanitize</code> build, with its sanitizers, its extra
+checks and the system’s allocator that AddressSanitizer needs, plus the
+code that measures coverage for libFuzzer, which the compiler option
+<code>-fsanitize=fuzzer-no-link</code> adds. Seastar passes that option
+on to the code of a program built against it, so Shoal’s coverage is
+measured too. Shoal’s <code>CMakeLists.txt</code> builds the fuzz test
+only when it’s asked to:</p>
+<div class="code-file">
+<code>shoal/v16/CMakeLists.txt</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="co"># The fuzz test of the parser, built with -DSHOAL_FUZZ=ON, by Clang,</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="co"># against a Seastar built in its fuzz mode. libFuzzer gives the program</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="co"># its main().</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span>(SHOAL_FUZZ)</span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Seastar&#39;s fuzz build links with this target, which its installed</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>  <span class="co"># package doesn&#39;t define yet.</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">if</span>(<span class="ot">NOT</span> <span class="ot">TARGET</span> <span class="bn">Sanitizers::fuzzer</span>)</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">add_library</span>(<span class="bn">Sanitizers::fuzzer</span> <span class="ot">INTERFACE</span> <span class="ot">IMPORTED</span>)</span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">target_compile_options</span>(<span class="bn">Sanitizers::fuzzer</span></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>      <span class="ot">INTERFACE</span> -fsanitize=fuzzer-no-link)</span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">target_link_options</span>(<span class="bn">Sanitizers::fuzzer</span></span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>      <span class="ot">INTERFACE</span> -fsanitize=fuzzer-no-link)</span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>  <span class="cf">endif</span>()</span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a>  <span class="co"># Compile as Seastar&#39;s fuzz build does: optimized a little, with debug</span></span>
+<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a>  <span class="co"># information, for the reports&#39; line numbers.</span></span>
+<span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a>  <span class="kw">set</span>(<span class="dv">CMAKE_CXX_FLAGS_FUZZ</span> <span class="st">&quot;-O1 -g&quot;</span>)</span>
+<span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a>  <span class="kw">add_executable</span>(<span class="bn">shoal_resp_fuzz</span> resp_fuzz.cc resp.cc)</span>
+<span id="cb16-18"><a href="#cb16-18" aria-hidden="true" tabindex="-1"></a>  <span class="kw">target_link_libraries</span>(<span class="bn">shoal_resp_fuzz</span> <span class="ot">PRIVATE</span> <span class="bn">Seastar::seastar_testing</span>)</span>
+<span id="cb16-19"><a href="#cb16-19" aria-hidden="true" tabindex="-1"></a>  <span class="kw">target_link_options</span>(<span class="bn">shoal_resp_fuzz</span> <span class="ot">PRIVATE</span> -fsanitize=fuzzer)</span>
+<span id="cb16-20"><a href="#cb16-20" aria-hidden="true" tabindex="-1"></a><span class="cf">endif</span>()</span></code></pre></div>
+<p>The program links with <code>-fsanitize=fuzzer</code>, which adds
+libFuzzer itself, and its <code>main()</code>.
+<code>Sanitizers::fuzzer</code> is the target through which Seastar
+passes its option on; Seastar’s installed package should define it, but
+doesn’t yet, so Shoal defines it if it’s missing. As with the
+<code>debug</code> build, Shoal is built in Seastar’s mode,
+<code>Fuzz</code>:</p>
+<pre><code>$ cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Fuzz \
+    -DSHOAL_FUZZ=ON -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_PREFIX_PATH=\
+&quot;$HOME/seastar-install-fuzz;$SEASTAR_SRC/build/fuzz/_cooking/installed&quot;
+$ cmake --build build-fuzz --target shoal_resp_fuzz</code></pre>
+<p>Left to itself, libFuzzer starts from an empty input, and knows
+nothing of the protocol: it can discover a request only by chance, one
+change at a time. The first steps came quickly. An input that starts
+with a <code>*</code> runs the code that reads an array’s count, which
+no earlier input ran, so libFuzzer kept the first such input, within a
+second; a digit and a newline after the <code>*</code> ran more new
+code, and so did a <code>$</code> after them, and after 18 seconds
+libFuzzer had an input that started with <code>*3</code>, a newline and
+a <code>$</code>. But a request needs much more: after each
+<code>$</code>, a length, a <code>\r\n</code>, an argument exactly as
+long as the length says, and another <code>\r\n</code>. Each step is a
+guess, of which of the hundreds of inputs that libFuzzer kept to change,
+where, and to what, and in three minutes on our machine, about 240,000
+inputs, it never got past that <code>$</code>. Almost all the inputs it
+kept didn’t start with a <code>*</code>, and the parser read them as
+inline requests, words on a line. The length is the hardest step:
+libFuzzer doesn’t know that the number after the <code>$</code> says how
+many bytes follow, so an argument of the right length comes only by
+luck. Fuzzers are bad at such fields, whose value depends on other parts
+of the input. Two of libFuzzer’s options help:</p>
+<ul>
+<li><strong>A dictionary</strong>, <code>fuzz/resp.dict</code>, lists
+pieces of the protocol, here <code>"*"</code>, <code>"$"</code> and
+<code>"\x0D\x0A"</code> (<code>\r\n</code>), which libFuzzer inserts
+into its inputs.</li>
+<li><strong>Seeds</strong>, in <code>fuzz/seeds</code>, are valid inputs
+to start from: here a <code>GET</code>, and a pipeline of a
+<code>SET</code> and a <code>PING</code>. libFuzzer changes them as it
+changes its own inputs, including numbers written in digits, so that a
+<code>$3</code> can become a much larger length.</li>
+</ul>
+<p>The first directory on the command line is the <em>corpus</em>:
+libFuzzer reads the inputs it kept in an earlier run from it, and saves
+the new ones it keeps there. <code>-max_len</code> limits the inputs’
+length, since each input is parsed nine times, and a parser’s bugs
+usually show in short inputs. Without <code>-max_total_time</code>, it
+runs until it finds a bug, or until it’s stopped. We ran it for ten
+minutes (and cut the ends of its output’s lines):</p>
+<pre><code>$ mkdir corpus
+$ build-fuzz/shoal_resp_fuzz corpus fuzz/seeds -dict=fuzz/resp.dict \
+      -max_len=256 -max_total_time=600
+...
+INFO: seed corpus: files: 2 min: 22b max: 41b total: 63b
+#3      INITED cov: 1335 ft: 1839 corp: 2/63b exec/s: 0
+#4      NEW    cov: 1401 ft: 1984 corp: 3/104b lim: 41 exec/s: 0
+#5      NEW    cov: 1542 ft: 2402 corp: 4/145b lim: 41 exec/s: 0
+#6      NEW    cov: 1542 ft: 2404 corp: 5/186b lim: 41 exec/s: 0
+...
+#65536  pulse  cov: 1805 ft: 6803 corp: 328/14524b lim: 132 exec/s: 2048
+...
+#524288 pulse  cov: 1982 ft: 8307 corp: 485/39Kb lim: 256 exec/s: 1094
+...
+#633222 DONE   cov: 1982 ft: 8310 corp: 488/39Kb lim: 256 exec/s: 1053</code></pre>
+<p>Each line starts with the number of inputs run so far.
+<code>NEW</code> marks an input that libFuzzer kept, and
+<code>pulse</code> lines come now and then. <code>cov</code> counts the
+connections between pieces of code that the inputs ran, in the whole
+program, including Seastar’s code, whose coverage is measured too;
+<code>ft</code> counts finer distinctions, such as how many times each
+ran; <code>corp</code> gives the number and size of the inputs kept; and
+<code>lim</code> is the inputs’ length limit, which libFuzzer raises
+slowly up to <code>-max_len</code>. In ten minutes, it ran 633,222
+inputs, about a thousand a second, and found no bug.</p>
+<p>How much of the parser did it reach? A build with coverage, as the
+previous section built, can run the inputs that libFuzzer kept, once
+each (<code>-runs=0</code> runs only the corpus). They ran three
+quarters of <code>resp.cc</code>’s lines, and all of the parser’s except
+a few, among them the admission of large arguments and the refusal of
+the requests that need more memory than the semaphore has. Apart from a
+report of an internal error, which should never run, every line they
+missed needs an input longer than 64 KB, which <code>-max_len=256</code>
+didn’t allow: a line of more than 64 KB, a second argument after an
+admitted large one, or the end of a refused argument longer than the
+megabyte. A larger <code>-max_len</code> would let libFuzzer make such
+inputs, but each of them would take much longer to parse nine times.</p>
+<p>To see what a bug looks like, we planted one in the parser. It strips
+the <code>\r</code> at the end of an inline request by looking at the
+character before the <code>\n</code> in the current buffer, which is
+wrong when the <code>\r</code> came at the end of the previous buffer.
+Shoal’s unit tests, which have no inline request, don’t notice.
+libFuzzer, whose seeds have no inline request either, found the bug in
+three runs out of three, after 13 to 91 inputs, in less than a second.
+This is one of those runs, with the same command as above:</p>
+<pre><code>...
+#11     NEW    cov: 1568 ft: 2979 corp: 9/260b lim: 41 exec/s: 0
+#13     NEW    cov: 1568 ft: 2980 corp: 10/299b lim: 41 exec/s: 0
+different in buffers of 1 bytes
+==132148== ERROR: libFuzzer: deadly signal
+...
++3\015\012\015\012$1\015\012k\015\012$1\015\012v\015\012*1\015\012$4\015\012
+artifact_prefix=&#39;./&#39;; Test unit written to ./crash-1c7521d28fa976e4352c4020e</code></pre>
+<p>The input that failed is in the file <code>crash-1c75...</code>, and
+libFuzzer also printed it, with octal escapes. Running the program with
+that file, instead of a directory, runs just that input, which is how to
+reproduce the bug, in a debugger if needed. And with
+<code>-minimize_crash=1</code>, libFuzzer looks for a shorter input that
+fails in the same way, by erasing and changing parts of it. From the 37
+bytes of <code>crash-1c75...</code>, it got down to two,
+<code>\r\n</code>, in 7 seconds. Then it spent 10 minutes, its default
+time limit, running over four million inputs of one byte: its changes
+are random, so it doesn’t notice that it has already tried all 256 of
+them. A shorter <code>-max_total_time</code> ends the search sooner. In
+one buffer, that’s an empty line, which is no request; in buffers of one
+byte, the parser returns a request whose only word is
+<code>\r</code>.</p>
+<p>Neither of the large Seastar applications fuzzes much. ScyllaDB has
+no fuzz tests. Its tests make random inputs of their own, such as random
+schemas and data (<code>random_schema</code> and
+<code>random_mutation_generator</code>), and Raft’s
+<code>randomized_nemesis_test</code> runs a cluster through random
+failures; but these tests choose their inputs blindly, without
+libFuzzer’s measuring of each input’s coverage. Redpanda has five
+libFuzzer tests: of its buffers (<code>iobuf</code>), its serialization
+format (<code>serde</code>), a radix tree, a compressed store of
+segments’ metadata, and its store of access-control lists
+(<code>acl_store</code>). The last needs a reactor, and runs it, as
+Shoal’s test does, in a thread of its own, with libFuzzer’s signal
+handlers restored. Its build runs each of these tests, for 30 or 60
+seconds, when it’s configured for fuzzing.</p>
+<h2 class="unnumbered" id="benchmarks">Benchmarks</h2>
+<p>A <em>benchmark</em> measures, rather than checks. Seastar’s
+<code>perf_tests</code> library runs a function again and again, in a
+reactor, for a while, and reports the time of each call, and what the
+CPU did for it; a program links it as <code>seastar_perf_testing</code>.
+Shoal 16 has two, in <code>perf_tests.cc</code>, written with
+<code>PERF_TEST</code> and <code>PERF_TEST_F</code>, from
+<code>&lt;seastar/testing/perf_tests.hh&gt;</code>:</p>
+<div class="code-file">
+<code>shoal/v16/perf_tests.cc</code>
+</div>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A pipeline of 100 GET requests, in RESP.</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="at">static</span> <span class="at">const</span> <span class="bu">std::</span>string pipeline <span class="op">=</span> <span class="op">[]</span> <span class="op">{</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string s<span class="op">;</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">100</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> key <span class="op">=</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;key:</span><span class="sc">{:06}</span><span class="st">&quot;</span><span class="op">,</span> i<span class="op">);</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>        s <span class="op">+=</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;*2</span><span class="sc">\r\n</span><span class="st">$3</span><span class="sc">\r\n</span><span class="st">GET</span><span class="sc">\r\n</span><span class="st">$</span><span class="sc">{}\r\n{}\r\n</span><span class="st">&quot;</span><span class="op">,</span> key<span class="op">.</span>size<span class="op">(),</span> key<span class="op">);</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> s<span class="op">;</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a><span class="op">}();</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a><span class="co">// Parses the pipeline, from one buffer, as a connection&#39;s reader would,</span></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a><span class="co">// and returns the number of requests.</span></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;</span> parse_pipeline<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&gt;</span> buffers<span class="op">;</span></span>
+<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a>    buffers<span class="op">.</span>emplace_back<span class="op">(</span>pipeline<span class="op">.</span>data<span class="op">(),</span> pipeline<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb20-16"><a href="#cb20-16" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> util<span class="op">::</span>as_input_stream<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>buffers<span class="op">));</span></span>
+<span id="cb20-17"><a href="#cb20-17" aria-hidden="true" tabindex="-1"></a>    semaphore memory<span class="op">(</span><span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">int32_t</span><span class="op">&gt;::</span>max<span class="op">());</span></span>
+<span id="cb20-18"><a href="#cb20-18" aria-hidden="true" tabindex="-1"></a>    request_reader reader<span class="op">(</span>in<span class="op">,</span> memory<span class="op">,</span> memory<span class="op">.</span>available_units<span class="op">());</span></span>
+<span id="cb20-19"><a href="#cb20-19" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> requests <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb20-20"><a href="#cb20-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">auto</span> req <span class="op">=</span> <span class="cf">co_await</span> reader<span class="op">.</span>read<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb20-21"><a href="#cb20-21" aria-hidden="true" tabindex="-1"></a>        perf_tests<span class="op">::</span>do_not_optimize<span class="op">(*</span>req<span class="op">);</span></span>
+<span id="cb20-22"><a href="#cb20-22" aria-hidden="true" tabindex="-1"></a>        requests<span class="op">++;</span></span>
+<span id="cb20-23"><a href="#cb20-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-24"><a href="#cb20-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> requests<span class="op">;</span></span>
+<span id="cb20-25"><a href="#cb20-25" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb20-26"><a href="#cb20-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb20-27"><a href="#cb20-27" aria-hidden="true" tabindex="-1"></a><span class="co">// A test whose function returns the number of things it did (here, in a</span></span>
+<span id="cb20-28"><a href="#cb20-28" aria-hidden="true" tabindex="-1"></a><span class="co">// future) has the time of each reported, rather than of the whole. The</span></span>
+<span id="cb20-29"><a href="#cb20-29" aria-hidden="true" tabindex="-1"></a><span class="co">// test&#39;s own function can&#39;t be a coroutine, since its return type is</span></span>
+<span id="cb20-30"><a href="#cb20-30" aria-hidden="true" tabindex="-1"></a><span class="co">// deduced: it calls one.</span></span>
+<span id="cb20-31"><a href="#cb20-31" aria-hidden="true" tabindex="-1"></a>PERF_TEST<span class="op">(</span>resp<span class="op">,</span> parse_pipeline<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-32"><a href="#cb20-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> parse_pipeline<span class="op">();</span></span>
+<span id="cb20-33"><a href="#cb20-33" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>shoal/v16/perf_tests.cc</code>
+</div>
+<div class="sourceCode" id="cb21"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A table of a million keys, which a fixture, a class whose constructor</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="co">// runs once before the test&#39;s iterations, fills.</span></span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> table_fixture <span class="op">{</span></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>    key_table<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> table<span class="op">;</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>string<span class="op">&gt;</span> keys<span class="op">;</span></span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> next <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>    <span class="co">// where the next iteration&#39;s lookups start</span></span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>    table_fixture<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">1&#39;000&#39;000</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>            keys<span class="op">.</span>push_back<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;key:</span><span class="sc">{:07}</span><span class="st">&quot;</span><span class="op">,</span> i<span class="op">));</span></span>
+<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a>            table<span class="op">.</span>try_emplace<span class="op">(</span>keys<span class="op">.</span>back<span class="op">());</span></span>
+<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb21-12"><a href="#cb21-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-13"><a href="#cb21-13" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb21-14"><a href="#cb21-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-15"><a href="#cb21-15" aria-hidden="true" tabindex="-1"></a><span class="co">// Looks up 1,000 keys, scattered over the table; each iteration goes on</span></span>
+<span id="cb21-16"><a href="#cb21-16" aria-hidden="true" tabindex="-1"></a><span class="co">// from where the last stopped, so that the keys aren&#39;t in the CPU&#39;s cache.</span></span>
+<span id="cb21-17"><a href="#cb21-17" aria-hidden="true" tabindex="-1"></a>PERF_TEST_F<span class="op">(</span>table_fixture<span class="op">,</span> find<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-18"><a href="#cb21-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">1000</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb21-19"><a href="#cb21-19" aria-hidden="true" tabindex="-1"></a>        next <span class="op">=</span> <span class="op">(</span>next <span class="op">+</span> <span class="dv">7919</span><span class="op">)</span> <span class="op">%</span> keys<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb21-20"><a href="#cb21-20" aria-hidden="true" tabindex="-1"></a>        perf_tests<span class="op">::</span>do_not_optimize<span class="op">(</span>table<span class="op">.</span>find<span class="op">(</span>keys<span class="op">[</span>next<span class="op">]));</span></span>
+<span id="cb21-21"><a href="#cb21-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-22"><a href="#cb21-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">1000</span><span class="op">;</span></span>
+<span id="cb21-23"><a href="#cb21-23" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>PERF_TEST_F</code>’s class is a fixture, whose constructor runs
+once, before the test’s calls, which are calls of a member function of a
+class derived from it. <code>perf_tests::do_not_optimize()</code> keeps
+the compiler from dropping a computation whose result nobody uses. And
+the test returns how many things it did, so that each is timed.</p>
+<p>By default, <code>perf_tests</code> runs each test five times, for a
+second each time, and a test whose future is ready immediately, as both
+of these are, is called again and again for that whole second, without
+yielding. The reactor’s stall detector, which <a
+href="ch-stalls.html#ch-stalls">chapter 22</a> explained, would report
+that, every time, so we raise its threshold to two seconds. And we keep
+only the columns that the text below discusses (the others are the
+iterations, the tasks, and the library’s own overhead):</p>
+<pre><code>$ build/shoal_perf_tests -c1 -m1G --blocked-reactor-notify-ms 2000 \
+    --columns runtime,allocs,inst,cycles
+single run iterations:    0
+single run duration:      1.000s
+number of runs:           5
+number of cores:          1
+random seed:              2111200820
+start/stop overhead:      2.218µs (3.753µs)
+
+test                           runtime     allocs       inst     cycles
+resp.parse_pipeline    41.79ns ± 0.13%      2.120    1046.34      191.6
+table_fixture.find     73.77ns ± 1.04%      0.000     158.69      338.2</code></pre>
+<p>The columns are the time of each request or lookup, with its spread
+over the runs, then its allocations, and its instructions and cycles,
+which the library counts with the CPU’s counters. A lookup in a table of
+a million keys takes 74 ns, most of it a miss in the CPU’s cache: the
+same lookup of keys that stay in the cache, as our first version of the
+test did, without <code>next</code>, took 12.4 ns, with the same 159
+instructions. (Each number is the best of three runs.) Run benchmarks
+without <code>--overprovisioned</code>, unlike the tests above: a
+benchmark wants its shards pinned to their cores, and a shard that
+sleeps when it’s idle takes longer to wake up. <a
+href="ch-talking-between-shards.html#ch-talking-between-shards">Chapter 14</a>
+measured a call to another shard at 950 nanoseconds, and at 5,355 with
+idle polling turned off, as <code>--overprovisioned</code> turns it off.
+ScyllaDB has 53 such benchmarks, of its own parts.</p>
+<h2 class="unnumbered" id="exercises-28">Exercises</h2>
+<ol type="1">
+<li><p>Add a unit test of <code>BLPOP</code>: one call of
+<code>execute()</code> blocks, waiting for a key, and another, an
+<code>LPUSH</code> to that key, wakes it up. How does the test make sure
+that the <code>BLPOP</code> waits before the <code>LPUSH</code>
+comes?</p></li>
+<li><p>Write a small Seastar program that works in a
+<code>release</code> build and fails in a <code>debug</code> build,
+because it relies on the order in which two fibers run. Then make it
+correct.</p></li>
+<li><p>Write a fuzz test of Shoal’s <code>key_table</code>: interpret
+the input as a sequence of operations, insertions, lookups and erasures
+of keys, apply them to a <code>key_table</code> and to a
+<code>std::unordered_map</code>, and check that the two always agree.
+How many different keys should it use?</p></li>
+<li><p>Add a benchmark of <code>execute_here()</code> executing a
+<code>GET</code> of a key that exists. Which takes longer, parsing a
+request or executing it?</p></li>
+<li><p>Write a test that makes Shoal rewrite a log large enough for the
+rewrite to write its new log before it’s done, which, as the section on
+coverage found, no test did, and check with a coverage build that the
+code now runs.</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-observability.html">Chapter 28: Observability</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-memory-leaks.html">Chapter 30: Finding memory leaks</a></span>
+</nav>
+</body>
+</html>

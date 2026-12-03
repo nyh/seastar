@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Preface – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="index.html" />
+  <link rel="next" href="part-introduction.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="index.html" accesskey="p">Asynchronous Programming with Seastar</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="part-introduction.html" accesskey="n">Part I: Getting to know Seastar</a></span>
+</nav>
+<main>
+<h1 class="unnumbered" id="preface">Preface</h1>
+<p>This book teaches you to write server applications with Seastar, the
+C++ framework behind ScyllaDB, Redpanda and other systems that get the
+most out of modern hardware. It starts from the reasons Seastar exists
+and from your first Seastar program, and it ends with the techniques
+that large Seastar applications rely on in production: isolating their
+components from each other, making sure no long task holds up all the
+others, and finding the bugs that asynchronous code is prone to.</p>
+<p>It is written for programmers who know C++ and want to write fast
+server applications. “Fast” has two meanings here, and Seastar is about
+both: high throughput, serving as many requests per second as the
+hardware allows, and low latency, answering each request quickly and
+predictably, even under heavy load. You don’t need any experience with
+asynchronous programming, with Seastar, or with high-performance
+programming in general; the book explains each idea when it is
+needed.</p>
+<p>Seastar relies on parts of C++ that many programmers rarely use, and
+on a few that hold surprises even for experienced ones. Where the book
+needs such a topic, it explains it in a short section marked as a
+<em>C++ corner</em>. If you already know the subject, skip the corner;
+if you don’t, it tells you just enough to follow the rest of the
+chapter. The index lists them all, under <em>C++ corner</em>.</p>
+<p>To build and run the programs in this book, you need a Linux computer
+and a recent compiler. Seastar supports the last two major versions of
+GCC and of Clang, and the last two C++ standards, which at the time of
+writing are C++23 and C++26; everything in this book works with C++23.
+Any computer with a few cores will do for learning. Some experiments in
+the later chapters are more interesting with more cores and a fast NVMe
+drive, but none of them require it. Getting Seastar, and building your
+first program with it, is the subject of <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>.</p>
+<p>Rather than a collection of unrelated examples, the book develops one
+program from chapter to chapter, adding to it whatever each chapter
+teaches. The program, called Shoal, is a key-value server compatible
+with Redis, so the standard Redis tools and client libraries can talk to
+it, and standard benchmarks can measure it. Shoal starts as a small
+single- core server in <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>, and by the end of
+the book it is sharded across all cores, stores its data on disk,
+replicates it to another server, and reports metrics.</p>
+<p>Every version of Shoal in the book is a complete program that builds,
+runs and passes its tests. The text shows only the code that is new in
+each chapter; the full source of every version is available online, in
+the <code>shoal</code> directory of the book’s source.<a href="#fn1"
+class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a></p>
+<p>The book has eight parts. The first four are best read in order; each
+builds on the ones before it. After that, you can read the parts in
+whatever order your work requires.</p>
+<ul>
+<li><a href="part-introduction.html#part-introduction">Part I</a>,
+<em>Getting to know Seastar</em>, explains the ideas behind Seastar, its
+history and its uses, takes you on a quick tour of Seastar programming,
+and shows how to set up Seastar for programs of your own.</li>
+<li><a href="part-one-shard.html#part-one-shard">Part II</a>, <em>One
+core</em>, teaches asynchronous programming on a single core: how to
+write asynchronous code, how Seastar schedules it, concurrency, the
+lifetime of objects, time, coordination, error handling, and shutting
+down cleanly. This is the foundation for everything else.</li>
+<li><a href="part-many-cores.html#part-many-cores">Part III</a>,
+<em>Many cores</em>, shows how Seastar divides the machine into shards
+that share nothing, how shards communicate, and how to design an
+application around them.</li>
+<li><a href="part-io.html#part-io">Part IV</a>, <em>I/O</em>, covers
+networking and storage in depth, and the I/O scheduler that keeps
+latency low while the disks are busy.</li>
+<li><a href="part-performance.html#part-performance">Part V</a>,
+<em>Isolation and performance</em>, is about keeping an application fast
+and responsive under load: scheduling groups, memory, code that isn’t
+asynchronous, and stalls.</li>
+<li><a href="part-more-seastar.html#part-more-seastar">Part VI</a>,
+<em>More Seastar</em>, covers two other ways of writing asynchronous
+code, continuations and Seastar threads, how coroutines work underneath,
+and two of Seastar’s biggest subsystems: HTTP and RPC.</li>
+<li><a href="part-production.html#part-production">Part VII</a>,
+<em>From development to production</em>, is about observing, testing,
+debugging and deploying Seastar applications.</li>
+<li><a href="part-world.html#part-world">Part VIII</a>, <em>Seastar in
+the world</em>, surveys the projects built on Seastar, and the lessons
+that their large code bases teach.</li>
+</ul>
+<p>The appendices are for reference: building Seastar, and its
+command-line options.</p>
+<p>Most chapters end with exercises. Some are short; some ask you to
+extend Shoal in a way that a later chapter also takes up, so that you
+can compare your solution with the book’s.</p>
+<p>Despite every effort, this book surely contains mistakes, and Seastar
+will keep changing after it is written. If you find a mistake, or
+something that is out of date, please report it on Seastar’s issue
+tracker, <a href="https://github.com/scylladb/seastar/issues"
+class="uri">https://github.com/scylladb/seastar/issues</a>.</p>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p><a
+href="https://github.com/scylladb/seastar/tree/master/doc/book"
+class="uri">https://github.com/scylladb/seastar/tree/master/doc/book</a><a
+href="#fnref1" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="index.html">Asynchronous Programming with Seastar</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="part-introduction.html">Part I: Getting to know Seastar</a></span>
+</nav>
+</body>
+</html>

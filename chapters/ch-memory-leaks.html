@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 30: Finding memory leaks – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-testing.html" />
+  <link rel="next" href="ch-debugging-and-profiling.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-testing.html" accesskey="p">Chapter 29: Testing</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-debugging-and-profiling.html" accesskey="n">Chapter 31: Debugging and profiling</a></span>
+</nav>
+<main>
+<h1 data-number="30" id="ch-memory-leaks"><span
+class="header-section-number">30</span> Finding memory leaks</h1>
+<p>A server runs for weeks or months, so memory that it fails to free, a
+little on every request, adds up until the server runs out. This chapter
+is about finding such leaks. They come in two kinds, which need
+different tools. Memory that the program can no longer reach, because it
+lost every pointer to it, can be found when the program exits, by
+LeakSanitizer, but only in a program that exits cleanly, as <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a> made
+Shoal do. Memory that the program can still reach, but will never use
+again, can be found only while the program runs, by watching the memory
+it uses grow.</p>
+<h2 class="unnumbered" id="leaksanitizer">LeakSanitizer</h2>
+<p>A <em>memory leak</em> is memory that a program allocated, and never
+freed, because it lost every pointer to it. A server that leaks a little
+memory on every request runs out of memory after days or weeks, and the
+leak is hard to find by reading the code. <em>LeakSanitizer</em> finds
+it. It’s part of AddressSanitizer, which <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a> used to
+find the use of freed memory, so it’s on in every Seastar program built
+against a <code>debug</code> Seastar. When the program exits,
+LeakSanitizer searches the memory the program can still reach (global
+variables, the stacks, the registers, and every block reachable from
+those) for pointers to each block that was never freed. A block that
+nothing points to is a leak, and LeakSanitizer reports it, with the
+place where it was allocated, and makes the program exit with a status
+of 1, so that a test that leaks fails. It works in <code>debug</code>
+mode because there, as <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>
+explained, Seastar uses the system’s memory allocator, whose allocations
+the sanitizers track; a <code>release</code> build uses Seastar’s own
+allocator, and has no LeakSanitizer.</p>
+<p>A program that exits while work is still running leaks that work’s
+memory. <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">Chapter 12</a> explained
+why a server should instead stop its background work, and wait for it,
+before it exits; here is what happens when a program doesn’t. A
+coroutine runs in the background, and the main function ends without
+waiting for it:</p>
+<div class="code-file">
+<code>examples/memory-leaks/abandon.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> background<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> data<span class="op">(</span><span class="dv">1000</span><span class="op">);</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">1</span><span class="bu">h</span><span class="op">);</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> data<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">**</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    app_template app<span class="op">;</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> app<span class="op">.</span>run<span class="op">(</span>argc<span class="op">,</span> argv<span class="op">,</span> <span class="op">[]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>background<span class="op">();</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;main is done&quot;</span><span class="op">);</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Built against a <code>release</code> Seastar, it prints “main is
+done” and exits with a status of 0. Against a <code>debug</code>
+Seastar, it ends with this report (shortened here):</p>
+<pre><code>==292595==ERROR: LeakSanitizer: detected memory leaks
+
+Indirect leak of 4000 byte(s) in 1 object(s) allocated from:
+    ...
+    #7 in std::vector&lt;int, std::allocator&lt;int&gt; &gt;::vector(unsigned long, ...)
+    #8 in background abandon.cc:14
+Indirect leak of 152 byte(s) in 1 object(s) allocated from:
+    #0 in malloc
+    #1 in seastar::internal::coroutine_allocators::operator new(unsigned long)
+    #2 in background() abandon.cc:13
+Indirect leak of 136 byte(s) in 1 object(s) allocated from:
+    ...
+    #2 in seastar::future&lt;void&gt; seastar::sleep&lt;...&gt;(...)
+    #3 in background abandon.cc:17
+Indirect leak of 104 byte(s) in 1 object(s) allocated from:
+    ...
+    #6 in seastar::future&lt;void&gt; seastar::future&lt;void&gt;::finally&lt;...&gt;(...)
+    #7 in seastar::future&lt;void&gt; seastar::sleep&lt;...&gt;(...)
+    #8 in background abandon.cc:17
+
+SUMMARY: AddressSanitizer: 4392 byte(s) leaked in 4 allocation(s).</code></pre>
+<p>and an exit status of 1. The 4,000 bytes are the vector’s 1,000
+<code>int</code>s, allocated at line 14. The 152 bytes, allocated by the
+operator that allocates coroutine frames, where
+<code>background()</code> is called (line 13), are the coroutine’s
+frame. The other two blocks were allocated by <code>sleep()</code>: its
+timer, together with the promise that the timer fulfills (136 bytes),
+and a continuation, created by <code>finally()</code>, that owns them
+until the sleep ends (104 bytes). The debugging information that GCC
+produced attributes this call of <code>sleep()</code> to line 17, the
+coroutine’s closing brace, rather than line 15, where the
+<code>co_await</code> is. Inside a coroutine, the line numbers can be
+off like this, so trust the function names on the stack more. The
+program exited while the coroutine was still suspended in its sleep.
+Nothing destroys a suspended coroutine from the outside, so its frame,
+and everything it owns, was never freed.</p>
+<p>All four leaks are <em>indirect</em>. LeakSanitizer calls a block a
+<em>direct</em> leak when no pointer to it remains anywhere, and an
+<em>indirect</em> leak when pointers to it remain, but only in blocks
+that are themselves leaked. Here every block has a pointer to it from
+another leaked block (<a href="#fig:leak-cycle">Figure 30.1</a>), so the
+blocks must form a cycle: the sleep’s continuation owns the timer and
+its promise, and the promise points back to the continuation that waits
+for it, which points on to the coroutine. Every block in a cycle has a
+pointer to it, so all are indirect. Don’t dismiss indirect leaks as less
+important: a leaked cycle is reported only this way, with no direct leak
+to draw your attention.</p>
+<figure id="fig:leak-cycle">
+<img src="figures/leak-cycle.svg"
+alt="The four blocks that abandon.cc leaks. The timer’s promise points to the continuation that waits for it, which owns the timer, and points on to the coroutine that waits for the sleep, whose frame owns the vector. Nothing the program can still reach points to any of them, but each has a pointer to it from another, so all four are indirect leaks." />
+<figcaption>Figure 30.1: The four blocks that <code>abandon.cc</code>
+leaks. The timer’s promise points to the continuation that waits for it,
+which owns the timer, and points on to the coroutine that waits for the
+sleep, whose frame owns the vector. Nothing the program can still reach
+points to any of them, but each has a pointer to it from another, so all
+four are indirect leaks.</figcaption>
+</figure>
+<p>Real leaks can hide among such reports. A program that never stops
+its background work is reported to leak every time, and its developers
+soon learn to ignore the report, or turn LeakSanitizer off (with the
+environment variable <code>ASAN_OPTIONS=detect_leaks=0</code>), and then
+a real leak goes unnoticed. A program that stops cleanly, and frees
+everything, exits silently, and any report is worth reading. Shoal
+version 7, which <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a> made stop
+cleanly, built against a <code>debug</code> Seastar, passes all its
+tests, including the tests that stop it, which check that it exits with
+a status of 0: had it leaked anything, LeakSanitizer would have made it
+1. Exercise 1 makes <code>abandon.cc</code> stop cleanly.</p>
+<h3 class="unnumbered" id="a-pointer-to-itself">A pointer to itself</h3>
+<p>Seastar programs often give a callback a shared pointer to the object
+that the callback works on, so that the object lives as long as the
+callback might run. This is safe as long as the callback is kept
+somewhere else. But if the callback is stored in the object itself, the
+object and the callback keep each other alive, and neither is ever
+freed:</p>
+<div class="code-file">
+<code>examples/memory-leaks/cycle.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A client&#39;s session, which ends itself if the client is idle for a</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="co">// minute. The timer&#39;s callback must keep the session alive, in case it</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="co">// fires after everyone else let go of it, so it holds a pointer to it.</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> session <span class="op">{</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> buffer <span class="op">=</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;(</span><span class="dv">1000</span><span class="op">);</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;&gt;</span> idle<span class="op">;</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>lw_shared_ptr<span class="op">&lt;</span>session<span class="op">&gt;</span> start_session<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> s <span class="op">=</span> make_lw_shared<span class="op">&lt;</span>session<span class="op">&gt;();</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    s<span class="op">-&gt;</span>idle<span class="op">.</span>set_callback<span class="op">([</span>s<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;session idle for a minute: ending it&quot;</span><span class="op">);</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    s<span class="op">-&gt;</span>idle<span class="op">.</span>arm<span class="op">(</span><span class="dv">1</span><span class="bu">min</span><span class="op">);</span></span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> s<span class="op">;</span></span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">**</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a>    app_template app<span class="op">;</span></span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> app<span class="op">.</span>run<span class="op">(</span>argc<span class="op">,</span> argv<span class="op">,</span> <span class="op">[]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> s <span class="op">=</span> start_session<span class="op">();</span></span>
+<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>        <span class="co">// The client left: cancel the timer, and drop the session.</span></span>
+<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a>        s<span class="op">-&gt;</span>idle<span class="op">.</span>cancel<span class="op">();</span></span>
+<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>        s <span class="op">=</span> <span class="kw">nullptr</span><span class="op">;</span></span>
+<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;main is done&quot;</span><span class="op">);</span></span>
+<span id="cb3-27"><a href="#cb3-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb3-28"><a href="#cb3-28" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Built against a <code>release</code> Seastar, it prints “main is
+done” and exits with a status of 0. Against a <code>debug</code> Seastar
+(shortened again):</p>
+<pre><code>==2435023==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 136 byte(s) in 1 object(s) allocated from:
+    ...
+    #2 in seastar::make_lw_shared&lt;session&gt;() shared_ptr.hh:432
+    #3 in start_session() cycle.cc:25
+Indirect leak of 1000 byte(s) in 1 object(s) allocated from:
+    ...
+    #8 in session::session() cycle.cc:19
+    ...
+    #12 in start_session() cycle.cc:25
+
+SUMMARY: AddressSanitizer: 1136 byte(s) leaked in 2 allocation(s).</code></pre>
+<p>The session, 136 bytes with its <code>lw_shared_ptr</code>’s count,
+is a <em>direct</em> leak, though a pointer to it remains: that pointer
+is the copy of <code>s</code> that the timer’s callback captured, and
+<code>noncopyable_function</code>, which <a
+href="ch-time.html#ch-time">chapter 9</a> explained, keeps a small
+lambda inside itself, so the pointer is inside the session’s own memory.
+A block that only points to itself is reachable from nothing, so
+LeakSanitizer counts it as direct; the buffer, which only the leaked
+session points to, is indirect. Cancelling the timer didn’t help: it
+stops the callback from running, but the callback, and its pointer, are
+still there. Here the callback didn’t need a shared pointer at all: the
+timer is a member of the session, and destroying the session destroys
+the timer, and cancels it, so the callback can never run after the
+session is gone, and can capture a plain pointer. Where a callback may
+outlive the object, it must hold a pointer that doesn’t keep the object
+alive, or the cycle must be broken explicitly, when the object is done
+(exercise 2).</p>
+<h3 class="unnumbered" id="suppressing-false-alarms">Suppressing false
+alarms</h3>
+<p>Not every report is a leak in your code. A library that the program
+uses may allocate memory that it never frees, on purpose, or keep it
+where LeakSanitizer can’t see the pointers to it. Once that happens,
+every run of every test reports it, and, as explained above, a report
+that’s always there teaches people to ignore reports, or to turn
+LeakSanitizer off. A <em>suppression</em> tells LeakSanitizer to ignore
+such a leak, and only it. ScyllaDB has one: since a Seastar update in
+2026 brought in the LTTng-UST library, for Seastar’s tracepoints (<a
+href="ch-observability.html#ch-observability">chapter 28</a>), every
+exit of a <code>debug</code> ScyllaDB, even
+<code>scylla --version</code>, reported memory that the dynamic loader
+allocated for LTTng-UST, and kept only where LeakSanitizer doesn’t look.
+Redpanda suppresses several, among them two in Seastar itself: a queue
+of Seastar’s <code>alien</code> interface, which stores its pointers in
+a form that LeakSanitizer doesn’t recognize as pointers, so that what
+they point to seems leaked, and one in Seastar’s connection balancer,
+<code>conntrack</code>, where Seastar’s issue <a
+href="https://github.com/scylladb/seastar/issues/738"
+class="uri">https://github.com/scylladb/seastar/issues/738</a>, still
+open, reports a leak too.</p>
+<p>A suppression file has a line for each leak to ignore,
+<code>leak:</code> and a pattern, which LeakSanitizer looks for in the
+names of the functions, files and libraries on the stack where the
+leaked block was allocated; lines that start with <code>#</code> are
+comments. The environment variable <code>LSAN_OPTIONS</code> names the
+file. For <code>cycle.cc</code>:</p>
+<pre><code>$ cat lsan.supp
+# The session that start_session() makes keeps itself alive.
+leak:start_session
+$ LSAN_OPTIONS=suppressions=lsan.supp ./cycle
+-----------------------------------------------------
+Suppressions used:
+  count      bytes template
+      2       1136 start_session
+-----------------------------------------------------
+
+main is done</code></pre>
+<p>The exit status is 0, and LeakSanitizer still says what it ignored,
+and how much, so that a suppression that starts to hide more than it
+should shows. A pattern should be as narrow as it can be: one function
+or library, never a whole program, and with a comment that explains why
+the leak isn’t a leak, or which issue will fix it, as ScyllaDB’s one
+suppression has, a paragraph of it, and two of Redpanda’s four.
+ScyllaDB’s installation script wraps each of its programs in a script
+that sets <code>LSAN_OPTIONS</code>, and Redpanda’s test runner sets it
+for its tests.</p>
+<h2 class="unnumbered" id="memory-that-keeps-growing">Memory that keeps
+growing</h2>
+<p>A silent exit doesn’t prove that a program has no leaks. As explained
+above, LeakSanitizer reports only memory that nothing points to anymore.
+Memory that the program can still reach, but will never use again, isn’t
+reported, and a server can run out of that kind just as well: a map with
+an entry for each client, which isn’t erased when the client leaves,
+grows for as long as the server runs. A Seastar program can also leak
+this way through a fiber that waits forever, on a condition variable or
+a semaphore that is never signaled. The waiting fiber’s coroutine frame,
+and everything the frame owns, is still reachable, from the list of
+waiters that the condition variable or semaphore keeps, so it isn’t a
+leak by LeakSanitizer’s definition. One such fiber per request, and
+memory grows until the server stops. Then a clean shutdown, like the one
+in <a href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>,
+wakes or breaks the condition variable or semaphore, the fiber wakes and
+ends, and its memory is freed. So the cleaner the shutdown, the less
+such leaks show at exit. Finding them takes a different kind of test.
+Such a test runs the same work many times, and checks that the memory in
+use stops growing. It runs in a <code>release</code> or <code>dev</code>
+build, where Seastar’s allocator counts the memory in use; in a
+<code>debug</code> build, Seastar’s statistics about memory are made
+up.</p>
+<p>Here is such a leak, and such a test, in one program. Each request
+waits for its reply on a condition variable, and if the reply never
+comes, the request waits forever:</p>
+<div class="code-file">
+<code>examples/memory-leaks/stuck.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Each request waits for its reply, on a condition variable that the code</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co">// that receives replies signals. A request whose reply never comes waits</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="co">// forever: a bug, which a timeout would fix.</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> server <span class="op">{</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    condition_variable replies<span class="op">;</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unordered_set<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> answered<span class="op">;</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    gate requests<span class="op">;</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> request<span class="op">(</span><span class="dt">int</span> id<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> holder <span class="op">=</span> requests<span class="op">.</span>hold<span class="op">();</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> buffer<span class="op">(</span><span class="dv">1000</span><span class="op">);</span>     <span class="co">// the request&#39;s own memory</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> replies<span class="op">.</span>wait<span class="op">([</span><span class="kw">this</span><span class="op">,</span> id<span class="op">]</span> <span class="op">{</span> <span class="cf">return</span> answered<span class="op">.</span>contains<span class="op">(</span>id<span class="op">);</span> <span class="op">});</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>        answered<span class="op">.</span>erase<span class="op">(</span>id<span class="op">);</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> reply<span class="op">(</span><span class="dt">int</span> id<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>        answered<span class="op">.</span>insert<span class="op">(</span>id<span class="op">);</span></span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>        replies<span class="op">.</span>broadcast<span class="op">();</span></span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Wakes the requests still waiting, with an exception, and waits for</span></span>
+<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>    <span class="co">// them to end.</span></span>
+<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> stop<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a>        replies<span class="op">.</span>broken<span class="op">();</span></span>
+<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> requests<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The program runs five rounds of 10,000 requests. It replies to all of
+them except one in a hundred, whose replies are lost, and after each
+round, it measures the shard’s memory with <code>memory::stats()</code>,
+from <code>&lt;seastar/core/memory.hh&gt;</code>, which <a
+href="ch-memory.html#ch-memory">chapter 20</a> explained:
+<code>allocated_memory()</code>, the bytes in use, and
+<code>live_objects()</code>, the allocations not yet freed:</p>
+<div class="code-file">
+<code>examples/memory-leaks/stuck.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">**</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    app_template app<span class="op">;</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> app<span class="op">.</span>run<span class="op">(</span>argc<span class="op">,</span> argv<span class="op">,</span> <span class="op">[]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>        server s<span class="op">;</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> id <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> round <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> round <span class="op">&lt;=</span> <span class="dv">5</span><span class="op">;</span> round<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">10000</span><span class="op">;</span> i<span class="op">++,</span> id<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>                <span class="op">(</span><span class="dt">void</span><span class="op">)</span>s<span class="op">.</span>request<span class="op">(</span>id<span class="op">).</span>handle_exception<span class="op">([]</span> <span class="op">(</span><span class="kw">auto</span><span class="op">)</span> <span class="op">{});</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>                <span class="co">// Lose one reply in a hundred.</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="op">(</span>id <span class="op">%</span> <span class="dv">100</span> <span class="op">!=</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>                    s<span class="op">.</span>reply<span class="op">(</span>id<span class="op">);</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>            <span class="co">// Let the requests that got their replies end, before measuring.</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> sleep<span class="op">(</span><span class="bu">std::</span>chrono::milliseconds<span class="op">(</span><span class="dv">10</span><span class="op">));</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> stats <span class="op">=</span> memory<span class="op">::</span>stats<span class="op">();</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;after round </span><span class="sc">{}</span><span class="st">: </span><span class="sc">{}</span><span class="st"> KB allocated, </span><span class="sc">{}</span><span class="st"> live objects&quot;</span><span class="op">,</span></span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>                         round<span class="op">,</span> stats<span class="op">.</span>allocated_memory<span class="op">()</span> <span class="op">/</span> <span class="dv">1024</span><span class="op">,</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>                         stats<span class="op">.</span>live_objects<span class="op">());</span></span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a>        ⋯</span>
+<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> s<span class="op">.</span>stop<span class="op">();</span></span>
+<span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It sleeps a moment before it measures, so that the requests that got
+their replies have time to end: our first version measured after a mere
+<code>yield()</code>, and counted thousands of requests that were still
+finishing. Built against a <code>release</code> Seastar:</p>
+<pre><code>after round 1: 22716 KB allocated, 1129 live objects
+after round 2: 23820 KB allocated, 1630 live objects
+after round 3: 24668 KB allocated, 2130 live objects
+after round 4: 25368 KB allocated, 2630 live objects
+after round 5: 25936 KB allocated, 3130 live objects</code></pre>
+<p>Every round leaves 500 more objects: 100 stuck requests, of five
+objects each, among them the coroutine’s frame and its buffer (four
+each, when built by Clang). The allocated bytes grow too, but less
+evenly, since the allocator also keeps memory for its pools; the count
+of live objects is the more precise signal.</p>
+<p>This kind of leak is clearly a problem, but a <code>debug</code>
+build’s LeakSanitizer doesn’t find it. When the program exits cleanly,
+its <code>stop()</code> breaks the condition variable, and the stuck
+requests wake up with an exception, and end. So when LeakSanitizer runs,
+at exit, none of them is still alive, and the program exits silently,
+with a status of 0. So how can we find such leaks?</p>
+<h3 class="unnumbered" id="where-the-memory-went">Where the memory
+went</h3>
+<p>A test like the one above, in a <code>release</code> or
+<code>dev</code> build, finds that memory grows, but doesn’t say what
+grows. Seastar’s heap profiling, which <a
+href="ch-memory.html#ch-memory">chapter 20</a> mentioned briefly, does:
+when Seastar is built with <code>configure.py --heap-profiling</code>,
+and the program is run with <code>--heapprof</code>, the allocator
+records the backtrace of a sample of the allocations, about one in every
+so many bytes that <code>--heapprof</code> sets, and
+<code>memory::sampled_memory_profile()</code> returns, for each
+backtrace whose sampled allocations aren’t all freed yet, how many are
+still alive, and about how many bytes they stand for. The program prints
+the three backtraces that hold the most:</p>
+<div class="code-file">
+<code>examples/memory-leaks/stuck.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// With --heapprof, Seastar samples allocations: which places</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="co">// allocated the memory still in use? The three that hold the most.</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> sites <span class="op">=</span> memory<span class="op">::</span>sampled_memory_profile<span class="op">();</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>ranges::sort<span class="op">(</span>sites<span class="op">,</span> <span class="bu">std::</span>greater<span class="op">{},</span> <span class="op">&amp;</span>memory<span class="op">::</span>allocation_site<span class="op">::</span>size<span class="op">);</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> site <span class="op">:</span> sites <span class="op">|</span> <span class="bu">std::</span>views::take<span class="op">(</span><span class="dv">3</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> sampled objects, </span><span class="sc">{}</span><span class="st"> KB, allocated at: </span><span class="sc">{}\n</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>               site<span class="op">.</span>count<span class="op">,</span> site<span class="op">.</span>size <span class="op">/</span> <span class="dv">1024</span><span class="op">,</span> site<span class="op">.</span>backtrace<span class="op">);</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The bytes are an estimate. With <code>--heapprof 4096</code>, the
+allocator samples about one allocation in every 4,096 bytes that the
+program allocates, so each sampled allocation stands for about 4,096
+bytes of allocations, and counts as 4,096 bytes, or as its own size, if
+that’s larger. Below, the first backtrace’s 94 sampled objects, of 1,000
+bytes each, count as 94 times 4,096 bytes, 376 KB, and each of the other
+two is a single allocation of 128 KB. A backtrace is a list of
+addresses, which Seastar’s script
+<code>scripts/seastar-addr2line</code>, in Seastar’s source, turns into
+functions and lines, given the program’s executable:</p>
+<pre><code>$ ./stuck --heapprof 4096 &gt; profile.txt
+$ grep &quot;sampled objects&quot; profile.txt
+94 sampled objects, 376 KB, allocated at: 0x589aa8 0x45b7b9 0x460e0c ...
+1 sampled objects, 128 KB, allocated at: 0x589aa8 0x45b7b9 0x45bbc4 ...
+1 sampled objects, 128 KB, allocated at: 0x589aa8 0x45b7b9 0x45bbc4 ...
+$ grep &quot;sampled objects&quot; profile.txt | head -1 | seastar-addr2line -e stuck
+[Backtrace #0]
+...
+ (inlined by) std::vector&lt;char, std::allocator&lt;char&gt;&gt;::vector(unsigned long, ...)
+ (inlined by) server::request(...) at stuck.cc:30
+server::request(int) at stuck.cc:28
+ (inlined by) main::&#39;lambda&#39;()::operator()(...) at stuck.cc:55
+...</code></pre>
+<p>The first frames are the allocator’s own; the first of the program’s
+is the request’s buffer, at line 30, in <code>request()</code>, called
+at line 55: the memory that stays allocated is the stuck requests’. The
+sampling costs something, and finds only what’s sampled, so it’s for
+looking for a leak that a test found, not for every run. ScyllaDB’s
+build doesn’t enable it, but its gdb script (<a
+href="ch-debugging-and-profiling.html#ch-debugging-and-profiling">chapter 31</a>)
+has a command, <code>scylla heapprof</code>, which reads the samples
+from a process, or from a core dump, and can draw them as a flame
+graph.</p>
+<h2 class="unnumbered" id="a-repeat-test-of-a-server">A repeat test of a
+server</h2>
+<p>A server’s memory can be watched from the outside, through the
+metrics that Seastar keeps of each shard’s memory, which <a
+href="ch-observability.html#ch-observability">chapter 28</a> served to
+Prometheus: Shoal, since version 15, serves them on its admin API’s
+<code>/metrics</code>, among them
+<code>shoal_memory_malloc_live_objects</code>, the objects allocated on
+each shard and not yet freed. So a repeat test of Shoal can be one more
+Python test, which starts a Shoal of its own, with an admin port, runs
+the same work again and again, and reads the count before and after:</p>
+<div class="code-file">
+<code>examples/memory-leaks/test_memory.py</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode python"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> live_objects(admin_port):</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">&quot;&quot;&quot;The number of objects allocated on each shard and not yet freed,</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="co">    from Seastar&#39;s metrics.&quot;&quot;&quot;</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    text <span class="op">=</span> urllib.request.urlopen(<span class="ss">f&#39;http://localhost:</span><span class="sc">{</span>admin_port<span class="sc">}</span><span class="ss">/metrics&#39;</span>).read().decode()</span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> {<span class="bu">int</span>(shard): <span class="bu">int</span>(<span class="bu">float</span>(value)) <span class="cf">for</span> shard, value <span class="kw">in</span> re.findall(</span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>        <span class="vs">r&#39;</span><span class="dv">^</span><span class="vs">shoal_memory_malloc_live_objects</span><span class="ch">\{</span><span class="vs">shard=&quot;</span><span class="kw">(</span><span class="dv">\d</span><span class="op">+</span><span class="kw">)</span><span class="vs">&quot;</span><span class="ch">\}</span><span class="vs"> </span><span class="kw">(</span><span class="dv">\S</span><span class="op">+</span><span class="kw">)</span><span class="dv">$</span><span class="vs">&#39;</span>, text, re.M)}</span></code></pre></div>
+<p>The test can find only leaks in code that its work runs, so the work
+should cover as much of the server as it can: many kinds of requests,
+including failed ones, and also what clients do that a server might
+forget to clean up after: they connect and disconnect, time out, and
+hang up in the middle of a wait:</p>
+<div class="code-file">
+<code>examples/memory-leaks/test_memory.py</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode python"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> workload(port):</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">&quot;&quot;&quot;One round of work, of many kinds, by clients that come and go.&quot;&quot;&quot;</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">10</span>):</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">with</span> redis.Redis(port<span class="op">=</span>port) <span class="im">as</span> r:</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>            key <span class="op">=</span> unique_key()</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>            r.<span class="bu">set</span>(key, <span class="st">&#39;x&#39;</span> <span class="op">*</span> <span class="dv">1000</span>)</span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>            r.get(key)</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>            r.lpush(key <span class="op">+</span> <span class="st">&#39;l&#39;</span>, <span class="op">*</span><span class="bu">range</span>(<span class="dv">100</span>))</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>            r.lrange(key <span class="op">+</span> <span class="st">&#39;l&#39;</span>, <span class="dv">0</span>, <span class="op">-</span><span class="dv">1</span>)</span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>            r.expire(key, <span class="dv">1000</span>)</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>            r.delete(key, key <span class="op">+</span> <span class="st">&#39;l&#39;</span>)</span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>            r.blpop([key <span class="op">+</span> <span class="st">&#39;b&#39;</span>], timeout<span class="op">=</span><span class="fl">0.01</span>)</span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>            r.publish(<span class="st">&#39;channel&#39;</span>, <span class="st">&#39;message&#39;</span>)</span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">with</span> pytest.raises(redis.ResponseError):</span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>                r.execute_command(<span class="st">&#39;NOSUCHCOMMAND&#39;</span>)</span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Clients that subscribe to a channel, or wait in BLPOP for a key, of</span></span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>    <span class="co"># their own, and hang up without unsubscribing, or waiting for the reply.</span></span>
+<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Few enough that the server, which ./run starts with --maxclients 64,</span></span>
+<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a>    <span class="co"># accepts them all, and the next round&#39;s client too.</span></span>
+<span id="cb12-20"><a href="#cb12-20" aria-hidden="true" tabindex="-1"></a>    clients <span class="op">=</span> []</span>
+<span id="cb12-21"><a href="#cb12-21" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> command <span class="kw">in</span> (<span class="st">b&#39;SUBSCRIBE&#39;</span>, <span class="st">b&#39;BLPOP&#39;</span>):</span>
+<span id="cb12-22"><a href="#cb12-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">15</span>):</span>
+<span id="cb12-23"><a href="#cb12-23" aria-hidden="true" tabindex="-1"></a>            key <span class="op">=</span> unique_key().encode()</span>
+<span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a>            s <span class="op">=</span> socket.create_connection((<span class="st">&#39;localhost&#39;</span>, port))</span>
+<span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a>            s.sendall(resp(command, key, <span class="st">b&#39;0&#39;</span>) <span class="cf">if</span> command <span class="op">==</span> <span class="st">b&#39;BLPOP&#39;</span></span>
+<span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a>                      <span class="cf">else</span> resp(command, key))</span>
+<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a>            clients.append(s)</span>
+<span id="cb12-28"><a href="#cb12-28" aria-hidden="true" tabindex="-1"></a>    time.sleep(<span class="fl">0.1</span>)</span>
+<span id="cb12-29"><a href="#cb12-29" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s <span class="kw">in</span> clients:</span>
+<span id="cb12-30"><a href="#cb12-30" aria-hidden="true" tabindex="-1"></a>        s.close()</span></code></pre></div>
+<div class="code-file">
+<code>examples/memory-leaks/test_memory.py</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode python"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Check that after a few rounds of warm-up, more rounds of the same work</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co"># don&#39;t leave more objects allocated on any shard than a few.</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> test_memory_stops_growing(start_server):</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> start_server.is_valkey:</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>        pytest.skip(<span class="st">&#39;Valkey has no Seastar metrics&#39;</span>)</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    admin <span class="op">=</span> free_port()</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>    srv <span class="op">=</span> start_server(<span class="st">&#39;--admin-port&#39;</span>, <span class="bu">str</span>(admin))</span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    port <span class="op">=</span> srv.address[<span class="dv">1</span>]</span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">3</span>):</span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>        workload(port)</span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    time.sleep(<span class="fl">0.5</span>)</span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    before <span class="op">=</span> live_objects(admin)</span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">10</span>):</span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>        workload(port)</span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    time.sleep(<span class="fl">0.5</span>)</span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>    after <span class="op">=</span> live_objects(admin)</span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a>    growth <span class="op">=</span> {shard: after[shard] <span class="op">-</span> before[shard] <span class="cf">for</span> shard <span class="kw">in</span> after}</span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f&#39;objects left after 10 more rounds, by shard: </span><span class="sc">{</span>growth<span class="sc">}</span><span class="ss">&#39;</span>)</span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">assert</span> <span class="bu">all</span>(g <span class="op">&lt;</span> <span class="dv">100</span> <span class="cf">for</span> g <span class="kw">in</span> growth.values()), growth</span></code></pre></div>
+<p>The test first runs three rounds of the work, as a warm-up, since a
+server’s first requests allocate memory that it keeps, such as its
+pools, and its tables, which grow to fit the keys, and don’t shrink.
+Only then does it count the live objects on each shard, run ten more
+rounds, and count them again. It prints how many objects each shard
+gained, as a Python dictionary from the shard’s number to the count, and
+fails if a shard gained 100 or more. With Shoal 16, shard 0 has one
+object more than before the ten rounds, and shard 1 none:</p>
+<pre><code>$ ./run 16 --test ../../examples/memory-leaks/test_memory.py \
+      -k test_memory_stops_growing -s
+objects left after 10 more rounds, by shard: {0: 1, 1: 0}</code></pre>
+<p>A real leak would leave at least one object in every round, ten in
+all, so the one object isn’t a leak. It’s allocated once, by the test’s
+first request for the metrics, after that request counted the live
+objects: Seastar writes the metrics with a Seastar thread, the first one
+on shard 0, and the first thread makes the C library allocate a small
+record, which it keeps until the program exits.</p>
+<p>To see what the test would find if Shoal had a real leak, we planted
+one in a copy of Shoal 16: when the last subscriber of a channel leaves,
+the channel’s entry in the map of channels, now with an empty set of
+subscribers, stays:</p>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode diff"><code class="sourceCode diff"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="dt">@@ -180,9 +180,6 @@</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>     auto it = _channels.find(channel);</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>     if (it != _channels.end()) {</span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>         it-&gt;second.erase(&amp;c);</span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="st">-        if (it-&gt;second.empty()) {</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a><span class="st">-            _channels.erase(it);</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a><span class="st">-        }</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>     }</span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a> }</span></code></pre></div>
+<p>The leak is harmless otherwise: <code>PUBLISH</code> to a channel
+without subscribers sends nothing either way. So the copy passes all of
+Shoal’s tests, in a <code>release</code> build and in a
+<code>debug</code> one, and the <code>debug</code> one, after the
+workload above leaked hundreds of channels, still exits silently when
+it’s stopped: the map is reachable until then, and destroyed with the
+rest. Only the repeat test notices:</p>
+<pre><code>objects left after 10 more rounds, by shard: {0: 241, 1: 210}</code></pre>
+<p>Each round’s 15 subscribers, of channels of their own, leave three
+objects each, 450 in ten rounds, spread over the two shards that they
+connected to.</p>
+<p>The test only says that memory grows, and on which shard, but not
+what grows. Heap profiling, as with <code>stuck.cc</code> above, says
+what, if something reads the samples. In a server, the admin API can
+serve them: Shoal 16 adds two routes to it.
+<code>POST /v1/heap_profile?interval=...</code> starts sampling on every
+shard, with <code>memory::set_heap_profiling_sampling_rate()</code>, as
+<code>--heapprof</code> does at startup, and
+<code>GET /v1/heap_profile</code> returns the samples, from every
+shard:</p>
+<div class="code-file">
+<code>shoal/v16/admin.cc</code>
+</div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co">// GET /v1/heap_profile: the allocations that heap profiling sampled, and</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="co">// that are still alive, on every shard, the most memory first. Each shard</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="co">// reports plain values, with its backtraces as text.</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>json<span class="op">::</span><span class="dt">json_return_type</span><span class="op">&gt;</span> get_heap_profile<span class="op">(</span>sharded<span class="op">&lt;</span>store<span class="op">&gt;&amp;</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">struct</span> site <span class="op">{</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>        shard_id shard<span class="op">;</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>        <span class="dt">size_t</span> count<span class="op">,</span> size<span class="op">;</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>        sstring backtrace<span class="op">;</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> per_shard <span class="op">=</span> <span class="cf">co_await</span> db<span class="op">.</span>map<span class="op">([]</span> <span class="op">(</span>store<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span>site<span class="op">&gt;</span> sites<span class="op">;</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> s <span class="op">:</span> memory<span class="op">::</span>sampled_memory_profile<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>            sites<span class="op">.</span>push_back<span class="op">({</span>this_shard_id<span class="op">(),</span> s<span class="op">.</span>count<span class="op">,</span> s<span class="op">.</span>size<span class="op">,</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>                             fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> s<span class="op">.</span>backtrace<span class="op">)});</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> sites<span class="op">;</span></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>site<span class="op">&gt;</span> all<span class="op">;</span></span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> sites <span class="op">:</span> per_shard<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-20"><a href="#cb17-20" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>ranges::move<span class="op">(</span>sites<span class="op">,</span> <span class="bu">std::</span>back_inserter<span class="op">(</span>all<span class="op">));</span></span>
+<span id="cb17-21"><a href="#cb17-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb17-22"><a href="#cb17-22" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>ranges::sort<span class="op">(</span>all<span class="op">,</span> <span class="bu">std::</span>greater<span class="op">{},</span> <span class="op">&amp;</span>site<span class="op">::</span>size<span class="op">);</span></span>
+<span id="cb17-23"><a href="#cb17-23" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>aj<span class="op">::</span>allocation_site<span class="op">&gt;</span> result<span class="op">;</span></span>
+<span id="cb17-24"><a href="#cb17-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> s <span class="op">:</span> all<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-25"><a href="#cb17-25" aria-hidden="true" tabindex="-1"></a>        aj<span class="op">::</span>allocation_site a<span class="op">;</span></span>
+<span id="cb17-26"><a href="#cb17-26" aria-hidden="true" tabindex="-1"></a>        a<span class="op">.</span>shard <span class="op">=</span> s<span class="op">.</span>shard<span class="op">;</span></span>
+<span id="cb17-27"><a href="#cb17-27" aria-hidden="true" tabindex="-1"></a>        a<span class="op">.</span>count <span class="op">=</span> s<span class="op">.</span>count<span class="op">;</span></span>
+<span id="cb17-28"><a href="#cb17-28" aria-hidden="true" tabindex="-1"></a>        a<span class="op">.</span>size <span class="op">=</span> s<span class="op">.</span>size<span class="op">;</span></span>
+<span id="cb17-29"><a href="#cb17-29" aria-hidden="true" tabindex="-1"></a>        a<span class="op">.</span>backtrace <span class="op">=</span> s<span class="op">.</span>backtrace<span class="op">;</span></span>
+<span id="cb17-30"><a href="#cb17-30" aria-hidden="true" tabindex="-1"></a>        result<span class="op">.</span>push_back<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>a<span class="op">));</span></span>
+<span id="cb17-31"><a href="#cb17-31" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb17-32"><a href="#cb17-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> result<span class="op">;</span></span>
+<span id="cb17-33"><a href="#cb17-33" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A second test in <code>test_memory.py</code> uses them. It runs the
+same three rounds of warm-up, only then starts sampling, runs the ten
+rounds, and prints the five backtraces that hold the most memory. Since
+sampling started after the warm-up, every sample still alive at the end
+is of memory allocated during the ten rounds. Seastar samples only if it
+was built with heap profiling
+(<code>configure.py --heap-profiling</code>); otherwise the test finds
+no samples, and is skipped. With the planted leak, built against such a
+Seastar:</p>
+<pre><code>$ ./run 16 --shoal ../leaky/build/shoal \
+      --test ../../examples/memory-leaks/test_memory.py \
+      -k test_memory_profile -s
+shard 0: 1 sampled objects, 128 KB, allocated at: 0x71a928 0x52ef39 ...
+shard 1: 1 sampled objects, 128 KB, allocated at: 0x71a928 0x52ef39 ...
+shard 0: 1 sampled objects, 8 KB, allocated at: 0x71a928 0x52ef39 ...
+shard 1: 28 sampled objects, 7 KB, allocated at: 0x71a928 0x52ef39 ...
+shard 0: 24 sampled objects, 6 KB, allocated at: 0x71a928 0x52ef39 ...</code></pre>
+<p>The test samples about one allocation in every 256 bytes. The first
+three lines are each a single allocation larger than that, so it counts
+as its own size, and <code>seastar-addr2line</code> shows what they are.
+The first two are each a shard’s buffer of its log, of 128 KB, which the
+log allocated when it filled the previous one, and which a server always
+has. The third is the buffer into which the admin API received the
+request for this very profile. The last two are the leak, on both
+shards, and both end at the same line of <code>subscribe()</code>, which
+adds the client to the channel’s set of subscribers. They are the set’s
+array of buckets:</p>
+<pre><code>...
+ (inlined by) std::unordered_set&lt;...&gt;::insert(...) at unordered_set.h:495
+ (inlined by) pubsub::subscribe(...) at pubsub.cc:170
+pubsub::subscribe(client&amp;, ...) at pubsub.cc:164
+pubsub::execute(client&amp;, ...) at pubsub.cc:146
+...</code></pre>
+<p>That’s the set that the planted bug leaves in the map, once its last
+subscriber is gone, with its array of buckets. Reading a profile takes
+this kind of judgment: what holds the most memory isn’t always what
+leaks, but what leaks shows up again and again, on every shard.</p>
+<h2 class="unnumbered" id="in-production">In production</h2>
+<p>Some leaks show only in production, with work that no test did. The
+metric that the repeat test read,
+<code>shoal_memory_malloc_live_objects</code>, shows them there too, and
+so does each shard’s memory in use,
+<code>shoal_memory_allocated_memory</code>: a shard whose live objects,
+or whose memory in use, grows for days, without growing traffic or data
+to explain it, leaks. As <a
+href="ch-memory.html#ch-memory">chapter 20</a> explained, a Seastar
+program runs out of memory when one shard does, so the metrics to watch
+are each shard’s, not their total, and a leak that’s tied to one shard’s
+work, such as a connection that always lands on it, shows only there.
+Then a binary built with heap profiling says where the memory goes, once
+sampling is on for a while, from the start, with
+<code>--heapprof</code>, or from when it’s needed, as Shoal’s
+<code>POST /v1/heap_profile</code> turns it on. Its samples can be read
+through the admin API, as Shoal’s <code>GET /v1/heap_profile</code>
+does, or by gdb, from the running process or its core dump.</p>
+<h2 class="unnumbered" id="exercises-29">Exercises</h2>
+<ol type="1">
+<li><p>Build <code>abandon.cc</code> against a <code>debug</code>
+Seastar, and run it. Then make it stop cleanly: give
+<code>background()</code> a gate holder and an abort source, end its
+sleep with the abort source, and close the gate before the main function
+returns. Does LeakSanitizer still report anything? What is the exit
+status?</p></li>
+<li><p>Fix <code>cycle.cc</code> in two ways. First, as the chapter
+suggested, let the timer’s callback capture a plain pointer to the
+session. Then suppose that the callback might run after the session was
+dropped, and give it a pointer that doesn’t keep the session alive:
+Seastar’s <code>weak_ptr</code>, from
+<code>&lt;seastar/core/weak_ptr.hh&gt;</code>. Check both with
+LeakSanitizer.</p></li>
+<li><p>Fix <code>stuck.cc</code>’s bug: a request should wait for its
+reply for a second at most, and give up. Run it again: do the live
+objects stop growing? How many rounds does it take?</p></li>
+<li><p>Add to the repeat test’s workload two more ways in which a client
+abandons its work: a client that sends half a request and hangs up, and
+one that sends a pipeline of many requests and hangs up before it reads
+the replies. Does Shoal 16 leak with them?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-testing.html">Chapter 29: Testing</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-debugging-and-profiling.html">Chapter 31: Debugging and profiling</a></span>
+</nav>
+</body>
+</html>

@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Appendix A: Building Seastar – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-lessons-from-large-code-bases.html" />
+  <link rel="next" href="app-command-line-options.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-lessons-from-large-code-bases.html" accesskey="p">Chapter 35: Lessons from large Seastar code bases</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="app-command-line-options.html" accesskey="n">Appendix B: Command-line options</a></span>
+</nav>
+<main>
+<h1 class="unnumbered" id="app-building-seastar">Appendix A: Building
+Seastar</h1>
+<p><a href="ch-getting-started.html#ch-getting-started">Chapter 3</a>
+showed the usual way to build Seastar: install its dependencies with
+<code>install-dependencies.sh</code>, configure it with
+<code>configure.py</code>, build it with <code>ninja</code> and install
+it. This appendix covers the rest. It explains what
+<code>configure.py</code> really does, and its other options. It shows
+how to build Seastar with CMake directly, how to use Seastar without
+installing it, and how to build with DPDK or in a container. It tries
+Seastar as a C++ module, and ends with the pitfalls we met while
+building Seastar for this book.</p>
+<h2 class="unnumbered" id="what-configure.py-does">What
+<code>configure.py</code> does</h2>
+<p>Seastar is built in one of five <em>build modes</em>, which differ in
+how much the compiler optimizes and how much the code checks itself. <a
+href="ch-getting-started.html#ch-getting-started">Chapter 3</a>
+introduced the first four, and <a
+href="ch-testing.html#ch-testing">chapter 29</a> the fifth,
+<code>fuzz</code>:</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Use it for</th>
+<th>CMake build type</th>
+<th>Library</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>release</code></td>
+<td>production, and measuring performance</td>
+<td><code>RelWithDebInfo</code></td>
+<td>static, <code>libseastar.a</code></td>
+</tr>
+<tr>
+<td><code>dev</code></td>
+<td>the edit, compile and test cycle</td>
+<td><code>Dev</code></td>
+<td>shared, <code>libseastar.so</code></td>
+</tr>
+<tr>
+<td><code>debug</code></td>
+<td>finding bugs, and debugging with gdb</td>
+<td><code>Debug</code></td>
+<td>shared, <code>libseastar.so</code></td>
+</tr>
+<tr>
+<td><code>sanitize</code></td>
+<td>finding bugs in larger tests</td>
+<td><code>Sanitize</code></td>
+<td>static, <code>libseastar.a</code></td>
+</tr>
+<tr>
+<td><code>fuzz</code></td>
+<td>fuzz testing</td>
+<td><code>Fuzz</code></td>
+<td>static, <code>libseastar.a</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>configure.py</code> is a thin wrapper around CMake. For each
+mode, it runs CMake once, in a build directory of its own,
+<code>build/MODE</code>, gives CMake the mode as its <em>build
+type</em>, the table’s third column, and translates its own options into
+CMake variables.</p>
+<p><code>Dev</code>, <code>Sanitize</code> and <code>Fuzz</code> are
+build types that Seastar’s CMake files define; the other two are CMake’s
+own. The <code>fuzz</code> mode builds Seastar for <em>fuzz testing</em>
+with LLVM’s libFuzzer, which feeds a program random inputs to look for
+crashes. It needs Clang. Seastar uses it for its own fuzz tests, and <a
+href="ch-testing.html#ch-testing">chapter 29</a> used it to fuzz
+Shoal.</p>
+<p>Two details of this table matter in practice:</p>
+<ul>
+<li><strong>Without <code>--mode</code>, <code>configure.py</code>
+configures all five modes,</strong> each in its own directory, and
+<code>ninja -C build/MODE</code> then builds whichever one you need,
+without configuring again. That’s usually the most convenient. Naming a
+single mode is only a little faster, since each mode is configured
+separately, and its dependencies are cooked separately too, if needed.
+Cooking a dependency, as we saw in <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>, means
+downloading a known-good version of it and building it as part of
+Seastar’s build.</li>
+<li><strong>The <code>dev</code> and <code>debug</code> modes build
+Seastar as a shared library.</strong> A program linked with it must find
+<code>libseastar.so</code> when it starts. A program built with CMake
+gets the library’s directory built into it (an <em>rpath</em>), but one
+built with <code>pkg-config</code> doesn’t, and fails to start with
+“libseastar.so: cannot open shared object file” until
+<code>LD_LIBRARY_PATH</code> names the directory.</li>
+</ul>
+<h3 class="unnumbered" id="the-other-options">The other options</h3>
+<p><a href="ch-getting-started.html#ch-getting-started">Chapter 3</a>
+used <code>--mode</code>, <code>--prefix</code>,
+<code>--compiler</code>, <code>--c++-standard</code>,
+<code>--cook</code> and <code>--without-tests</code>,
+<code>--without-apps</code> and <code>--without-demos</code>.
+<code>./configure.py --help</code> lists the rest. These are the ones
+worth knowing:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Option</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--c-compiler CC</code></td>
+<td>The C compiler, for the few dependencies written in C, such as DPDK.
+Give it with <code>--compiler</code> (for example
+<code>--compiler clang++ --c-compiler clang</code>).</td>
+</tr>
+<tr>
+<td><code>--cflags</code>, <code>--ldflags</code></td>
+<td>Extra flags for compiling and linking Seastar.</td>
+</tr>
+<tr>
+<td><code>--optflags</code></td>
+<td>Extra flags for the <code>release</code> mode only, such as
+<code>-march=native</code>.</td>
+</tr>
+<tr>
+<td><code>--compiler-cache</code></td>
+<td><code>auto</code> (the default) uses sccache, or else ccache, when
+installed; <code>none</code> disables it. A cache makes rebuilding
+Seastar after switching branches much faster.</td>
+</tr>
+<tr>
+<td><code>--build-root DIR</code></td>
+<td>Build in <code>DIR/MODE</code> instead of <code>build/MODE</code>,
+so that several configurations, say with GCC and with Clang, can live in
+one source tree.</td>
+</tr>
+<tr>
+<td><code>--compile-commands-json</code></td>
+<td>Write <code>compile_commands.json</code>, which editors that use
+clangd need in order to understand the code.</td>
+</tr>
+<tr>
+<td><code>--split-dwarf</code></td>
+<td>Keep debugging information out of the object files, which makes
+linking faster.</td>
+</tr>
+<tr>
+<td><code>--api-level N</code></td>
+<td>Which version of Seastar’s API to compile, for applications that
+haven’t caught up with a change yet. <a
+href="ch-upgrading-seastar.html#ch-upgrading-seastar">Chapter 33</a>
+explains API levels.</td>
+</tr>
+<tr>
+<td><code>--scheduling-groups-count N</code></td>
+<td>The maximum number of scheduling groups (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>),
+16 by default.</td>
+</tr>
+<tr>
+<td><code>--enable-io_uring</code>, <code>--disable-io_uring</code></td>
+<td>Whether to include the <code>io_uring</code> reactor backend (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+By default, it’s included when <code>liburing</code> is installed.</td>
+</tr>
+<tr>
+<td><code>--enable-dpdk</code></td>
+<td>Include DPDK; see below.</td>
+</tr>
+<tr>
+<td><code>--disable-gnutls</code>, <code>--disable-openssl</code></td>
+<td>Which libraries for TLS and cryptography to build in. By default,
+Seastar builds in each of GnuTLS and OpenSSL that is installed, and
+needs at least one.</td>
+</tr>
+<tr>
+<td><code>--disable-hwloc</code></td>
+<td>Don’t use hwloc, the library that tells Seastar which cores and
+memory belong to which processor socket.</td>
+</tr>
+<tr>
+<td><code>--disable-lttng</code></td>
+<td>Don’t include the LTTng tracepoints for tracing I/O.</td>
+</tr>
+<tr>
+<td><code>--enable-task-backtrace</code></td>
+<td>Record a backtrace wherever a continuation is made or a
+<code>seastar::thread</code> waits, so that the backtraces Seastar
+prints, for example of an exception, show where each task waiting for
+the current one came from. Slower; for debugging.</td>
+</tr>
+<tr>
+<td><code>--enable-alloc-failure-injector</code></td>
+<td>Let tests make memory allocations fail on purpose, to test the code
+that handles failure (<a
+href="ch-memory.html#ch-memory">chapter 20</a>). It’s on by default in
+<code>dev</code> mode.</td>
+</tr>
+<tr>
+<td><code>--enable-debug-shared-ptr</code></td>
+<td>Check that a <code>shared_ptr</code> or <code>lw_shared_ptr</code>
+is only used on the shard that created it (<a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>). It’s
+on by default in <code>debug</code> and <code>sanitize</code>
+modes.</td>
+</tr>
+<tr>
+<td><code>--heap-profiling</code></td>
+<td>Support sampling where memory is allocated (<a
+href="ch-memory.html#ch-memory">chapter 20</a>).</td>
+</tr>
+<tr>
+<td><code>--enable-unused-result-error</code></td>
+<td>Make ignoring a <code>[[nodiscard]]</code> result, such as a future,
+an error rather than a warning.</td>
+</tr>
+<tr>
+<td><code>--enable-cxx-modules</code></td>
+<td>Also build Seastar as a C++ module; see below.</td>
+</tr>
+</tbody>
+</table>
+<h2 class="unnumbered" id="building-with-cmake-directly">Building with
+CMake directly</h2>
+<p><code>configure.py</code> is a convenience: anything it does, CMake
+can do directly. That’s useful when an IDE runs CMake itself, or when
+Seastar is built as part of a larger CMake project. The mode becomes
+<code>CMAKE_BUILD_TYPE</code>, and the other options become CMake
+variables, most of them named <code>Seastar_</code> followed by the
+option’s name: <code>--enable-dpdk</code> is
+<code>-DSeastar_DPDK=ON</code>, <code>--without-tests</code> is
+<code>-DSeastar_EXCLUDE_TESTS_FROM_ALL=ON</code>, and so on.
+(<code>--c++-standard=23</code> is an exception: it becomes CMake’s own
+<code>-DCMAKE_CXX_STANDARD=23</code>.) For example, this configures a
+release build with Clang, run in Seastar’s source directory:</p>
+<pre><code>$ cmake -S . -B build/rel -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DCMAKE_CXX_COMPILER=clang++ -DSeastar_API_LEVEL=10 \
+      -DCMAKE_INSTALL_PREFIX=$HOME/seastar-install
+$ ninja -C build/rel</code></pre>
+<p>One of CMake’s defaults differs from <code>configure.py</code>’s:
+<code>configure.py</code> builds the <code>dev</code> and
+<code>debug</code> modes as shared libraries by setting
+<code>BUILD_SHARED_LIBS</code>, while CMake builds a static library
+unless you give <code>-DBUILD_SHARED_LIBS=ON</code> yourself.</p>
+<p>Unlike <code>configure.py</code>, CMake doesn’t download and build
+missing dependencies by itself. Either install them all from your
+distribution, or build the missing ones yourself and add their directory
+to <code>CMAKE_PREFIX_PATH</code>, or use <code>cooking.sh</code>, the
+script that <code>configure.py</code> uses for <code>--cook</code>. It
+builds the dependencies that <code>-i</code> names, in the build
+directory that <code>-d</code> names, and then runs CMake with them and
+with the options after <code>--</code>:</p>
+<pre><code>$ ./cooking.sh -i c-ares -d build/rel -t RelWithDebInfo -- \
+      -DCMAKE_CXX_COMPILER=clang++ -DSeastar_API_LEVEL=10
+$ ninja -C build/rel</code></pre>
+<p>One more thing to know about CMake: it remembers the libraries it
+found, in the build directory’s <code>CMakeCache.txt</code>. If it found
+the wrong version of a library, running <code>cmake</code> again with a
+different <code>CMAKE_PREFIX_PATH</code> doesn’t make it look again. To
+make it look again, delete that file, here
+<code>build/rel/CMakeCache.txt</code>, before running
+<code>cmake</code>, or give <code>cmake</code> the <code>--fresh</code>
+option (in CMake 3.24 and later), which does the same. There’s no need
+to delete the whole build directory, which would also delete the
+dependencies that <code>cooking.sh</code> built there. The same goes for
+running <code>configure.py</code> again: delete
+<code>build/MODE/CMakeCache.txt</code> first.</p>
+<h2 class="unnumbered" id="using-seastar-without-installing-it">Using
+Seastar without installing it</h2>
+<p>An application doesn’t have to use an installed Seastar. It can use
+Seastar straight from Seastar’s build directory, or build Seastar as
+part of its own build.</p>
+<h3 class="unnumbered" id="from-seastars-build-directory">From Seastar’s
+build directory</h3>
+<p>The build directory has a <code>seastar.pc</code> of its own, and a
+CMake package file, so both ways of building a program from <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a> work
+with it. Here <code>$SEASTAR</code> is the directory of Seastar’s
+source. With <code>pkg-config</code>, name the file:</p>
+<pre><code>$ g++ -O2 hello.cc -o hello \
+      $(pkg-config --cflags --libs --static $SEASTAR/build/release/seastar.pc)</code></pre>
+<p>With CMake, tell <code>find_package()</code> where to look: in the
+build directory and in the dependencies that <code>--cook</code> built,
+as for an installed Seastar, and also in Seastar’s own CMake scripts,
+which find Seastar’s other dependencies (an installed Seastar has copies
+of them, but the build directory doesn’t):</p>
+<pre><code>$ cmake -S . -B build -G Ninja \
+      -DCMAKE_PREFIX_PATH=&quot;$SEASTAR/build/release;$SEASTAR/build/release/_cooking/installed&quot; \
+      -DCMAKE_MODULE_PATH=$SEASTAR/cmake</code></pre>
+<p>This is handy while you change Seastar itself: rebuild it, and
+rebuild your program, with no installing in between.</p>
+<h3 class="unnumbered" id="as-part-of-your-own-build">As part of your
+own build</h3>
+<p>An application can keep Seastar as a git submodule, as <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>
+suggests. To add it to the application’s repository, in a directory
+<code>seastar/</code>:</p>
+<pre><code>$ git submodule add https://github.com/scylladb/seastar.git seastar</code></pre>
+<p>Such an application can make Seastar part of its own CMake build,
+with <code>add_subdirectory()</code>. Then a single <code>cmake</code>
+and a single build compile both, with the same compiler and flags:</p>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">cmake_minimum_required</span>(<span class="ot">VERSION</span> <span class="dt">3.13</span>...<span class="dt">3.30</span>)</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="kw">project</span>(shoal <span class="ot">LANGUAGES</span> <span class="ot">CXX</span>)</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span>(<span class="ot">NOT</span> <span class="dv">CMAKE_BUILD_TYPE</span>)</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">set</span>(<span class="dv">CMAKE_BUILD_TYPE</span> RelWithDebInfo <span class="ot">CACHE</span> <span class="ot">STRING</span> <span class="st">&quot;The build type&quot;</span> <span class="ot">FORCE</span>)</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="cf">endif</span>()</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Seastar, from the git submodule in seastar/, built as part of this project.</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="kw">set</span>(Seastar_API_LEVEL 10 <span class="ot">CACHE</span> <span class="ot">STRING</span> <span class="st">&quot;Seastar&#39;s API level&quot;</span>)</span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a><span class="kw">add_subdirectory</span>(seastar)</span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a><span class="kw">add_executable</span>(<span class="bn">shoal</span> main.cc)</span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">shoal</span> <span class="ot">PRIVATE</span> <span class="bn">Seastar::seastar</span>)</span></code></pre></div>
+<p>When Seastar is built this way, as part of another project, it
+doesn’t build its tests, demos, applications or documentation unless
+asked to, and doesn’t install itself. Set any other
+<code>Seastar_</code> options before <code>add_subdirectory()</code>, as
+this file sets the API level. Seastar’s dependencies must be available
+as when building Seastar alone: for example, on Fedora 44, give
+<code>cmake</code> the directory of a c-ares that <code>--cook</code>
+built, in <code>CMAKE_PREFIX_PATH</code>. ScyllaDB’s CMake build
+includes Seastar this way.</p>
+<h2 class="unnumbered" id="pitfalls">Pitfalls</h2>
+<p>Building Seastar for this book, on Fedora 44, taught us a few things
+that aren’t obvious:</p>
+<ul>
+<li><strong>An installation that uses libraries built by
+<code>--cook</code> isn’t self-contained.</strong> These libraries stay
+in Seastar’s build directory, under
+<code>build/MODE/_cooking/installed</code>; installing Seastar doesn’t
+copy them, and the installed <code>seastar.pc</code> refers to them
+where they are. So don’t delete Seastar’s build directory, and give
+CMake both directories in <code>CMAKE_PREFIX_PATH</code>, as <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>
+did.</li>
+<li><strong>The flags are the compiler’s.</strong>
+<code>pkg-config --cflags seastar</code> includes options that only the
+compiler that built Seastar accepts. Building a program with the other
+compiler fails.</li>
+<li><strong>Memory.</strong> Seastar’s source files are heavy with
+templates, and a single compiler process can take about a gigabyte of
+memory. <code>ninja</code> runs as many in parallel as the machine has
+cores, plus two; on a machine with many cores and not much memory, give
+it a lower <code>-j</code>.</li>
+</ul>
+<h2 class="unnumbered" id="building-with-dpdk">Building with DPDK</h2>
+<p><a href="ch-networking.html#ch-networking">Chapter 16</a> explains
+Seastar’s own TCP stack, which can drive a network card directly through
+DPDK, bypassing the kernel. Seastar carries its own copy of DPDK, as a
+git submodule in <code>dpdk/</code>. To build with it, fetch the
+submodule, and enable DPDK:</p>
+<pre><code>$ git submodule update --init dpdk
+$ ./configure.py --mode=release --enable-dpdk
+$ ninja -C build/release</code></pre>
+<p><code>configure.py</code> builds DPDK from that copy, as it builds
+the libraries that <code>--cook</code> names, for the processor that
+<code>--dpdk-machine</code> names, by default the one you are building
+on, and then <code>ninja</code> builds Seastar with it. Every program
+built with this Seastar can use DPDK: its <code>--help-seastar</code>
+lists <code>--dpdk-pmd</code> and other DPDK options. But it uses DPDK
+only when it runs with <code>--dpdk-pmd</code>, and with the native
+network stack, and that also needs a network card that DPDK supports,
+set up for it, as <a
+href="ch-networking.html#ch-networking">chapter 16</a> explains. (We
+built Seastar with DPDK, and ran programs built with it, but not with
+DPDK itself: our laptop has no network card that Seastar’s DPDK code was
+made for, and as <a
+href="ch-networking.html#ch-networking">chapter 16</a> explains, we
+don’t recommend DPDK anyway.) Seastar’s <code>README-DPDK.md</code>
+explains how to use a DPDK of your own instead.</p>
+<h2 class="unnumbered" id="building-in-a-container">Building in a
+container</h2>
+<p>You can build Seastar in a container, and then not care whether your
+own system has what Seastar needs to build: you don’t have to install
+Seastar’s dependencies, or build them with <code>--cook</code>.
+Seastar’s source includes a Dockerfile,
+<code>docker/dev/Dockerfile</code>, which describes a container with
+everything needed to build Seastar: Ubuntu 26.04, the release on which
+Seastar’s automatic tests build and test it, with GCC 15 and 16, Clang
+21 and 22, and the dependencies that
+<code>install-dependencies.sh</code> installs. Your own system needs
+only Docker. Build the container image once, in Seastar’s source
+directory, and then run <code>configure.py</code> and <code>ninja</code>
+in a container, with the source directory mounted inside it, and as your
+own user, so that the files it builds belong to you:</p>
+<pre><code>$ docker build -t seastar-dev -f docker/dev/Dockerfile .
+$ docker run --rm -u $(id -u):$(id -g) \
+      -v $PWD:/seastar -w /seastar \
+      seastar-dev ./configure.py --mode=release
+$ docker run --rm -u $(id -u):$(id -g) \
+      -v $PWD:/seastar -w /seastar \
+      seastar-dev ninja -C build/release</code></pre>
+<p>Building the image takes a while, since it downloads Ubuntu, the
+compilers and Seastar’s dependencies, but it’s needed only once. The
+Seastar built this way is linked with the container’s libraries, so
+build your programs in the container too, and run them there. For
+example, to build Shoal from Seastar’s build directory, as in “From
+Seastar’s build directory” above, mount Shoal’s source directory, here
+<code>$SHOAL</code>, as well:</p>
+<pre><code>$ docker run --rm -u $(id -u):$(id -g) \
+      -v $PWD:/seastar -v $SHOAL:/shoal -w /shoal \
+      seastar-dev cmake -S . -B build -G Ninja \
+          -DCMAKE_PREFIX_PATH=/seastar/build/release \
+          -DCMAKE_MODULE_PATH=/seastar/cmake \
+          -DSEASTAR_JSON2CODE=/seastar/scripts/seastar-json2code.py
+$ docker run --rm -u $(id -u):$(id -g) \
+      -v $PWD:/seastar -v $SHOAL:/shoal -w /shoal \
+      seastar-dev ninja -C build</code></pre>
+<p>Shoal’s <code>CMakeLists.txt</code> looks for
+<code>seastar-json2code.py</code> in an installed Seastar’s
+<code>bin</code> directory, so with a build directory,
+<code>SEASTAR_JSON2CODE</code> names the script in Seastar’s source.
+Then run Shoal, with <code>-p</code> to make its port reachable from
+outside the container, and with <code>-it</code>, so that Ctrl-C stops
+it:</p>
+<pre><code>$ docker run --rm -it -u $(id -u):$(id -g) -p 6379:6379 \
+      -v $SHOAL:/shoal -w /shoal \
+      seastar-dev build/shoal -c2 -m1G</code></pre>
+<p>Shoal keeps its data in <code>/shoal/shoal-data</code>, which is in
+<code>$SHOAL</code> on your own system, so the data outlives the
+container. In the container, Seastar logs a few warnings, such as
+“unable to mbind shard memory”, because Docker’s default security
+profile forbids some system calls; the program runs anyway.
+<code>doc/building-docker.md</code> shows a shell function that shortens
+these commands. On a system with SELinux, such as Fedora, a container
+can’t read a mounted directory unless you add <code>:z</code> to the
+<code>-v</code> option, which relabels the directory for containers, or
+run the container with <code>--security-opt label=disable</code>.</p>
+<h2 class="unnumbered" id="seastar-as-a-c-module">Seastar as a C++
+module</h2>
+<p>C++20 added <em>modules</em>, a replacement for
+<code>#include</code>. Instead of compiling all of Seastar’s headers
+again in every source file, the compiler compiles them once into a
+<em>module</em>, and a source file that says
+<code>import seastar;</code> loads the result. Since Seastar’s headers
+are large, this could make compiling programs much faster.</p>
+<p>Seastar can be built as a module, with
+<code>--enable-cxx-modules</code> (or <code>-DSeastar_MODULE=ON</code>
+with CMake, which needs CMake 3.26 or later and C++20 or later). But the
+support is experimental: it is off by default, Seastar’s own automatic
+tests build only one small demonstration program with it, and only with
+Clang, and we know of no application that uses it. Every program in this
+book uses <code>#include</code>. To find out whether modules are worth
+trying, we built Seastar as a module (from its main branch of November
+2026), and built Shoal version 1 with <code>import seastar;</code>
+instead of its <code>#include</code>s.</p>
+<p><strong>With Clang 22, it works,</strong> with some adjustments:</p>
+<ul>
+<li><strong>Include what Seastar’s module doesn’t export.</strong> A
+program that imports Seastar still needs some standard headers itself:
+<code>&lt;coroutine&gt;</code> to define coroutines, and
+<code>&lt;functional&gt;</code> to pass a lambda to
+<code>app_template::run()</code>. Include them, and the program’s other
+headers, before <code>import seastar;</code>.</li>
+<li><strong>With CMake,</strong> you need CMake 3.28 or later, the first
+version that can use a module from an installed package. CMake compiles
+Seastar’s module once more, in your program’s build directory, with the
+options that Seastar’s package gives it.</li>
+<li><strong>With <code>pkg-config</code>,</strong> use the compiled
+module that installing Seastar puts in
+<code>lib64/cxx/bmi/seastar.pcm</code>, by adding
+<code>-fmodule-file=seastar=PATH/seastar.pcm</code>. Clang refuses to
+use it unless the program is compiled with exactly the options it was
+compiled with: with <code>-std=gnu++23</code> (not <code>c++23</code>),
+and without <code>-pthread</code>, which
+<code>pkg-config --cflags</code> gives but is needed only for
+linking.</li>
+</ul>
+<p>The result passed all of Shoal’s tests, and compiling each of Shoal’s
+files took 40% to 50% less time than with <code>#include</code>, and 10%
+to 25% less memory. With CMake, there is also a cost that
+<code>#include</code> doesn’t have: as we saw above, CMake first
+compiles Seastar’s module in the program’s build directory, and that
+took 7.5 seconds, about as long as the whole clean build of Shoal with
+<code>#include</code>. Shoal has only three files, so the savings didn’t
+cover that cost: a clean build with modules took 15 seconds instead of
+7. But the module is compiled once per build directory, while the
+savings come with every file, so a program with dozens or hundreds of
+source files, which is where build times hurt, would come out well
+ahead. With <code>pkg-config</code>, there is no such cost, since the
+program uses the module that Seastar’s installation already
+compiled.</p>
+<p><strong>With GCC 16, it doesn’t work yet.</strong> Seastar itself
+builds as a module, but a program that imports it doesn’t compile: GCC
+doesn’t find, through the module, how a coroutine that returns a Seastar
+<code>future</code> works. We reproduced that last problem in a tiny
+program without Seastar, which Clang compiles and GCC doesn’t.<a
+href="#fn1" class="footnote-ref" id="fnref1"
+role="doc-noteref"><sup>1</sup></a></p>
+<p>So modules are a promising way to build large Seastar programs
+faster, but not yet a practical one. If build times matter to you, they
+are worth trying with Clang; check the state of Seastar’s support first,
+since it may have improved since we wrote this.</p>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>We found no GCC bug report about exactly this. The
+closest, <a href="https://gcc.gnu.org/bugzilla/show_bug.cgi?id=122609"
+class="uri">https://gcc.gnu.org/bugzilla/show_bug.cgi?id=122609</a>, is
+about GCC not finding standard library names, such as
+<code>std::coroutine_traits</code>, that code needs where it is used,
+and says that a complete fix is planned for GCC 17.<a href="#fnref1"
+class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-lessons-from-large-code-bases.html">Chapter 35: Lessons from large Seastar code bases</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="app-command-line-options.html">Appendix B: Command-line options</a></span>
+</nav>
+</body>
+</html>

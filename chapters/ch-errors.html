@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 11: Errors – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-coordination.html" />
+  <link rel="next" href="ch-clean-shutdown.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-coordination.html" accesskey="p">Chapter 10: Coordination</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-clean-shutdown.html" accesskey="n">Chapter 12: Clean shutdown</a></span>
+</nav>
+<main>
+<h1 data-number="11" id="ch-errors"><span
+class="header-section-number">11</span> Errors</h1>
+<p>In Seastar, as in the rest of C++, an error is an exception. What
+Seastar adds is where the exception goes: a coroutine that fails stores
+its exception in its future, and the coroutine that awaits the future
+gets it back, as <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> showed. That
+chapter also showed the two ways to report an error from a coroutine:
+throwing it, which costs about 0.8 microseconds to throw and catch, and
+returning it in a failed future, with
+<code>coroutine::return_exception()</code>, which a caller can check
+with <code>coroutine::as_future()</code> without throwing anything, for
+about 50 nanoseconds. And <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+showed why a function that returns a future should report its errors in
+the future, and not throw them.</p>
+<p>This chapter is about the errors themselves. It starts with the
+exceptions that Seastar’s own functions report, and how to tell them
+apart, and how to print them. Then it shows what exceptions do to a
+server that is overloaded, which is when errors are most frequent, and
+how large Seastar applications avoid exceptions where errors are
+expected: by not throwing them, and by not creating them at all. It ends
+with two kinds of errors that are rare, and worth extra information:
+exceptions that carry a backtrace, and internal errors, which mean that
+the program has a bug.</p>
+<h2 class="unnumbered" id="seastars-exceptions">Seastar’s
+exceptions</h2>
+<p>When one of Seastar’s waits can’t end the way its caller hoped, its
+future fails with an exception of a type that says why. A semaphore
+whose wait timed out (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>) fails it
+with <code>semaphore_timed_out</code>, and a
+<code>sleep_abortable()</code> whose abort source was triggered (<a
+href="ch-time.html#ch-time">chapter 9</a>), with
+<code>sleep_aborted</code>. These are the types you will meet most
+often:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>What happened</th>
+<th>Exception</th>
+<th>Reported by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A timeout</td>
+<td><code>timed_out_error</code></td>
+<td><code>with_timeout()</code>, a <code>shared_future</code>’s
+wait</td>
+</tr>
+<tr>
+<td></td>
+<td><code>semaphore_timed_out</code></td>
+<td>a semaphore’s wait</td>
+</tr>
+<tr>
+<td></td>
+<td><code>condition_variable_timed_out</code></td>
+<td>a condition variable’s wait</td>
+</tr>
+<tr>
+<td>An abort</td>
+<td><code>abort_requested_exception</code></td>
+<td><code>abort_source::check()</code></td>
+</tr>
+<tr>
+<td></td>
+<td><code>sleep_aborted</code></td>
+<td><code>sleep_abortable()</code></td>
+</tr>
+<tr>
+<td></td>
+<td><code>semaphore_aborted</code></td>
+<td>a semaphore’s wait</td>
+</tr>
+<tr>
+<td>A shut-down object</td>
+<td><code>broken_semaphore</code>,
+<code>broken_condition_variable</code></td>
+<td>a wait after the object’s <code>broken()</code></td>
+</tr>
+<tr>
+<td></td>
+<td><code>gate_closed_exception</code></td>
+<td>entering a gate after its <code>close()</code></td>
+</tr>
+<tr>
+<td>A promise not kept</td>
+<td><code>broken_promise</code></td>
+<td>a future whose promise was destroyed before it was kept</td>
+</tr>
+<tr>
+<td>Two failures</td>
+<td><code>nested_exception</code></td>
+<td>a cleanup that failed too</td>
+</tr>
+</tbody>
+</table>
+<p>A semaphore’s or a condition variable’s <code>broken()</code> does
+the same job as a gate’s <code>close()</code>. Each shuts the object
+down, so that using it fails from then on, and only the names of their
+exceptions differ. (<code>broken()</code> also fails the waits already
+in progress, while <code>close()</code> waits for the fibers already
+inside the gate to leave.) <code>broken_promise</code> is different. The
+one who gets it is whoever waits on a future whose promise was destroyed
+before it was kept, and that is usually a bug. Seastar makes it a
+<code>std::logic_error</code>, the standard library’s type for bugs,
+while the others are plain <code>std::exception</code>s.</p>
+<p>The exception types form families. <code>semaphore_timed_out</code>
+derives from <code>timed_out_error</code>, and so does
+<code>condition_variable_timed_out</code>, so code that catches a
+<code>timed_out_error</code> catches every timeout of a semaphore, a
+condition variable, a <code>shared_future</code> or
+<code>with_timeout()</code>, and <code>sleep_aborted</code> and
+<code>semaphore_aborted</code> derive from
+<code>abort_requested_exception</code>, so catching that catches every
+abort of Seastar’s waits. (The named semaphores and gates of <a
+href="ch-coordination.html#ch-coordination">chapter 10</a> throw types
+of their own, such as <code>named_semaphore_timed_out</code>, which
+derive from the unnamed ones’ types and add the name to the message.)
+This function, <code>kind()</code>, which is this example’s own and not
+Seastar’s, tells two families apart. A program that handles a failure,
+for example by retrying after a timeout, needs to know its family, not
+its exact type, which <code>formattable()</code>, below, prints for a
+log. A catch of a base class matches every type derived from it, even
+types that the program doesn’t know about, such as the type of each
+named semaphore:</p>
+<div class="code-file">
+<code>examples/errors/kinds.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Tells what kind of failure an exception is, by its base class.</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>string_view kind<span class="op">(</span><span class="bu">std::</span>exception_ptr e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>rethrow_exception<span class="op">(</span>e<span class="op">);</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>timed_out_error<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="st">&quot;a timeout&quot;</span><span class="op">;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>abort_requested_exception<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="st">&quot;an abort&quot;</span><span class="op">;</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="st">&quot;something else&quot;</span><span class="op">;</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It rethrows the exception, because, as <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>’s C++ corner on
+<code>std::exception_ptr</code> explained, rethrowing is the only way
+before C++26 to ask what type of exception a
+<code>std::exception_ptr</code> holds. The next function,
+<code>report()</code>, waits for a future, and if it failed, says what
+kind of failure it was. As <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> explained,
+<code>co_await coroutine::as_future(f)</code> gives it the future
+itself, failed or not, instead of throwing the exception. It prints the
+exception with <code>formattable()</code>, which the next section
+explains:</p>
+<div class="code-file">
+<code>examples/errors/kinds.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Waits for f, and if it failed, says what kind of failure it was.</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> report<span class="op">(</span><span class="bu">std::</span>string_view what<span class="op">,</span> future<span class="op">&lt;&gt;</span> f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> result <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>as_future<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>f<span class="op">));</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>result<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> e <span class="op">=</span> result<span class="op">.</span>get_exception<span class="op">();</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>        fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: </span><span class="sc">{}</span><span class="st">: </span><span class="sc">{}\n</span><span class="st">&quot;</span><span class="op">,</span> what<span class="op">,</span> kind<span class="op">(</span>e<span class="op">),</span> formattable<span class="op">(</span>e<span class="op">));</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>And this program makes some of Seastar’s waits fail:</p>
+<div class="code-file">
+<code>examples/errors/kinds.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>semaphore sem<span class="op">(</span><span class="dv">0</span><span class="op">);</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> report<span class="op">(</span><span class="st">&quot;semaphore wait&quot;</span><span class="op">,</span> get_units<span class="op">(</span>sem<span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="bu">ms</span><span class="op">).</span>discard_result<span class="op">());</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>condition_variable cv<span class="op">;</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> report<span class="op">(</span><span class="st">&quot;condition wait&quot;</span><span class="op">,</span> cv<span class="op">.</span>wait<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">));</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>abort_source as<span class="op">;</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>as<span class="op">.</span>request_abort<span class="op">();</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> report<span class="op">(</span><span class="st">&quot;sleep&quot;</span><span class="op">,</span> sleep_abortable<span class="op">(</span><span class="dv">1</span><span class="bu">s</span><span class="op">,</span> as<span class="op">));</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> report<span class="op">(</span><span class="st">&quot;semaphore wait&quot;</span><span class="op">,</span> get_units<span class="op">(</span>sem<span class="op">,</span> <span class="dv">1</span><span class="op">,</span> as<span class="op">).</span>discard_result<span class="op">());</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>gate g<span class="op">;</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> g<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> report<span class="op">(</span><span class="st">&quot;gate&quot;</span><span class="op">,</span> futurize_invoke<span class="op">([&amp;</span>g<span class="op">]</span> <span class="op">{</span> <span class="cf">return</span> with_gate<span class="op">(</span>g<span class="op">,</span> <span class="op">[]</span> <span class="op">{});</span> <span class="op">}));</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> report<span class="op">(</span><span class="st">&quot;promise&quot;</span><span class="op">,</span> broken<span class="op">());</span></span></code></pre></div>
+<p>(<code>broken()</code> is the function of <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+that returns the future of a promise and destroys the promise.) It
+prints:</p>
+<pre><code>semaphore wait: a timeout: seastar::semaphore_timed_out (Semaphore timedout)
+condition wait: a timeout: seastar::condition_variable_timed_out (Condition variable timed out)
+sleep: an abort: seastar::sleep_aborted (Sleep is aborted)
+semaphore wait: an abort: seastar::semaphore_aborted (Semaphore aborted)
+gate: something else: seastar::gate_closed_exception (gate closed)
+promise: something else: seastar::broken_promise (broken promise)</code></pre>
+<p>The families are a convenience, not a rule that every Seastar type
+follows. For example, <code>rpc::timeout_error</code>, with which a
+remote call fails when its timeout passes (<a
+href="ch-rpc.html#ch-rpc">chapter 27</a>), isn’t a
+<code>timed_out_error</code>, so the catch for timeouts misses it. So
+before relying on a family, check the exception’s base class in its
+header. All of these exceptions are kinds of
+<code>std::exception</code>, so a catch of <code>std::exception</code>
+gets them all, and their <code>what()</code> gives the message.</p>
+<p>A <code>nested_exception</code> holds two exceptions. Seastar reports
+one when code that runs after an operation fails, to clean up, fails
+too. Then neither exception may be lost: the operation’s own failure,
+and the cleanup’s. <code>finally()</code>, a function of the
+continuation style (<a
+href="ch-continuations.html#ch-continuations">chapter 23</a>), reports
+such double failures this way.</p>
+<p>Seastar’s <code>nested_exception</code>, a plain
+<code>std::exception</code>, holds two <code>std::exception_ptr</code>s:
+<code>outer</code>, the operation’s failure, and <code>inner</code>, the
+cleanup’s. Its <code>rethrow_nested()</code> rethrows
+<code>outer</code>. It isn’t a kind of the standard library’s
+<code>std::nested_exception</code>, so the standard
+<code>std::rethrow_if_nested()</code> doesn’t look inside it.</p>
+<div class="corner">
+<p><strong>C++ corner: <code>std::nested_exception</code>.</strong> The
+standard library’s <code>std::nested_exception</code> is made for code
+that catches one exception and throws another. Inside a
+<code>catch</code> block, <code>std::throw_with_nested(e)</code> throws
+an object of a new type, derived from both the type of <code>e</code>
+and <code>std::nested_exception</code>, which remembers the exception
+being handled. <code>std::rethrow_if_nested()</code> rethrows that
+remembered exception. This can’t serve <code>finally()</code>, which has
+no exception being handled: its two failures are held in futures, as
+<code>std::exception_ptr</code>s. <code>std::nested_exception</code> has
+no constructor that takes a <code>std::exception_ptr</code>, and no type
+can be derived from an exception held in one, since its type isn’t known
+when the program is compiled. That’s why Seastar has a type of its
+own.</p>
+</div>
+<h2 class="unnumbered" id="printing-an-exception">Printing an
+exception</h2>
+<p>To print an exception, or log it, wrap the
+<code>std::exception_ptr</code> in <code>seastar::formattable()</code>,
+as <code>report()</code> above did. It prints the type of the exception,
+followed by its message, and for a <code>nested_exception</code>, both
+of the exceptions inside it:</p>
+<div class="code-file">
+<code>examples/errors/kinds.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> inner <span class="op">=</span> <span class="bu">std::</span>make_exception_ptr<span class="op">(</span><span class="bu">std::</span>runtime_error<span class="op">(</span><span class="st">&quot;disk error&quot;</span><span class="op">));</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> outer <span class="op">=</span> <span class="bu">std::</span>make_exception_ptr<span class="op">(</span><span class="bu">std::</span>runtime_error<span class="op">(</span><span class="st">&quot;network error&quot;</span><span class="op">));</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}\n</span><span class="st">&quot;</span><span class="op">,</span> formattable<span class="op">(</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>make_exception_ptr<span class="op">(</span>nested_exception<span class="op">(</span>inner<span class="op">,</span> outer<span class="op">))));</span></span></code></pre></div>
+<p>prints:</p>
+<pre><code>seastar::nested_exception: std::runtime_error (disk error) (while cleaning up after std::runtime_error (network error))</code></pre>
+<p>The type matters: a message alone, such as “gate closed”, doesn’t say
+which code reported it. <code>formattable()</code> also prints the error
+code of a <code>std::system_error</code>, which is how Seastar reports a
+failed system call. It works with <code>fmt::format()</code> and with
+Seastar’s logger:
+<code>applog.warn("connection failed: {}", formattable(e))</code>, as
+the servers of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+log a connection’s failure.</p>
+<p>Why wrap the <code>std::exception_ptr</code> at all, instead of
+printing it? {fmt} can print only types for which it has a
+<em>formatter</em>, a specialization of its template
+<code>fmt::formatter</code>, and its releases so far have none for
+<code>std::exception_ptr</code>. (One was added to {fmt}’s development
+version in 2026, by <a href="https://github.com/fmtlib/fmt/pull/4819"
+class="uri">https://github.com/fmtlib/fmt/pull/4819</a>, so a future
+release will print a <code>std::exception_ptr</code> by itself. Even
+then, <code>formattable()</code> remains the way to print one in Seastar
+code: it works with every version of {fmt}, and it prints both of the
+exceptions of a <code>nested_exception</code>.) Seastar could define a
+formatter for <code>std::exception_ptr</code> itself, but a library
+shouldn’t specialize another library’s template for a type that it
+doesn’t own: if another library, or {fmt} itself, ever defines one too,
+the two definitions clash. So <code>formattable()</code> wraps the
+pointer in a small type of Seastar’s own, which only Seastar formats. It
+accepts only a <code>std::exception_ptr</code>. An exception object that
+you have already caught, such as the <code>e</code> of
+<code>catch (std::exception&amp; e)</code>, {fmt} prints by itself, with
+<code>&lt;fmt/std.h&gt;</code>: <code>"{}"</code> prints its message,
+and <code>"{:t}"</code> its type too, as in “std::runtime_error: disk
+error”.</p>
+<blockquote>
+<p><strong>Draft note, for the editors:</strong> when a {fmt} release
+includes fmtlib/fmt pull request 4819 (12.2.1 doesn’t), say which
+version, and check the paragraph above against it. Also check whether
+Seastar’s pull request <a
+href="https://github.com/scylladb/seastar/pull/3832"
+class="uri">https://github.com/scylladb/seastar/pull/3832</a> (keeping
+Seastar’s deprecated formatter until then) and <a
+href="https://github.com/scylladb/seastar/pull/3586"
+class="uri">https://github.com/scylladb/seastar/pull/3586</a> (letting
+{fmt} see inside a <code>nested_exception</code>) were merged, and
+whether the claim about <code>nested_exception</code> still holds.</p>
+</blockquote>
+<h2 class="unnumbered" id="exceptions-under-overload">Exceptions under
+overload</h2>
+<p><a href="ch-coroutines.html#ch-coroutines">Chapter 4</a> measured
+what an exception costs: throwing it and catching it took about 0.8
+microseconds, and returning it in a failed future and checking it with
+<code>coroutine::as_future()</code>, about 50 nanoseconds. Less than a
+microsecond is little for an error that happens once in a while. But
+some errors aren’t rare, and they are most frequent exactly when the CPU
+can least afford them. For example, when a server is overloaded,
+requests wait longer, and more of them time out. When these timeouts are
+exceptions, handling them takes more of the CPU that the overloaded
+server is already short of, and makes the overload even worse.</p>
+<p>This program shows what happens then. Its server admits one request
+at a time, through a semaphore, as Shoal admits requests by memory in <a
+href="ch-coordination.html#ch-coordination">chapter 10</a>, and serving
+a request takes 10 microseconds of CPU. Each client waits at most a
+millisecond to be admitted, and when it times out, it tries again
+immediately, as many real clients do. Here is the client, written with
+an exception for the timeout:</p>
+<div class="code-file">
+<code>examples/errors/overload.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> client_with_exceptions<span class="op">(</span>semaphore<span class="op">&amp;</span> admission<span class="op">,</span> counts<span class="op">&amp;</span> c<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>c<span class="op">.</span>done<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> units <span class="op">=</span> <span class="cf">co_await</span> get_units<span class="op">(</span>admission<span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>            serve<span class="op">();</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>            c<span class="op">.</span>served<span class="op">++;</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>semaphore_timed_out<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>            c<span class="op">.</span>timed_out<span class="op">++;</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>and written without it, with <code>as_future()</code>:</p>
+<div class="code-file">
+<code>examples/errors/overload.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> client_without_exceptions<span class="op">(</span>semaphore<span class="op">&amp;</span> admission<span class="op">,</span> counts<span class="op">&amp;</span> c<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>c<span class="op">.</span>done<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> f <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>as_future<span class="op">(</span>get_units<span class="op">(</span>admission<span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="bu">ms</span><span class="op">));</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>f<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>            f<span class="op">.</span>ignore_ready_future<span class="op">();</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>            c<span class="op">.</span>timed_out<span class="op">++;</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> units <span class="op">=</span> f<span class="op">.</span>get<span class="op">();</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>        serve<span class="op">();</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>        c<span class="op">.</span>served<span class="op">++;</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program runs each kind of client for two seconds, with more and
+more clients, on one core. The best of three runs of each:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Clients</th>
+<th>Served per second, with exceptions</th>
+<th>Served per second, without</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>50</td>
+<td>98,400</td>
+<td>98,300</td>
+</tr>
+<tr>
+<td>100</td>
+<td>89,500</td>
+<td>90,200</td>
+</tr>
+<tr>
+<td>200</td>
+<td>81,200</td>
+<td>87,900</td>
+</tr>
+<tr>
+<td>500</td>
+<td>42,500</td>
+<td>81,300</td>
+</tr>
+<tr>
+<td>1,000</td>
+<td>1,380</td>
+<td>71,600</td>
+</tr>
+<tr>
+<td>2,000</td>
+<td>464</td>
+<td>55,500</td>
+</tr>
+</tbody>
+</table>
+<p>With 50 clients, no request waits long enough to time out, and the
+server serves about 98,000 requests a second, nearly the 100,000 that 10
+microseconds each allow. From 100 clients on, the queue is longer than a
+millisecond of work, and clients start to time out. Without exceptions,
+the server slows down gradually: with 2,000 clients, 1.6 million
+timeouts a second still leave it more than half of its time to serve
+requests. With exceptions, it collapses: with 500 clients it serves half
+as many, and with 1,000 or more, almost nothing. It spends all its time
+on failures, about 570,000 timeouts a second, at about 1.7 microseconds
+each, which include throwing and catching the exception.</p>
+<p>This is what large Seastar applications call an <em>exception
+storm</em>. The number of timeouts doesn’t depend on how fast the server
+works: each waiting client times out once a millisecond. So when the
+exceptions take the CPU, fewer requests are served, the queue grows, and
+even more clients time out. A server that should slow down gracefully
+under overload stops doing useful work at all.</p>
+<p>ScyllaDB met this in 2022, when timeouts on an overloaded server were
+reported with exceptions. Piotr Dulikowski explained, in the message of
+the change that began the fix:</p>
+<blockquote>
+<p>Analyzing the value and type of an exception held by
+<code>std::exception_ptr</code>’s cannot be done without rethrowing the
+exception, and that can be very costly even if the exception is
+immediately caught. Because of that, exceptions are not a good fit for
+reporting failures which happen frequently during overload, especially
+if the CPU is the bottleneck.</p>
+</blockquote>
+<p>Since then, ScyllaDB has removed exceptions from its paths where
+errors are frequent, one path at a time, and the work continues. Its
+code now uses <code>coroutine::return_exception()</code> about 200
+times, and <code>coroutine::as_future()</code> about 120 times. Redpanda
+chose early to report most errors as values: it has 51 enumerations of
+error codes, and its result types, which hold either a value or an error
+code, appear more than 1,300 times in its code.</p>
+<h3 class="unnumbered" id="errors-as-values">Errors as values</h3>
+<p><code>as_future()</code> avoids throwing an exception that Seastar
+created, such as a semaphore’s timeout. But creating the exception costs
+too: an allocation, and the exception’s construction, about 35
+nanoseconds even for a small one. For errors of your own code that are
+part of its normal work, such as a key that isn’t found, you can avoid
+creating an exception at all, by returning the error as a value. C++23’s
+<code>std::expected&lt;T, E&gt;</code> holds either a value of type
+<code>T</code> or an error of type <code>E</code>. A future can hold one
+as its value, like a value of any other type. The future doesn’t treat
+it specially, so it can still fail with an exception, for the failures
+that the function doesn’t return as values, such as
+<code>std::bad_alloc</code>:</p>
+<div class="code-file">
+<code>examples/errors/expected.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">enum</span> <span class="kw">class</span> lookup_error <span class="op">{</span> not_found<span class="op">,</span> not_a_number <span class="op">};</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="co">// Gives the value of a key as a number, or says why it can&#39;t.</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="bu">std::</span>expected<span class="op">&lt;</span><span class="dt">int64_t</span><span class="op">,</span> lookup_error<span class="op">&gt;&gt;</span> get_number<span class="op">(</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="bu">std::</span>map<span class="op">&lt;</span>sstring<span class="op">,</span> sstring<span class="op">&gt;&amp;</span> data<span class="op">,</span> sstring key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> yield<span class="op">();</span>    <span class="co">// standing in for a wait, for example for a disk</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> data<span class="op">.</span>find<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> data<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="bu">std::</span>unexpected<span class="op">(</span>lookup_error<span class="op">::</span>not_found<span class="op">);</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> n<span class="op">;</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>end<span class="op">,</span> ec<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>from_chars<span class="op">(</span>it<span class="op">-&gt;</span>second<span class="op">.</span>begin<span class="op">(),</span> it<span class="op">-&gt;</span>second<span class="op">.</span>end<span class="op">(),</span> n<span class="op">);</span></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>ec <span class="op">!=</span> <span class="bu">std::</span>errc<span class="op">()</span> <span class="op">||</span> end <span class="op">!=</span> it<span class="op">-&gt;</span>second<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="bu">std::</span>unexpected<span class="op">(</span>lookup_error<span class="op">::</span>not_a_number<span class="op">);</span></span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> n<span class="op">;</span></span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>std::unexpected(e)</code> makes an <code>std::expected</code>
+that holds the error <code>e</code>. The caller checks which it got, as
+it would check a pointer:</p>
+<div class="code-file">
+<code>examples/errors/expected.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="dt">char</span><span class="op">*</span> key <span class="op">:</span> <span class="op">{</span><span class="st">&quot;x&quot;</span><span class="op">,</span> <span class="st">&quot;y&quot;</span><span class="op">,</span> <span class="st">&quot;z&quot;</span><span class="op">})</span> <span class="op">{</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> n <span class="op">=</span> <span class="cf">co_await</span> get_number<span class="op">(</span>data<span class="op">,</span> key<span class="op">);</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> is </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> key<span class="op">,</span> <span class="op">*</span>n<span class="op">);</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>n<span class="op">.</span>error<span class="op">()</span> <span class="op">==</span> lookup_error<span class="op">::</span>not_found<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> wasn&#39;t found&quot;</span><span class="op">,</span> key<span class="op">);</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> isn&#39;t a number&quot;</span><span class="op">,</span> key<span class="op">);</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>which prints:</p>
+<pre><code>x is 42
+y isn&#39;t a number
+z wasn&#39;t found</code></pre>
+<p>A failure reported this way costs no more than a success. The price
+is in the code: every caller must check the result, and pass the error
+on itself if it can’t handle it, where an exception would have passed
+through on its own. That is why both ScyllaDB and Redpanda use values
+for the errors that are frequent, and keep exceptions for the rest.</p>
+<h2 class="unnumbered" id="exceptions-with-backtraces">Exceptions with
+backtraces</h2>
+<p>An exception says what went wrong, but not where. For an error that
+is rare, and hard to understand from its message alone, Seastar can
+attach a backtrace to the exception, with the functions of
+<code>&lt;seastar/util/backtrace.hh&gt;</code>.
+<code>make_backtraced_exception_ptr&lt;E&gt;(args...)</code> makes a
+<code>std::exception_ptr</code> holding an exception of a type derived
+from <code>E</code>, so it is caught as an <code>E</code>, whose
+<code>what()</code> is the message given in <code>args</code>, followed
+by ” Backtrace: ” and the addresses of the functions that were running
+when it was made. <code>throw_with_backtrace&lt;E&gt;(args...)</code>
+makes the same exception and throws it. <a
+href="ch-debugging-and-profiling.html#ch-debugging-and-profiling">Chapter 31</a>
+shows how to turn the addresses into function names and source
+lines.</p>
+<p>A backtrace is expensive to collect: on our laptop, creating an
+exception with a backtrace took about 11 microseconds, against 35
+nanoseconds without one. So use backtraces only for errors that are
+rare, and never for the frequent errors of the previous section.</p>
+<h2 class="unnumbered" id="internal-errors">Internal errors</h2>
+<p>Some errors mean that the program itself is wrong: a check of
+something that can’t happen, unless the code has a bug. C++ programs
+usually check such things with <code>assert()</code>, which stops the
+program when the check fails. Stopping a server for every bug is often
+too much: if one request found a bug, the server could fail that
+request, and go on serving the others. Seastar’s
+<code>on_internal_error()</code>, from
+<code>&lt;seastar/core/on_internal_error.hh&gt;</code>, does that:</p>
+<div class="code-file">
+<code>examples/errors/internal.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Takes n from the balance. Every caller checks first that the balance is</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="co">// large enough, so a negative balance here is a bug.</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> withdraw<span class="op">(</span><span class="dt">int64_t</span><span class="op">&amp;</span> balance<span class="op">,</span> <span class="dt">int64_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    balance <span class="op">-=</span> n<span class="op">;</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>balance <span class="op">&lt;</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>        on_internal_error<span class="op">(</span>applog<span class="op">,</span> fmt<span class="op">::</span>format<span class="op">(</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>            <span class="st">&quot;negative balance </span><span class="sc">{}</span><span class="st"> after withdrawing </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> balance<span class="op">,</span> n<span class="op">));</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>on_internal_error()</code> logs the message as an error, with a
+backtrace, and counts it in a metric, <code>internal_errors</code>, so
+that monitoring notices that a bug was hit. Then it throws a
+<code>std::runtime_error</code>, with the same message and a backtrace,
+which fails the operation that found the bug, and only it:</p>
+<div class="code-file">
+<code>examples/errors/internal.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int64_t</span> balance <span class="op">=</span> <span class="dv">100</span><span class="op">;</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    withdraw<span class="op">(</span>balance<span class="op">,</span> <span class="dv">150</span><span class="op">);</span>    <span class="co">// a caller that forgot to check</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span><span class="bu">std::</span>runtime_error<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;the withdrawal failed, and the program goes on&quot;</span><span class="op">);</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program logs</p>
+<pre><code>ERROR [shard 0:main] app - negative balance -50 after withdrawing 150, at: 0x5853a8 0x585c66 ...</code></pre>
+<p>and prints “the withdrawal failed, and the program goes on”.</p>
+<p>Going on isn’t always what you want. In tests, a bug should stop the
+test where it was found, so that it can’t be missed, or hidden by a
+failure that it causes later.
+<code>set_abort_on_internal_error(true)</code> makes every
+<code>on_internal_error()</code> abort the program instead of throwing.
+ScyllaDB calls this function when its configuration option
+<code>abort_on_internal_error</code> is set, and its test runner sets
+it.</p>
+<p>Two variants complete the family.
+<code>on_internal_error_noexcept()</code> doesn’t throw, so it can be
+called where an exception can’t escape, such as a destructor. But beware
+of what this means. Unless aborting was set, it only logs the error,
+counts it, and returns, and the code that called it goes on, along the
+path that it has just found to be wrong. Use it only where going on is
+safe. When the code can’t sanely go on, call
+<code>on_fatal_internal_error()</code> instead, which logs the error and
+always aborts, for example for corrupted data.</p>
+<h3 class="unnumbered" id="assertions">Assertions</h3>
+<p>C++ programs usually check for bugs with the standard
+<code>assert()</code>. But as <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>
+explained, <code>assert()</code> is compiled away in builds that define
+<code>NDEBUG</code>, which optimized builds usually do, so it checks
+nothing in production, where a bug matters most. So Seastar’s own code
+checks its assumptions with <code>SEASTAR_ASSERT()</code>, from
+<code>&lt;seastar/util/assert.hh&gt;</code>, which is checked in every
+build mode, and uses <code>SEASTAR_DEBUG_ASSERT()</code> only for checks
+that are too slow for optimized builds. Seastar replaced its
+<code>assert()</code>s with <code>SEASTAR_ASSERT()</code> in 2025, and
+ScyllaDB had done the same in 2024, with a <code>SCYLLA_ASSERT()</code>
+of its own, which it now uses more than 1,300 times.</p>
+<p>An assertion that is always checked has the opposite problem. When it
+fails, it aborts the program, so in a server, one request that found a
+bug becomes an outage for every client. And its message, and the
+backtrace that Seastar prints when the program aborts, go to the
+standard error output, not to the program’s log.</p>
+<p>The alternative is the <code>on_internal_error()</code> of the
+previous section, which logs the failure with a backtrace, and fails
+only the operation that found the bug, except in tests, which make it
+abort. Its only drawback is that it’s longer to write than an assertion:
+an <code>if</code>, and a message. ScyllaDB, which has had an open issue
+since 2021 to “exorcise assertions from Scylla”, added in 2026 a macro,
+<code>throwing_assert()</code>, which calls
+<code>on_internal_error()</code> but is written like
+<code>assert()</code>, so that its many assertions can be converted one
+line at a time. Seastar has no such macro, but it takes only a few lines
+to write:</p>
+<div class="code-file">
+<code>examples/errors/internal.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Like assert(), but checked in every build mode, and reported as an</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="co">// internal error: logged with a backtrace, failing only the operation that</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="co">// found the bug.</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#define CHECK</span><span class="op">(</span>x<span class="op">)</span><span class="pp">                                                      </span><span class="op">\</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="pp">    </span><span class="cf">do</span><span class="pp"> </span><span class="op">{</span><span class="pp">                                                              </span><span class="op">\</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a><span class="pp">        </span><span class="cf">if</span><span class="pp"> </span><span class="op">(!(</span>x<span class="op">))</span><span class="pp"> </span><span class="op">[[</span><span class="at">unlikely</span><span class="op">]]</span><span class="pp"> </span><span class="op">{</span><span class="pp">                                      </span><span class="op">\</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a><span class="pp">            </span>on_internal_error<span class="op">(</span>applog<span class="op">,</span><span class="pp"> </span><span class="st">&quot;check failed: &quot;</span><span class="pp"> </span><span class="op">#</span>x<span class="op">);</span><span class="pp">           </span><span class="op">\</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a><span class="pp">        </span><span class="op">}</span><span class="pp">                                                             </span><span class="op">\</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a><span class="pp">    </span><span class="op">}</span><span class="pp"> </span><span class="cf">while</span><span class="pp"> </span><span class="op">(</span><span class="dv">0</span><span class="op">)</span></span></code></pre></div>
+<p>It’s used like <code>assert()</code>:</p>
+<div class="code-file">
+<code>examples/errors/internal.cc</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> deposit<span class="op">(</span><span class="dt">int64_t</span><span class="op">&amp;</span> balance<span class="op">,</span> <span class="dt">int64_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>    CHECK<span class="op">(</span>n <span class="op">&gt;</span> <span class="dv">0</span><span class="op">);</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    balance <span class="op">+=</span> n<span class="op">;</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A call with a negative <code>n</code> logs “check failed: n &gt; 0”,
+with a backtrace, and throws. <code>CHECK()</code> can only report the
+text of the condition, so when the values involved would help to find
+the bug, as in <code>withdraw()</code>, call
+<code>on_internal_error()</code> with a message that includes them.</p>
+<h2 class="unnumbered" id="exercises-10">Exercises</h2>
+<ol type="1">
+<li><p>In <code>kinds.cc</code>, replace <code>broken()</code> by its
+body, inline:
+<code>co_await report("promise", promise&lt;&gt;().get_future());</code>.
+What happens when you run the program, and why? (Hint: when is a
+temporary object destroyed?) Can you stop the program with Ctrl-C? <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">Chapter 12</a> explains
+what you see.</p></li>
+<li><p>In <code>overload.cc</code>, make the clients wait up to 10
+milliseconds instead of 1, and run it with ten times as many clients.
+Before you run it, predict the results. What does a longer timeout
+change, and what doesn’t it?</p></li>
+<li><p>If your compiler supports C++26, rewrite <code>kind()</code> in
+<code>kinds.cc</code> with <code>std::exception_ptr_cast</code> (<a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>), without
+rethrowing. Does it still report a <code>semaphore_timed_out</code> as a
+timeout?</p></li>
+<li><p>In <code>internal.cc</code>, call
+<code>set_abort_on_internal_error(true)</code> before the withdrawal.
+What does the program print now, and what is its exit status? Where
+would you want this behavior, and where wouldn’t you?</p></li>
+<li><p>In <code>internal.cc</code>, print the caught exception’s
+<code>what()</code>. Build the program with <code>-g</code>, and decode
+the backtrace at the end of the message with
+<code>seastar-addr2line</code>, from Seastar’s <code>scripts</code>
+directory: run it as <code>seastar-addr2line -e PROGRAM</code>, and give
+it the addresses on its standard input. (<a
+href="ch-debugging-and-profiling.html#ch-debugging-and-profiling">Chapter 31</a>
+explains decoding backtraces in full.) Which function does it point
+to?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-coordination.html">Chapter 10: Coordination</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-clean-shutdown.html">Chapter 12: Clean shutdown</a></span>
+</nav>
+</body>
+</html>

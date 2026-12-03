@@ -1,0 +1,1197 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 9: Time – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-object-lifetime.html" />
+  <link rel="next" href="ch-coordination.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-object-lifetime.html" accesskey="p">Chapter 8: Object lifetime in asynchronous code</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-coordination.html" accesskey="n">Chapter 10: Coordination</a></span>
+</nav>
+<main>
+<h1 data-number="9" id="ch-time"><span
+class="header-section-number">9</span> Time</h1>
+<p>A server deals with time constantly. It gives up on a request that
+takes too long, deletes data whose time has passed, does background work
+every few seconds, and tells a client how long until something happens.
+This chapter covers Seastar’s tools for all of that. Its clocks are
+cheaper and coarser than the standard ones. Timers call a function at a
+given time. Timeouts stop waiting, and abort sources stop the work
+itself. It ends with a clock that moves only when a test moves it, for
+testing code that waits.</p>
+<p>Shoal’s version 5 uses most of these. It adds Redis’s expiration
+times: a key can be given a time to live, after which it’s deleted.</p>
+<h2 class="unnumbered" id="clocks">Clocks</h2>
+<p>Seastar code uses several clocks, each with different properties. C++
+provides two useful clocks:</p>
+<ul>
+<li><code>std::chrono::steady_clock</code> is <em>steady</em>: it only
+moves forward, at a constant rate, whatever happens to the computer’s
+date and time. Its time has no meaning by itself, but the difference
+between two of its times is a reliable duration, so it’s the clock for
+measuring how long something took, and for deciding when to give
+up.</li>
+<li><code>std::chrono::system_clock</code> is the computer’s date and
+time, and is not steady: an administrator, or a time-synchronization
+daemon, can move it, backward or forward. It’s for times that people
+see, or that must mean the same on another computer, not for
+durations.</li>
+</ul>
+<p>Seastar adds two clocks of its own, from
+<code>&lt;seastar/core/lowres_clock.hh&gt;</code>, which give the same
+two kinds of time, more cheaply: <code>lowres_clock</code>, which is
+steady, and <code>lowres_system_clock</code>, which is the date and
+time. Reading them doesn’t ask the operating system: the reactor reads
+the real clocks from time to time, and stores the result, and
+<code>now()</code> just reads the stored value. Here is what reading
+each clock costs, on the laptop:</p>
+<table>
+<thead>
+<tr>
+<th>Clock</th>
+<th><code>now()</code> takes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>std::chrono::steady_clock</code></td>
+<td>11.6 ns</td>
+</tr>
+<tr>
+<td><code>std::chrono::system_clock</code></td>
+<td>11.3 ns</td>
+</tr>
+<tr>
+<td><code>lowres_clock</code></td>
+<td>0.2 ns</td>
+</tr>
+<tr>
+<td><code>lowres_system_clock</code></td>
+<td>0.2 ns</td>
+</tr>
+</tbody>
+</table>
+<p>Eleven nanoseconds is little, but a server that checks the time on
+every request, as Shoal will, reads the clock millions of times a
+second, and the low-resolution clocks make that free.</p>
+<p>The downside of the lowres clocks is that, as their name suggests,
+they have low resolution: the reactor updates the stored time each time
+it goes around its loop, and at the start of each run of tasks, which
+lasts at most a task quota (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+So while the shard is busy, the stored time may be up to a task quota
+old: half a millisecond, unless <code>--task-quota-ms</code> changed it.
+That’s fine for timeouts and expiration times. But while a task runs,
+without yielding, the low-resolution clocks stand still:</p>
+<div class="code-file">
+<code>examples/time/clocks.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> lowres_start <span class="op">=</span> lowres_clock<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> steady_start <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">();</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="cf">while</span> <span class="op">(</span><span class="bu">std::</span>chrono::steady_clock::now<span class="op">()</span> <span class="op">-</span> steady_start <span class="op">&lt;</span> <span class="dv">5</span><span class="bu">ms</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// busy, without yielding</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> moved <span class="op">=</span> lowres_clock<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> lowres_start<span class="op">;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;in 5 ms of work, lowres_clock moved </span><span class="sc">{}</span><span class="st"> ms&quot;</span><span class="op">,</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>chrono::duration_cast<span class="op">&lt;</span><span class="bu">std::</span>chrono::milliseconds<span class="op">&gt;(</span>moved<span class="op">).</span>count<span class="op">());</span></span></code></pre></div>
+<p>This prints <code>in 5 ms of work, lowres_clock moved 0 ms</code>. So
+the low-resolution clocks are for deciding <em>when</em> something
+should happen, not for measuring how long a computation took: for that,
+use <code>std::chrono::steady_clock</code>.</p>
+<h2 class="unnumbered" id="timers">Timers</h2>
+<p>A <em>timer</em> calls a function when a time comes. Seastar’s
+<code>timer&lt;Clock&gt;</code>, from
+<code>&lt;seastar/core/timer.hh&gt;</code>, measures the time with the
+clock it’s given, <code>std::chrono::steady_clock</code> by default, or
+<code>lowres_clock</code>, which is cheaper for a timer whose time
+doesn’t need to be precise. (Seastar’s headers write the default as
+<code>steady_clock_type</code>, which is only another name for
+<code>std::chrono::steady_clock</code>.) The function is set when the
+timer is constructed, or with <code>set_callback()</code>, and the timer
+is started with one of:</p>
+<ul>
+<li><code>arm(when)</code>, where <code>when</code> is a time, or a
+duration from now. Arming a timer that is already armed is a bug, which
+Seastar catches with an assertion.</li>
+<li><code>rearm(when)</code>, which first cancels the timer if it’s
+armed.</li>
+<li><code>arm_periodic(period)</code>, which makes the timer call its
+function every <code>period</code>, until it’s canceled.</li>
+</ul>
+<p><code>cancel()</code> stops a timer, and returns whether it was
+armed; <code>armed()</code> tells whether it is, and
+<code>get_timeout()</code> when it will expire. Destroying a timer
+cancels it. Here are two timers, one that ticks every 10 milliseconds,
+and one that stops it after 35:</p>
+<div class="code-file">
+<code>examples/time/timers.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> tick_and_stop<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> ticks <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;&gt;</span> ticker<span class="op">([&amp;</span>ticks<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;tick </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> <span class="op">++</span>ticks<span class="op">);</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    ticker<span class="op">.</span>arm_periodic<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;&gt;</span> stopper<span class="op">([&amp;</span>ticker<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;stopping the ticker; armed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> ticker<span class="op">.</span>armed<span class="op">());</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>        ticker<span class="op">.</span>cancel<span class="op">();</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    stopper<span class="op">.</span>arm<span class="op">(</span><span class="dv">35</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">60</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> ticks; armed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> ticks<span class="op">,</span> ticker<span class="op">.</span>armed<span class="op">());</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program prints:</p>
+<pre><code>tick 1
+tick 2
+tick 3
+stopping the ticker; armed: true
+3 ticks; armed: false</code></pre>
+<p>A timer’s function is not a coroutine. It’s an ordinary function,
+which the reactor calls as a task of its own when the timer expires, so
+it must be short, like any task, and it can’t wait. A timer that should
+start something that waits starts it in the background, with all that <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+said about background work. And a timer’s function runs long after the
+code that armed the timer has moved on, so whatever it uses must outlive
+the timer, the subject of <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>. Here
+that’s easy: the two timers, and the variables their functions use, are
+local variables of a coroutine that waits longer than both.</p>
+<p>Most code doesn’t use timers directly, but through functions built on
+them. <code>sleep()</code> is a timer whose function fulfills a promise,
+as <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+showed by writing one, and the timeouts and abort sources below use
+timers too.</p>
+<h3 class="unnumbered" id="how-timers-work">How timers work</h3>
+<p>Seastar keeps the timers of each shard in a <em>timer set</em>, one
+for each clock, designed so that arming and canceling a timer are cheap,
+however many timers there are, and however far away they expire. A set
+has 64 buckets, each a linked list of timers (<a
+href="#fig:timer-set">Figure 9.1</a>): one for each of the 63 bits of a
+time, a signed 64-bit count of ticks, and one for timers that are
+already due. A timer’s bucket depends on the highest bit in which its
+expiration time differs from the time the set was last checked, so a
+timer that expires soon goes to one end of the array, and a timer that
+expires in an hour to the other. The list’s links are in the timer
+object itself, so arming a timer doesn’t allocate memory: it computes
+the bucket, with a few instructions, and adds the timer to its list.
+Canceling removes it from the list.</p>
+<figure id="fig:timer-set">
+<img src="figures/timer-set.svg"
+alt="A timer set, with 8-bit times instead of 64-bit ones. Each timer goes to the bucket numbered by the position, counted from the left, of the highest bit (underlined) in which its time differs from the time of the last check, 80. So 200, which differs in the first bit, goes to bucket 0, and 81, which differs only in the last, to bucket 7. Timers that are already due go to a bucket of their own." />
+<figcaption>Figure 9.1: A timer set, with 8-bit times instead of 64-bit
+ones. Each timer goes to the bucket numbered by the position, counted
+from the left, of the highest bit (underlined) in which its time differs
+from the time of the last check, 80. So 200, which differs in the first
+bit, goes to bucket 0, and 81, which differs only in the last, to bucket
+7. Timers that are already due go to a bucket of their own.</figcaption>
+</figure>
+<p>When time passes, the reactor finds the bucket in which the current
+time itself would go. Every timer in a nearer bucket is due, and every
+timer in a farther one is not, so only the timers in the current time’s
+own bucket need checking one by one: those that are due run, and the
+others go back into the set, into a nearer bucket, since their times now
+differ from the time of the last check in a lower bit. In the figure, if
+the time moves from 80 to 100, the timers for 81 to 95 are all due,
+those for 128 and later are not, and only those for 96 to 127 are
+checked. A timer that expires much later waits in a far bucket, and is
+looked at only when the current time reaches its bucket: the timer for
+200 stays in bucket 0 until the time passes 128, then moves to a nearer
+bucket, and again when the time passes 192, and runs when it passes 200.
+So a timer that expires in an hour moves a few times on its way, each
+time with a list operation. That’s more work than a timer that expires
+in a millisecond needs, but not much more: every move takes the timer to
+a nearer bucket, so it moves at most once for each bit of its time, and
+none of this depends on how many other timers there are.</p>
+<p>The reactor must also wake up in time, even when it has nothing else
+to do. For <code>std::chrono::steady_clock</code> timers, it keeps one
+timer of the operating system set for the earliest of them, and resets
+it with a system call when a newly armed timer is earlier than every
+timer armed since the last check. Canceling a timer never makes that
+call: if the operating system’s timer then fires for a timer that no
+longer exists, the reactor finds nothing to do, and goes back to sleep.
+Timers on <code>lowres_clock</code> don’t use the operating system’s
+timer at all: the reactor checks them when it updates the low-resolution
+clock, which is also why they’re as precise as that clock, about half a
+millisecond.</p>
+<p>Here is what this costs, on the same laptop:</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>arm and cancel a <code>steady_clock</code> timer, 1 ms or 1 hour
+away</td>
+<td>20 ns</td>
+</tr>
+<tr>
+<td>arm and cancel a <code>lowres_clock</code> timer</td>
+<td>6 ns</td>
+</tr>
+<tr>
+<td>arm each of a million <code>steady_clock</code> timers, at random
+times</td>
+<td>18 ns</td>
+</tr>
+<tr>
+<td>arm a timer that expires before every timer armed before it</td>
+<td>220 ns</td>
+</tr>
+<tr>
+<td>run a timer’s (empty) function when it expires</td>
+<td>20 to 26 ns</td>
+</tr>
+</tbody>
+</table>
+<p>Most of the difference between the first two lines is reading the
+clock: <code>arm()</code> with a duration reads the clock to compute the
+expiration time, and reading <code>lowres_clock</code> is fifty times
+cheaper. The fourth line is the system call, which only the rare pattern
+of ever-earlier timers pays every time.</p>
+<p>Expiring is as cheap as arming, but with a catch: the reactor runs
+the functions of all the timers that are due at the same time, one after
+another, without yielding between them. We armed a million timers for
+the same moment, with functions that did nothing: they ran in 20 to 26
+milliseconds, in one stretch, a stall that the stall detector reported.
+The stall grows with the number of timers that expire together, and with
+what their functions do. A thousand together cost microseconds, but a
+function that does real work, multiplied by many timers that expire
+together, can stop the shard. That’s why timer functions should do
+little: the function of <code>sleep()</code>’s timer only fulfills a
+promise, and the coroutine that waited then runs as an ordinary task,
+which can yield like any other. Shoal will meet this problem in the next
+section.</p>
+<p>In practice, timers are cheap enough to create for every request, for
+example as a timeout, and to keep a million armed; and a
+<code>lowres_clock</code> timer is the better choice when half a
+millisecond of precision is enough.</p>
+<h2 class="unnumbered" id="shoal-version-5-keys-that-expire">Shoal,
+version 5: keys that expire</h2>
+<p>Redis lets a key have an expiration time, after which it’s deleted,
+as if by <code>DEL</code>. Caches use this to forget old data. A web
+site can keep the data of a logged-in user in a key that expires after
+half an hour, so that a user who leaves without logging out is logged
+out anyway. And a program can take a lock by creating a key, which other
+programs see and wait for, with an expiration time of a few seconds, so
+that if the program crashes while holding the lock, the lock is released
+anyway. Shoal’s version 5 adds the following Redis commands for
+expiration times, the ones that programs use most; Redis has a few more,
+such as <code>PEXPIRE</code> and <code>PTTL</code>, which exercise 1
+adds:<a href="#fn1" class="footnote-ref" id="fnref1"
+role="doc-noteref"><sup>1</sup></a></p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+<th>Reply</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>EXPIRE key seconds</code></td>
+<td>sets the key’s expiration time, that many seconds from now; zero or
+less deletes the key</td>
+<td>1, or 0 if the key doesn’t exist</td>
+</tr>
+<tr>
+<td><code>TTL key</code></td>
+<td>how long until the key expires</td>
+<td>the seconds left, rounded; -1 if it has no expiration time; -2 if it
+doesn’t exist</td>
+</tr>
+<tr>
+<td><code>PERSIST key</code></td>
+<td>removes the key’s expiration time</td>
+<td>1, or 0 if it had none</td>
+</tr>
+<tr>
+<td><code>SET key value EX seconds</code> (or
+<code>PX milliseconds</code>)</td>
+<td>sets the value and an expiration time; a <code>SET</code> without
+them removes any old expiration time</td>
+<td><code>OK</code></td>
+</tr>
+</tbody>
+</table>
+<p>An expired key must disappear for every command: <code>GET</code>
+doesn’t find it, <code>EXISTS</code> and <code>DEL</code> don’t count
+it, and <code>KEYS</code> doesn’t list it. Redis achieves this in two
+ways, which Shoal copies. <em>Passive</em> expiration checks a key’s
+expiration time whenever a command looks the key up, and deletes the key
+then, if its time has passed. That alone would be correct, but a key
+that nobody looks up again would stay in memory forever, so
+<em>active</em> expiration also deletes expired keys in the
+background.</p>
+<h3 class="unnumbered" id="the-store">The store</h3>
+<p>Each key’s entry now has, next to its value, a pointer to its
+expiration time, which is null if the key has none. So a key without an
+expiration time costs only 8 bytes more than before:</p>
+<div class="code-file">
+<code>shoal/v5/commands.hh</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The clock that measures when keys expire: cheap to read, and steady, so</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="co">// that changing the system&#39;s clock doesn&#39;t make keys expire early.</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> expiry_clock <span class="op">=</span> lowres_clock<span class="op">;</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="co">// When a key expires. It points back to its key, and it&#39;s linked, through</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="co">// the hook it inherits, into the store&#39;s tree of expiration times.</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> expiration <span class="op">:</span> <span class="ex">boost::</span>intrusive::set_base_hook<span class="op">&lt;</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        <span class="ex">boost::</span>intrusive::link_mode<span class="op">&lt;</span><span class="ex">boost::</span>intrusive::normal_link<span class="op">&gt;&gt;</span> <span class="op">{</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    expiry_clock<span class="op">::</span>time_point when<span class="op">;</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> sstring<span class="op">*</span> key<span class="op">;</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">bool</span> <span class="kw">operator</span><span class="op">&lt;(</span><span class="at">const</span> expiration<span class="op">&amp;</span> other<span class="op">)</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> when <span class="op">&lt;</span> other<span class="op">.</span>when<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a><span class="co">// A key&#39;s value, and, if the key has one, its expiration time.</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> entry <span class="op">{</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    sstring value<span class="op">;</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>expiration<span class="op">&gt;</span> expires<span class="op">;</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a><span class="co">// The data that Shoal stores, and the keys&#39; expiration times, ordered by</span></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a><span class="co">// time, with a timer armed for the earliest.</span></span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> store <span class="op">{</span></span>
+<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unordered_map<span class="op">&lt;</span>sstring<span class="op">,</span> entry<span class="op">&gt;</span> data<span class="op">;</span></span>
+<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>    <span class="ex">boost::</span>intrusive::multiset<span class="op">&lt;</span>expiration<span class="op">&gt;</span> expirations<span class="op">;</span></span>
+<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;</span>expiry_clock<span class="op">&gt;</span> expiry_timer<span class="op">;</span></span>
+<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-27"><a href="#cb4-27" aria-hidden="true" tabindex="-1"></a>    store<span class="op">();</span></span>
+<span id="cb4-28"><a href="#cb4-28" aria-hidden="true" tabindex="-1"></a>    store<span class="op">(</span><span class="at">const</span> store<span class="op">&amp;)</span> <span class="op">=</span> <span class="kw">delete</span><span class="op">;</span>      <span class="co">// the timer&#39;s function points to it</span></span>
+<span id="cb4-29"><a href="#cb4-29" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb4-30"><a href="#cb4-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-31"><a href="#cb4-31" aria-hidden="true" tabindex="-1"></a><span class="co">// Executes a request on the store, and writes its reply to out.</span></span>
+<span id="cb4-32"><a href="#cb4-32" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> execute<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">);</span></span></code></pre></div>
+<p>The expiration times of the keys that have one are also kept in order
+of time, in a tree, so that Shoal can find the earliest quickly, which
+active expiration needs. Each <code>expiration</code> record holds the
+time and a pointer back to its key, not a copy of the key. An
+<code>sstring</code> keeps up to 14 characters inside its 16 bytes, but
+a longer key has an allocation of its own, so a copy would double the
+memory of every long key. The pointer stays valid for as long as the key
+exists, because <code>std::unordered_map</code> never moves its
+elements, even when it rehashes: it moves only its pointers to them.</p>
+<p>Rehashing has costs of its own, though, which Shoal has ignored so
+far. The table’s buckets are one contiguous array, of about 8 megabytes
+for a million keys, and each time the table grows, it allocates a larger
+array and puts every key in its new bucket, in one step. While our
+experiments below loaded a million keys, this stalled the shard in
+<code>SET</code> for up to 60 milliseconds: the stall that <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+found, at about 70 there. And in a shard whose memory is fragmented,
+allocating such an array can fail even while plenty of memory is free.
+<a href="ch-memory.html#ch-memory">Chapter 20</a> solves both problems
+with a table made of many small tables, each of which grows on its
+own.</p>
+<p>The tree is a <code>boost::intrusive::multiset</code>, a red-black
+tree like the one in <code>std::multiset</code>, but <em>intrusive</em>:
+its links are inside the elements, which inherit them from
+<code>set_base_hook</code>, as a timer’s links are inside the timer. So
+adding a record to the tree doesn’t allocate memory, and the tree can
+remove a record that a key’s entry points to with
+<code>iterator_to()</code>, without searching for it. It’s a
+<em>multi</em>set because keys may share an expiration time. A record
+takes 48 bytes: 32 for the tree’s links, 8 for the time, and 8 for the
+pointer to its key. The <code>normal_link</code> option turns off a
+check, which the default mode makes in builds without
+<code>NDEBUG</code>, that a record has left the tree before it’s
+destroyed. Without that check, the tree’s <code>clear()</code> can
+forget all the records in one step, without visiting them, which
+<code>FLUSHALL</code> uses below.</p>
+<p>Why a tree, and not a heap, such as <code>std::priority_queue</code>,
+the usual way to find the earliest of many times? A heap finds the
+earliest immediately, but it can’t remove an element from its middle, or
+change one, and Shoal does both: <code>PERSIST</code>, <code>DEL</code>
+and a plain <code>SET</code> remove a key’s expiration time, and
+<code>EXPIRE</code> changes it. A heap would have to keep the old times
+as stale entries, to be recognized and skipped when they reach the top.
+A heap is also one contiguous array, which grows by moving everything
+into a larger one, the problem that <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+found in hash tables. The tree’s operations take time that grows with
+the logarithm of the number of keys, about 20 steps for a million keys,
+which is little next to the rest of what a command does.</p>
+<p>Expiration times are measured with <code>lowres_clock</code>. It’s
+cheap, which matters because every command that looks up a key reads the
+time, and steady, so that a change to the computer’s clock doesn’t make
+keys expire early, or late. (Redis itself stores its expiration times as
+dates, with the computer’s clock, so that they still mean something
+after a restart from a file on disk. Shoal keeps nothing on disk until
+<a href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>,
+which writes them to its log as dates too.) The coarse precision is
+harmless: since both the expiration time and the check read the
+low-resolution clock, a key may expire up to about half a millisecond
+early or late, while expiration times are given in seconds or
+milliseconds.</p>
+<p>Every command that looks up a key now does it through
+<code>lookup()</code>, which deletes the key first if it has
+expired:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Whether the key has an expiration time that has passed.</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="dt">bool</span> expired<span class="op">(</span><span class="at">const</span> entry<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> e<span class="op">.</span>expires <span class="op">&amp;&amp;</span> e<span class="op">.</span>expires<span class="op">-&gt;</span>when <span class="op">&lt;=</span> expiry_clock<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="co">// Removes a key&#39;s expiration time, if it has one.</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> persist_key<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> entry<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>e<span class="op">.</span>expires<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>expirations<span class="op">.</span>erase<span class="op">(</span>db<span class="op">.</span>expirations<span class="op">.</span>iterator_to<span class="op">(*</span>e<span class="op">.</span>expires<span class="op">));</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>        e<span class="op">.</span>expires<span class="op">.</span>reset<span class="op">();</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a><span class="co">// Deletes a key, and its expiration time.</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> erase_key<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="bu">std::</span>unordered_map<span class="op">&lt;</span>sstring<span class="op">,</span> entry<span class="op">&gt;::</span>iterator it<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>    persist_key<span class="op">(</span>db<span class="op">,</span> it<span class="op">-&gt;</span>second<span class="op">);</span></span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>data<span class="op">.</span>erase<span class="op">(</span>it<span class="op">);</span></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a><span class="co">// Finds a key&#39;s value. A key that has expired is deleted first, so that,</span></span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a><span class="co">// to every command, it doesn&#39;t exist.</span></span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> lookup<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> sstring<span class="op">&amp;</span> key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> db<span class="op">.</span>data<span class="op">.</span>find<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">!=</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">()</span> <span class="op">&amp;&amp;</span> expired<span class="op">(</span>it<span class="op">-&gt;</span>second<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>        erase_key<span class="op">(</span>db<span class="op">,</span> it<span class="op">);</span></span>
+<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">();</span></span>
+<span id="cb5-27"><a href="#cb5-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-28"><a href="#cb5-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> it<span class="op">;</span></span>
+<span id="cb5-29"><a href="#cb5-29" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>GET</code>, <code>EXISTS</code> and <code>DEL</code> call
+<code>lookup()</code> instead of looking in the table directly, and
+<code>DEL</code> deletes with <code>erase_key()</code>:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// GET key</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>sstring get<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> lookup<span class="op">(</span>db<span class="op">,</span> req<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> null_reply<span class="op">();</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> bulk_string_reply<span class="op">(</span>it<span class="op">-&gt;</span>second<span class="op">.</span>value<span class="op">);</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// DEL key [key ...]</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>sstring del<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> deleted <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> req<span class="op">.</span>size<span class="op">();</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> it <span class="op">=</span> lookup<span class="op">(</span>db<span class="op">,</span> req<span class="op">[</span>i<span class="op">]);</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>it <span class="op">!=</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>            erase_key<span class="op">(</span>db<span class="op">,</span> it<span class="op">);</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>            deleted<span class="op">++;</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> integer_reply<span class="op">(</span>deleted<span class="op">);</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a><span class="co">// EXISTS key [key ...]</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>sstring exists<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> found <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> req<span class="op">.</span>size<span class="op">();</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>        found <span class="op">+=</span> lookup<span class="op">(</span>db<span class="op">,</span> req<span class="op">[</span>i<span class="op">])</span> <span class="op">!=</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">();</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> integer_reply<span class="op">(</span>found<span class="op">);</span></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>KEYS</code> can’t delete keys, because it walks the table’s
+buckets, and deleting a key would invalidate its loop, so it uses
+<code>expired()</code> to skip expired keys, and leaves them to be
+deleted later. <code>FLUSHALL</code> is <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>’s,
+with one change: before it moves the table out and destroys it
+gradually, it forgets the whole tree in one step, and cancels the
+timer:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Forget all the expiration times, which is quick: the tree only needs</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co">// to forget its root, because the entries own the records. Then move</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">// all the data out of the store, which is quick too, and destroy it</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co">// gradually.</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>db<span class="op">.</span>expirations<span class="op">.</span>clear<span class="op">();</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>db<span class="op">.</span>expiry_timer<span class="op">.</span>cancel<span class="op">();</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> old <span class="op">=</span> <span class="bu">std::</span>exchange<span class="op">(</span>db<span class="op">.</span>data<span class="op">,</span> <span class="op">{});</span></span></code></pre></div>
+<p>(<code>destroy_gently()</code> now takes only the table, which is all
+that’s left to destroy.)</p>
+<p><code>SET</code> parses its new options, with the help of two small
+additions, which <code>EXPIRE</code> uses too:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Parses a whole string as a decimal integer, or returns nothing.</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>optional<span class="op">&lt;</span><span class="dt">int64_t</span><span class="op">&gt;</span> parse_integer<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> n<span class="op">;</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>end<span class="op">,</span> error<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>from_chars<span class="op">(</span>s<span class="op">.</span>data<span class="op">(),</span> s<span class="op">.</span>data<span class="op">()</span> <span class="op">+</span> s<span class="op">.</span>size<span class="op">(),</span> n<span class="op">);</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>error <span class="op">!=</span> <span class="bu">std::</span>errc<span class="op">()</span> <span class="op">||</span> end <span class="op">!=</span> s<span class="op">.</span>data<span class="op">()</span> <span class="op">+</span> s<span class="op">.</span>size<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>nullopt<span class="op">;</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> n<span class="op">;</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a><span class="co">// The longest expiration time Shoal accepts, so that adding it to the</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a><span class="co">// clock&#39;s time can&#39;t overflow.</span></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">int64_t</span> max_expire_seconds <span class="op">=</span> <span class="dv">100</span><span class="bu">LL</span> <span class="op">*</span> <span class="dv">365</span> <span class="op">*</span> <span class="dv">24</span> <span class="op">*</span> <span class="dv">3600</span><span class="op">;</span></span></code></pre></div>
+<p>and then sets the expiration time, or removes the old one:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// SET key value [EX seconds | PX milliseconds]</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>sstring set<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>optional<span class="op">&lt;</span>expiry_clock<span class="op">::</span>duration<span class="op">&gt;</span> ttl<span class="op">;</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">3</span><span class="op">;</span> i <span class="op">&lt;</span> req<span class="op">.</span>size<span class="op">();</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> option <span class="op">=</span> lowercase<span class="op">(</span>req<span class="op">[</span>i<span class="op">]);</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">((</span>option <span class="op">!=</span> <span class="st">&quot;ex&quot;</span> <span class="op">&amp;&amp;</span> option <span class="op">!=</span> <span class="st">&quot;px&quot;</span><span class="op">)</span> <span class="op">||</span> ttl <span class="op">||</span> i <span class="op">+</span> <span class="dv">1</span> <span class="op">==</span> req<span class="op">.</span>size<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> error_reply<span class="op">(</span><span class="st">&quot;syntax error&quot;</span><span class="op">);</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> n <span class="op">=</span> parse_integer<span class="op">(</span>req<span class="op">[++</span>i<span class="op">]);</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> error_reply<span class="op">(</span><span class="st">&quot;value is not an integer or out of range&quot;</span><span class="op">);</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int64_t</span> seconds <span class="op">=</span> option <span class="op">==</span> <span class="st">&quot;ex&quot;</span> <span class="op">?</span> <span class="op">*</span>n <span class="op">:</span> <span class="op">*</span>n <span class="op">/</span> <span class="dv">1000</span><span class="op">;</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(*</span>n <span class="op">&lt;=</span> <span class="dv">0</span> <span class="op">||</span> seconds <span class="op">&gt;</span> max_expire_seconds<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> error_reply<span class="op">(</span><span class="st">&quot;invalid expire time in &#39;set&#39; command&quot;</span><span class="op">);</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>option <span class="op">==</span> <span class="st">&quot;ex&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>            ttl <span class="op">=</span> <span class="bu">std::</span>chrono::seconds<span class="op">(*</span>n<span class="op">);</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>            ttl <span class="op">=</span> <span class="bu">std::</span>chrono::milliseconds<span class="op">(*</span>n<span class="op">);</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>it<span class="op">,</span> inserted<span class="op">]</span> <span class="op">=</span> db<span class="op">.</span>data<span class="op">.</span>try_emplace<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a>    it<span class="op">-&gt;</span>second<span class="op">.</span>value <span class="op">=</span> req<span class="op">[</span><span class="dv">2</span><span class="op">];</span></span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>ttl<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a>        expire_key_at<span class="op">(</span>db<span class="op">,</span> it<span class="op">-&gt;</span>first<span class="op">,</span> it<span class="op">-&gt;</span>second<span class="op">,</span> expiry_clock<span class="op">::</span>now<span class="op">()</span> <span class="op">+</span> <span class="op">*</span>ttl<span class="op">);</span></span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Like Redis, a SET without an expiration time removes any old one.</span></span>
+<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a>        persist_key<span class="op">(</span>db<span class="op">,</span> it<span class="op">-&gt;</span>second<span class="op">);</span></span>
+<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> simple_string_reply<span class="op">(</span><span class="st">&quot;OK&quot;</span><span class="op">);</span></span>
+<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The three new commands are short:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">// EXPIRE key seconds</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>sstring expire<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> seconds <span class="op">=</span> parse_integer<span class="op">(</span>req<span class="op">[</span><span class="dv">2</span><span class="op">]);</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>seconds<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> error_reply<span class="op">(</span><span class="st">&quot;value is not an integer or out of range&quot;</span><span class="op">);</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(*</span>seconds <span class="op">&gt;</span> max_expire_seconds<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> error_reply<span class="op">(</span><span class="st">&quot;invalid expire time in &#39;expire&#39; command&quot;</span><span class="op">);</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> lookup<span class="op">(</span>db<span class="op">,</span> req<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> integer_reply<span class="op">(</span><span class="dv">0</span><span class="op">);</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(*</span>seconds <span class="op">&lt;=</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>        <span class="co">// An expiration time that has already passed deletes the key.</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a>        erase_key<span class="op">(</span>db<span class="op">,</span> it<span class="op">);</span></span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>        expire_key_at<span class="op">(</span>db<span class="op">,</span> it<span class="op">-&gt;</span>first<span class="op">,</span> it<span class="op">-&gt;</span>second<span class="op">,</span></span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>                      expiry_clock<span class="op">::</span>now<span class="op">()</span> <span class="op">+</span> <span class="bu">std::</span>chrono::seconds<span class="op">(*</span>seconds<span class="op">));</span></span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> integer_reply<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-24"><a href="#cb11-24" aria-hidden="true" tabindex="-1"></a><span class="co">// TTL key</span></span>
+<span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a>sstring ttl<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-26"><a href="#cb11-26" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> lookup<span class="op">(</span>db<span class="op">,</span> req<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb11-27"><a href="#cb11-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb11-28"><a href="#cb11-28" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> integer_reply<span class="op">(-</span><span class="dv">2</span><span class="op">);</span></span>
+<span id="cb11-29"><a href="#cb11-29" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-30"><a href="#cb11-30" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>it<span class="op">-&gt;</span>second<span class="op">.</span>expires<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-31"><a href="#cb11-31" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> integer_reply<span class="op">(-</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb11-32"><a href="#cb11-32" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-33"><a href="#cb11-33" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> left <span class="op">=</span> <span class="bu">std::</span>chrono::duration_cast<span class="op">&lt;</span><span class="bu">std::</span>chrono::milliseconds<span class="op">&gt;(</span></span>
+<span id="cb11-34"><a href="#cb11-34" aria-hidden="true" tabindex="-1"></a>        it<span class="op">-&gt;</span>second<span class="op">.</span>expires<span class="op">-&gt;</span>when <span class="op">-</span> expiry_clock<span class="op">::</span>now<span class="op">());</span></span>
+<span id="cb11-35"><a href="#cb11-35" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Round to the nearest second, as Redis does.</span></span>
+<span id="cb11-36"><a href="#cb11-36" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> integer_reply<span class="op">((</span>left<span class="op">.</span>count<span class="op">()</span> <span class="op">+</span> <span class="dv">500</span><span class="op">)</span> <span class="op">/</span> <span class="dv">1000</span><span class="op">);</span></span>
+<span id="cb11-37"><a href="#cb11-37" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb11-38"><a href="#cb11-38" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-39"><a href="#cb11-39" aria-hidden="true" tabindex="-1"></a><span class="co">// PERSIST key</span></span>
+<span id="cb11-40"><a href="#cb11-40" aria-hidden="true" tabindex="-1"></a>sstring persist<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-41"><a href="#cb11-41" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> lookup<span class="op">(</span>db<span class="op">,</span> req<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb11-42"><a href="#cb11-42" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">()</span> <span class="op">||</span> <span class="op">!</span>it<span class="op">-&gt;</span>second<span class="op">.</span>expires<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-43"><a href="#cb11-43" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> integer_reply<span class="op">(</span><span class="dv">0</span><span class="op">);</span></span>
+<span id="cb11-44"><a href="#cb11-44" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-45"><a href="#cb11-45" aria-hidden="true" tabindex="-1"></a>    persist_key<span class="op">(</span>db<span class="op">,</span> it<span class="op">-&gt;</span>second<span class="op">);</span></span>
+<span id="cb11-46"><a href="#cb11-46" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> integer_reply<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb11-47"><a href="#cb11-47" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>TTL</code> rounds the time left to the nearest second, as Redis
+does: right after <code>EXPIRE key 10</code>, Redis’s own
+<code>PTTL</code>, which reports milliseconds, said 9,987, and its
+<code>TTL</code> said 10.</p>
+<h3 class="unnumbered"
+id="deleting-expired-keys-in-the-background">Deleting expired keys in
+the background</h3>
+<p>The obvious way to delete a key when its time comes is to give each
+key a timer, whose function deletes the key. Timers are cheap to arm and
+to cancel, as we measured, so this would be quick to write, but it has
+two problems. The first is memory: a timer takes 96 bytes, twice a tree
+record, so a million keys with expiration times would need 96 megabytes
+for their timers alone. The second is worse: the reactor runs the
+functions of all the timers that are due one after another, without
+yielding, and keys often expire together, because a program loads many
+keys with the same expiration time, or because Redis’s
+<code>EXPIREAT</code> gives them the same moment, such as midnight. We
+tried it, with a copy of Shoal that had a timer for each key, and
+rounded each expiration time up to a whole second, as
+<code>EXPIREAT</code> would. A client loaded a million keys in 4
+seconds, so about a quarter of a million expired together in each of the
+seconds that followed, and each time, their timers’ functions ran for 55
+to 98 milliseconds without a break.</p>
+<p>So Shoal has one timer, armed for the earliest expiration time. The
+store’s constructor gives it its function:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>store<span class="op">::</span>store<span class="op">()</span> <span class="op">:</span> expiry_timer<span class="op">([</span><span class="kw">this</span><span class="op">]</span> <span class="op">{</span> expire_keys<span class="op">(*</span><span class="kw">this</span><span class="op">);</span> <span class="op">})</span> <span class="op">{}</span></span></code></pre></div>
+<p>Setting a key’s expiration time takes the key’s record out of the
+tree, if it’s there, or makes a new one, and puts it in its place. If
+that place is first, the timer must fire earlier, so it’s rearmed:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Sets a key&#39;s expiration time, replacing any old one.</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> expire_key_at<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> sstring<span class="op">&amp;</span> key<span class="op">,</span> entry<span class="op">&amp;</span> e<span class="op">,</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>                   expiry_clock<span class="op">::</span>time_point when<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>e<span class="op">.</span>expires<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>expirations<span class="op">.</span>erase<span class="op">(</span>db<span class="op">.</span>expirations<span class="op">.</span>iterator_to<span class="op">(*</span>e<span class="op">.</span>expires<span class="op">));</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        e<span class="op">.</span>expires <span class="op">=</span> <span class="bu">std::</span>make_unique<span class="op">&lt;</span>expiration<span class="op">&gt;();</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>        e<span class="op">.</span>expires<span class="op">-&gt;</span>key <span class="op">=</span> <span class="op">&amp;</span>key<span class="op">;</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>    e<span class="op">.</span>expires<span class="op">-&gt;</span>when <span class="op">=</span> when<span class="op">;</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>expirations<span class="op">.</span>insert<span class="op">(*</span>e<span class="op">.</span>expires<span class="op">);</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    <span class="co">// If this key now expires first, the timer must fire earlier.</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(&amp;*</span>db<span class="op">.</span>expirations<span class="op">.</span>begin<span class="op">()</span> <span class="op">==</span> e<span class="op">.</span>expires<span class="op">.</span>get<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>expiry_timer<span class="op">.</span>rearm<span class="op">(</span>when<span class="op">);</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>When the key that expires first is deleted, or loses its expiration
+time, Shoal leaves the timer alone. The timer then fires for nothing,
+and its function finds no key due, and arms the timer for the new
+earliest. It’s the reactor’s own trick: when a timer is canceled, the
+reactor doesn’t reprogram the operating system’s timer either, but lets
+it fire for nothing, and finds nothing to do.</p>
+<p>The timer’s function deletes the keys that are due, in order of time,
+and arms the timer for the next one. It can’t yield, so it stops after a
+batch of a thousand keys, and if more are due, arms the timer for the
+current time. The reactor checks <code>lowres_clock</code> timers when
+it updates the clock, between tasks, so other work runs before the next
+batch:</p>
+<div class="code-file">
+<code>shoal/v5/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// How many keys the timer&#39;s function deletes before it lets other work run.</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">int</span> expire_batch <span class="op">=</span> <span class="dv">1000</span><span class="op">;</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="co">// The expiry timer&#39;s function: deletes the keys whose expiration time has</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="co">// passed, and arms the timer again for the next one. A timer&#39;s function</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a><span class="co">// can&#39;t yield, so it deletes only a batch of keys, and if more are due,</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="co">// arms the timer to run again right after other work.</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> expire_keys<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> now <span class="op">=</span> expiry_clock<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> expire_batch<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>db<span class="op">.</span>expirations<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span><span class="op">;</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> first <span class="op">=</span> <span class="op">*</span>db<span class="op">.</span>expirations<span class="op">.</span>begin<span class="op">();</span></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>first<span class="op">.</span>when <span class="op">&gt;</span> now<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>            db<span class="op">.</span>expiry_timer<span class="op">.</span>rearm<span class="op">(</span>first<span class="op">.</span>when<span class="op">);</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span><span class="op">;</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>        erase_key<span class="op">(</span>db<span class="op">,</span> db<span class="op">.</span>data<span class="op">.</span>find<span class="op">(*</span>first<span class="op">.</span>key<span class="op">));</span></span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>    <span class="co">// A whole batch expired, and more keys may be due: expire the next</span></span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a>    <span class="co">// batch as soon as the reactor has let other work run.</span></span>
+<span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>expiry_timer<span class="op">.</span>rearm<span class="op">(</span>now<span class="op">);</span></span>
+<span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>How well does it work? We loaded 200,000 keys that expire after 300
+milliseconds, and never looked them up again. A copy of Shoal that
+logged each call of the timer’s function found that it deleted all of
+them, at about a quarter of a microsecond per key, in batches that took
+at most 0.6 milliseconds, while it served the client that was still
+loading keys. Keys that aren’t due cost nothing: the timer fires only
+when the earliest key is due, however many keys wait behind it.</p>
+<p>We then repeated the experiment of a quarter of a million keys
+expiring together each second, with Shoal’s one timer, and compared:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th></th>
+<th>A timer per key</th>
+<th>One timer (Shoal)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>memory for each key’s expiration time</td>
+<td>104 bytes (a 96-byte timer and a pointer to it)</td>
+<td>56 bytes (a 48-byte record and a pointer to it)</td>
+</tr>
+<tr>
+<td>longest time without yielding, when a quarter of a million keys
+expire together</td>
+<td>55 to 98 ms</td>
+<td>under 1 ms</td>
+</tr>
+</tbody>
+</table>
+<p>Seastar does have a structure for exactly this job. The timer set
+that we saw earlier in this chapter is a class,
+<code>seastar::timer_set</code>, in a public header,
+<code>&lt;seastar/core/timer-set.hh&gt;</code>, and the
+memcached-compatible server among Seastar’s example applications,
+<code>apps/memcached/</code>, keeps its items’ expiration times in one,
+with one timer armed for the earliest, as Shoal does. It would have
+saved Shoal the tree’s steps, which grow with the logarithm of the
+number of keys, since the timer set adds and removes an element with a
+few list operations; and 16 bytes per record, a list’s links instead of
+a tree’s. But its interface was made for the reactor’s own timers, not
+for programs. Its elements must have a <code>cancel()</code> method,
+which the set’s destructor calls until each element is gone (memcached
+gives its items one, with the comment “needed by timer_set”). Its
+<code>remove()</code> reads a member named <code>_expired</code>
+directly. And <code>expire()</code> returns all the due elements in one
+call, so deleting them in batches would mean keeping that list between
+batches. It’s also not exported from Seastar’s C++ module.</p>
+<p>Valkey doesn’t keep its expiration times in order at all
+(<code>src/expire.c</code> in its source). Ten times a second, its
+active expiration continues a scan of its table of expiration times, a
+few dozen keys at a time, and deletes the keys that have expired. It
+continues while more than a tenth of the keys it looked at had expired,
+and stops when it has used a quarter of the core’s time. This needs no
+sorted structure, and nothing per key beyond the table of expiration
+times that Valkey keeps anyway. Its price is that expired keys linger in
+memory, up to about a tenth of those with expiration times, and that the
+scan keeps costing time even when few keys expire. Shoal didn’t copy it,
+partly because a sorted tree deletes each key soon after its time, with
+work only for the keys that expire, and partly because this chapter is
+about timers.</p>
+<p>Neither of the problems that ruled out a timer per key is a law of
+nature. Seastar could run the functions of due timers in batches, and
+let other work run between them, as Shoal’s function does, and a timer
+could be smaller; and <code>timer_set</code> could get an interface
+meant for programs. Until then, a program with millions of expiration
+times does well to keep them in a structure of its own, and use one
+timer.</p>
+<h2 class="unnumbered" id="timeouts">Timeouts</h2>
+<p>An operation that may take too long, such as a request to another
+server, should usually come with a time limit. The simplest tool is
+<code>with_timeout()</code>, from
+<code>&lt;seastar/core/with_timeout.hh&gt;</code>, which takes a time
+and a future, and returns a future that fails with a
+<code>timed_out_error</code> if the first one isn’t available by then
+(that exception’s header,
+<code>&lt;seastar/core/timed_out_error.hh&gt;</code>, is included with
+it):</p>
+<div class="code-file">
+<code>examples/time/timeouts.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co">// An operation that takes 100 milliseconds.</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> slow_operation<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;slow_operation() finished&quot;</span><span class="op">);</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="dv">42</span><span class="op">;</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> try_with_timeout<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> n <span class="op">=</span> <span class="cf">co_await</span> with_timeout<span class="op">(</span>lowres_clock<span class="op">::</span>now<span class="op">()</span> <span class="op">+</span> <span class="dv">20</span><span class="bu">ms</span><span class="op">,</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>                                      slow_operation<span class="op">());</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;got </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> n<span class="op">);</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>timed_out_error<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;timed out&quot;</span><span class="op">);</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Run, and followed by a long enough sleep, this prints:</p>
+<pre><code>timed out
+slow_operation() finished</code></pre>
+<p><code>with_timeout()</code> gave up waiting after 20 milliseconds, as
+asked. But the operation didn’t stop: it ran on, and finished 80
+milliseconds later, when nobody wanted its result any more. That’s what
+Seastar’s documentation says: “timing out doesn’t cancel any tasks
+associated with the original future”. Seastar can’t stop a coroutine
+from the outside, as <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+explained, so a timeout only stops the <em>waiting</em>. The abandoned
+operation still uses whatever it uses, and everything it uses must still
+live until it ends, which is easy to forget, since the code that started
+it has moved on.</p>
+<p>So <code>with_timeout()</code> suits operations that are harmless to
+abandon, and that end by themselves. Many of Seastar’s own functions
+that wait accept a timeout themselves, which is better, because they
+then stop waiting properly: a <code>shared_promise</code>’s waiter, in
+<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>,
+or a wait for a semaphore, in <a
+href="ch-coordination.html#ch-coordination">chapter 10</a>, removes
+itself from the queue of waiters when its time is up. For everything
+else, stopping the operation itself is a job for an abort source.</p>
+<h2 class="unnumbered" id="abort-sources">Abort sources</h2>
+<p>An <code>abort_source</code>, from
+<code>&lt;seastar/core/abort_source.hh&gt;</code>, is how one piece of
+code asks another to stop. The asking side calls
+<code>request_abort()</code>, or <code>request_abort_ex()</code> with an
+exception that says why. Several pieces of code may ask the same abort
+source to stop, and needn’t check whether another already did: only the
+first request counts, and later ones do nothing, not even replace its
+exception. The other side checks, at its own pace: it can test
+<code>abort_requested()</code>, or call <code>check()</code>, which
+throws if an abort was requested.</p>
+<p>Checking is enough for work that runs in steps, but not for work that
+waits. For that, code can <code>subscribe()</code> a function, which
+<code>request_abort()</code> calls immediately, so that the waiting
+stops right away. The function runs inside <code>request_abort()</code>,
+so it must be <code>noexcept</code>, and it can’t wait for anything: it
+only starts ending the wait, for example by closing the socket that the
+wait reads from. <code>subscribe()</code> returns a
+<em>subscription</em>, and destroying the subscription cancels it, so a
+waiter that is done waiting doesn’t get called later. If the abort was
+already requested, <code>subscribe()</code> doesn’t call the function:
+it returns an empty subscription, which evaluates to <code>false</code>,
+and the code that subscribed must notice that itself.</p>
+<p>Seastar’s functions that wait often accept an abort source, and stop
+waiting when it’s aborted. <code>sleep_abortable()</code> is one: it’s a
+sleep that fails with <code>sleep_aborted</code>, or with the exception
+given to <code>request_abort_ex()</code>, when its abort source is
+aborted. (It’s built from a timer, and a subscription that cancels the
+timer.) Here is the operation from above, rewritten to stop when it’s
+asked to, and aborted by a timer after 20 milliseconds:</p>
+<div class="code-file">
+<code>examples/time/timeouts.cc</code>
+</div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The same operation, which stops early if as is aborted.</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> abortable_operation<span class="op">(</span>abort_source<span class="op">&amp;</span> as<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep_abortable<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">,</span> as<span class="op">);</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;abortable_operation() finished&quot;</span><span class="op">);</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="dv">42</span><span class="op">;</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> try_with_abort<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>    abort_source as<span class="op">;</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> sub <span class="op">=</span> as<span class="op">.</span>subscribe<span class="op">([]</span> <span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;abort requested&quot;</span><span class="op">);</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;&gt;</span> t<span class="op">([&amp;</span>as<span class="op">]</span> <span class="op">{</span> as<span class="op">.</span>request_abort<span class="op">();</span> <span class="op">});</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>    t<span class="op">.</span>arm<span class="op">(</span><span class="dv">20</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> n <span class="op">=</span> <span class="cf">co_await</span> abortable_operation<span class="op">(</span>as<span class="op">);</span></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;got </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> n<span class="op">);</span></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>sleep_aborted<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;aborted&quot;</span><span class="op">);</span></span>
+<span id="cb17-20"><a href="#cb17-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb17-21"><a href="#cb17-21" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This prints <code>abort requested</code>, from the subscription, then
+<code>aborted</code>, and nothing more: this time the operation really
+stopped (<a href="#fig:timeout-abort">Figure 9.2</a>).</p>
+<p>This subscription only prints, but a subscription is what makes an
+abort source useful for waits that don’t take one, and most waits don’t:
+reading from a socket, for example, or waiting for a promise. The
+subscribed function ends such a wait in whatever way the wait allows.
+Here is how <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>’s Shoal
+stops waiting for new clients when it’s asked to stop.
+<code>db.stopping</code> is the abort source that asks it to stop,
+<code>listener</code> is its listening socket, whose
+<code>accept()</code> waits for the next client, and
+<code>abort_accept()</code> makes that wait fail:</p>
+<div class="code-file">
+<code>shoal/v7/main.cc</code>
+</div>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Stopping ends the wait for the next client.</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> stop_accepting <span class="op">=</span> db<span class="op">.</span>stopping<span class="op">.</span>subscribe<span class="op">([&amp;</span>listener<span class="op">]</span> <span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    listener<span class="op">.</span>abort_accept<span class="op">();</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<figure id="fig:timeout-abort">
+<img src="figures/timeout-abort.svg"
+alt="Two ways to give up on timeouts.cc’s operation after 20 ms. Top: with_timeout() stops the caller’s wait, but the operation runs on, and finishes at 100 ms. Bottom: an abort source, aborted by a timer, stops the operation itself. A thick line shows code that is still waiting." />
+<figcaption>Figure 9.2: Two ways to give up on
+<code>timeouts.cc</code>’s operation after 20 ms. Top:
+<code>with_timeout()</code> stops the caller’s wait, but the operation
+runs on, and finishes at 100 ms. Bottom: an abort source, aborted by a
+timer, stops the operation itself. A thick line shows code that is still
+waiting.</figcaption>
+</figure>
+<p>A timer that aborts an abort source is common enough that Seastar
+packages it, as <code>abort_on_expiry</code>, from
+<code>&lt;seastar/core/abort_on_expiry.hh&gt;</code>, which aborts its
+abort source, with a <code>timed_out_error</code>, at a given time:</p>
+<div class="code-file">
+<code>examples/time/timeouts.cc</code>
+</div>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> try_with_deadline<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>    abort_on_expiry deadline<span class="op">(</span>lowres_clock<span class="op">::</span>now<span class="op">()</span> <span class="op">+</span> <span class="dv">20</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> n <span class="op">=</span> <span class="cf">co_await</span> abortable_operation<span class="op">(</span>deadline<span class="op">.</span>abort_source<span class="op">());</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;got </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> n<span class="op">);</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span><span class="bu">std::</span>exception<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;stopped: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This prints <code>stopped: timedout</code>: the exception is the
+<code>timed_out_error</code> that <code>abort_on_expiry</code> gave, not
+<code>sleep_aborted</code>.</p>
+<p>An operation of your own becomes abortable the same way: it takes an
+<code>abort_source&amp;</code>, passes it to the functions it waits for,
+and checks it between steps. Large Seastar programs pass abort sources
+everywhere: ScyllaDB’s code mentions <code>abort_source</code> about a
+thousand times, and Redpanda’s over two thousand. <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">Chapter 12</a> uses one
+to stop a whole server.</p>
+<h2 class="unnumbered" id="testing-code-that-waits">Testing code that
+waits</h2>
+<p>Code that waits is slow to test, and its tests tend to be flaky: a
+test that waits for a 10-second timeout takes 10 seconds, and a test
+that expects something to happen within 10 milliseconds fails on a busy
+machine. Seastar’s answer is <code>manual_clock</code>, from
+<code>&lt;seastar/core/manual_clock.hh&gt;</code>, a clock whose time
+moves only when someone calls <code>manual_clock::advance()</code>. Code
+written for any clock, as a template, can be tested with this one:</p>
+<div class="code-file">
+<code>examples/time/manual.cc</code>
+</div>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Code to test: calls its function after a delay, measured with the clock</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="co">// it&#39;s given.</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Clock<span class="op">&gt;</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> delayed <span class="op">{</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;</span>Clock<span class="op">&gt;</span> _timer<span class="op">;</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>    delayed<span class="op">(</span><span class="kw">typename</span> Clock<span class="op">::</span>duration delay<span class="op">,</span> noncopyable_function<span class="op">&lt;</span><span class="dt">void</span> <span class="op">()&gt;</span> f<span class="op">)</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span> _timer<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>f<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>        _timer<span class="op">.</span>arm<span class="op">(</span>delay<span class="op">);</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> test_delayed<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">bool</span> called <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a>    delayed<span class="op">&lt;</span>manual_clock<span class="op">&gt;</span> d<span class="op">(</span><span class="dv">10</span><span class="bu">s</span><span class="op">,</span> <span class="op">[&amp;</span>called<span class="op">]</span> <span class="op">{</span> called <span class="op">=</span> <span class="kw">true</span><span class="op">;</span> <span class="op">});</span></span>
+<span id="cb20-16"><a href="#cb20-16" aria-hidden="true" tabindex="-1"></a>    manual_clock<span class="op">::</span>advance<span class="op">(</span><span class="dv">9</span><span class="bu">s</span><span class="op">);</span></span>
+<span id="cb20-17"><a href="#cb20-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> yield<span class="op">();</span>      <span class="co">// let the expired timers, if any, run</span></span>
+<span id="cb20-18"><a href="#cb20-18" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;after 9 s: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> called<span class="op">);</span></span>
+<span id="cb20-19"><a href="#cb20-19" aria-hidden="true" tabindex="-1"></a>    manual_clock<span class="op">::</span>advance<span class="op">(</span><span class="dv">1</span><span class="bu">s</span><span class="op">);</span></span>
+<span id="cb20-20"><a href="#cb20-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb20-21"><a href="#cb20-21" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;after 10 s: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> called<span class="op">);</span></span>
+<span id="cb20-22"><a href="#cb20-22" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This prints <code>after 9 s: false</code>, then
+<code>after 10 s: true</code>, immediately, without waiting at all.
+<code>advance()</code> doesn’t run the expired timers’ functions itself,
+but schedules them, so the test must yield before it checks.
+<code>manual_clock</code> is one clock for all the shards, and advancing
+it expires the timers of every shard. ScyllaDB’s tests use it about a
+hundred times, and Redpanda’s about five hundred.</p>
+<div class="corner">
+<p><strong>C++ corner: functions that can only move.</strong>
+<code>std::function&lt;void ()&gt;</code>, which C++11 added, can hold
+anything that can be called with no arguments: a function, or a lambda
+with any captures. But copying a <code>std::function</code> copies what
+it holds, so it accepts only what can be copied. A lambda that captures
+a <code>promise</code>, a <code>unique_ptr</code> or anything else that
+can only move can’t be stored in one; GCC rejects it with “std::function
+target must be copy-constructible”. Seastar’s lambdas capture such
+things all the time, so Seastar has a function type of its own,
+<code>noncopyable_function</code>, from
+<code>&lt;seastar/util/noncopyable_function.hh&gt;</code>, which holds
+anything that can be called and moved, and can itself only be moved.
+<code>timer</code>’s constructor takes one, which is why
+<code>delayed</code> above takes one too, and moves it into its timer. A
+<code>noncopyable_function</code> keeps a lambda of up to 32 bytes
+inside itself, without allocating memory, and its signature can say that
+the call doesn’t throw:
+<code>noncopyable_function&lt;void () noexcept&gt;</code>. C++23 added
+<code>std::move_only_function</code>, from
+<code>&lt;functional&gt;</code>, for the same purpose. Seastar’s own is
+older, from 2017, and Seastar’s interfaces use it, so it’s the one that
+a Seastar program meets whenever it hands Seastar a function to
+keep.</p>
+</div>
+<h2 class="unnumbered" id="exercises-8">Exercises</h2>
+<ol type="1">
+<li><p>Add Redis’s <code>PEXPIRE key milliseconds</code> and
+<code>PTTL key</code>, which are <code>EXPIRE</code> and
+<code>TTL</code> in milliseconds. Write their tests first, and check
+them against Valkey. What does <code>PTTL</code> return right after
+<code>PEXPIRE key 1000</code>, in Valkey and in Shoal, and why might the
+two differ?</p></li>
+<li><p>Redis can close the connections of clients that send nothing for
+a while: <code>CONFIG SET timeout 2</code> closes a connection after 2
+idle seconds. Add a <code>--timeout</code> option to Shoal that does the
+same. Don’t use <code>with_timeout()</code> on the read: after it times
+out, the read is still in progress, on a stream that you’re about to
+close. Instead, use a timer that is rearmed whenever a request arrives,
+and when it expires, calls the socket’s <code>shutdown_input()</code>,
+so that the read ends. How do you test it?</p></li>
+<li><p>In <code>timeouts.cc</code>, make <code>slow_operation()</code>
+take a <code>std::string&amp;</code>, and print it when it finishes, and
+make <code>try_with_timeout()</code> pass it a local variable. Run it
+built normally, and in <code>debug</code> mode (<a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>). What
+happens, and why does the timeout make this bug possible?</p></li>
+<li><p>Make a copy of Shoal version 5 that gives each key with an
+expiration time a <code>timer&lt;lowres_clock&gt;</code> of its own,
+whose function deletes the key, instead of the tree and the one timer.
+To make keys expire together, as <code>EXPIREAT</code> would, round each
+expiration time up to a whole second, with
+<code>std::chrono::ceil()</code>. Load a million keys with
+<code>EX 5</code>, and measure how long the reactor runs timer functions
+without a break when each second’s keys expire. The stall detector won’t
+tell you much: loading the keys stalls too, when the hash table grows,
+and by default it reports only a few stalls a minute. Instead, make the
+timer’s function note the time, and log every run of functions that
+follow each other closely. Then make the same rounding in the real
+version 5, log how long each call of its timer’s function takes, and
+compare.</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>The source of this version is in
+<code>shoal/v5/</code>.<a href="#fnref1" class="footnote-back"
+role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-object-lifetime.html">Chapter 8: Object lifetime in asynchronous code</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-coordination.html">Chapter 10: Coordination</a></span>
+</nav>
+</body>
+</html>

@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 3: Getting started – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-tutorial-introduction.html" />
+  <link rel="next" href="part-one-shard.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-tutorial-introduction.html" accesskey="p">Chapter 2: A tutorial introduction</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="part-one-shard.html" accesskey="n">Part II: One core</a></span>
+</nav>
+<main>
+<h1 data-number="3" id="ch-getting-started"><span
+class="header-section-number">3</span> Getting started</h1>
+<p><a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">Chapter 2</a>
+showed what Seastar programs look like, and assumed that Seastar was
+already installed. This chapter fills in what it skipped. It shows how
+to get Seastar, which version to use, and how to build it, and then how
+to build your own programs with it. It ends with the parts of C++ that
+this book assumes. Then we start writing Shoal, the program that the
+rest of the book builds. Its first version does little, but it already
+has everything a Seastar server needs before it serves anything:
+options, a logger, and code running on every shard. The chapter ends
+with where to find help.</p>
+<h2 class="unnumbered" id="getting-seastar">Getting Seastar</h2>
+<p>Seastar is distributed as source code, on GitHub:</p>
+<pre><code>$ git clone https://github.com/scylladb/seastar.git</code></pre>
+<p>At the time of writing, no Linux distribution packages Seastar, and
+neither do the C++ package managers vcpkg and Conan. You build it from
+source, and the next section shows how.</p>
+<p>Seastar also makes releases only rarely. There have been six so far,
+tagged <code>seastar-17.05.0</code>, <code>seastar-18.08.0</code>,
+<code>seastar-19.06.0</code>, <code>seastar-20.05.0</code>,
+<code>seastar-22.11.0</code> and <code>seastar-25.05.0</code>, years
+apart, while hundreds of changes are made every year between them. In
+practice, the projects that use Seastar don’t wait for releases. They
+choose a commit of Seastar, use it until they need something newer, and
+then move to a newer commit. ScyllaDB includes Seastar as a git
+<em>submodule</em>, which records the exact commit that each version of
+ScyllaDB uses. Redpanda keeps its own fork of Seastar on GitHub, with
+branches for its own releases, into which it merges changes from
+Seastar’s main branch, and sends its improvements back. Either way, an
+application always knows exactly which Seastar it is built with, and
+moves to a newer one deliberately. The programs in this book were
+checked against Seastar’s main branch of December 2026.</p>
+<h3 class="unnumbered" id="backward-compatibility">Backward
+compatibility</h3>
+<p>Moving to a newer commit of Seastar is usually easy, because Seastar
+promises <em>source compatibility</em>: an application that compiled
+with an older Seastar should compile with a newer one. It must be
+rebuilt, though: an application can’t be linked with a Seastar other
+than the one it was compiled with. The promise covers only Seastar’s
+public names, not those in the namespace <code>seastar::internal</code>,
+which you will see in Seastar’s headers but should never use. An API
+that Seastar replaces keeps working for a while, and your compiler warns
+that it’s <em>deprecated</em>. Seastar also supports only the last two
+C++ standards (today, C++23 and C++26) and the two newest major versions
+of GCC and of Clang, so an application that must build with an older
+compiler can’t use a newer Seastar. <a
+href="ch-upgrading-seastar.html#ch-upgrading-seastar">Chapter 33</a>
+explains compatibility in more detail, including the rare changes that
+can’t be made compatibly, and how to upgrade.</p>
+<h2 class="unnumbered" id="building-seastar">Building Seastar</h2>
+<p>Seastar depends on several libraries: Boost, fmt, c-ares, GnuTLS,
+liburing, hwloc and others. On the common Linux distributions (Fedora,
+Red Hat and its relatives, Debian and Ubuntu, and Arch), a script in
+Seastar’s repository installs them all from the distribution’s
+packages:</p>
+<pre><code>$ sudo ./install-dependencies.sh</code></pre>
+<p>Then <em>configure</em> the build, choosing a <em>mode</em>, and then
+build it:</p>
+<pre><code>$ ./configure.py --mode=release --prefix=$HOME/seastar-install
+$ ninja -C build/release</code></pre>
+<p><code>configure.py</code> is a thin wrapper around CMake, and
+<code>ninja</code> does the actual build. The <code>--prefix</code>
+option says where the next step, installing, will put Seastar: here, in
+a directory of our own, so that installing needs no special permissions.
+Building Seastar takes a while, and a lot of memory, especially with
+many cores compiling in parallel; if the compiler runs out of memory,
+run <code>ninja</code> with a lower <code>-j</code>. On the laptop, with
+its eight cores, the library alone took a minute and a half to build.
+Then install it:</p>
+<pre><code>$ ninja -C build/release install</code></pre>
+<p>By default, the build also compiles Seastar’s tests, its demos and a
+few applications, two and a half times as many files as the library
+itself. You don’t need them to build your own programs, and
+<code>./configure.py</code> can leave them out with
+<code>--without-tests</code>, <code>--without-apps</code> and
+<code>--without-demos</code>, which makes the build much shorter.</p>
+<h3 class="unnumbered" id="build-modes">Build modes</h3>
+<p>The mode chooses how Seastar is compiled. The four main modes
+are:</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Optimized</th>
+<th>Checks</th>
+<th>Use it for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>release</code></td>
+<td>yes</td>
+<td>Seastar’s own assertions</td>
+<td>production, and measuring performance</td>
+</tr>
+<tr>
+<td><code>dev</code></td>
+<td>yes, but less with GCC</td>
+<td>all assertions</td>
+<td>the edit, compile and test cycle</td>
+</tr>
+<tr>
+<td><code>debug</code></td>
+<td>no</td>
+<td>everything, including sanitizers</td>
+<td>finding bugs, and debugging with gdb</td>
+</tr>
+<tr>
+<td><code>sanitize</code></td>
+<td>for size</td>
+<td>everything, including sanitizers</td>
+<td>finding bugs in larger tests</td>
+</tr>
+</tbody>
+</table>
+<p>Seastar checks its most important assumptions with
+<code>SEASTAR_ASSERT()</code>, an assertion of its own, which stays on
+in every mode. For example, calling <code>get()</code> on a future that
+isn’t available yet stops the program even in <code>release</code> mode
+(exercise 1 of <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+shows it). The standard <code>assert()</code>, in Seastar’s code and in
+yours, is off in <code>release</code> mode, which defines
+<code>NDEBUG</code>, as CMake’s usual optimized builds do. In
+<code>dev</code> mode, GCC optimizes less (<code>-O1</code> instead of
+<code>-O2</code>), to compile faster. Clang uses <code>-O2</code> in
+<code>dev</code> mode too: when this was decided, in 2021, Clang
+compiled Seastar about as fast at <code>-O2</code> as at
+<code>-O1</code>, and the tests then needed half as much CPU time.</p>
+<p>In many other projects, a debug build is just a build without
+optimization, with debugging information for gdb. Seastar’s
+<code>debug</code> mode is much more than that. The <code>release</code>
+mode has debugging information too (it’s built as CMake’s
+<code>RelWithDebInfo</code>), so gdb works with it. What the debug
+modes, <code>debug</code> and <code>sanitize</code>, add are run-time
+checks, which make a program much slower, by a factor of a hundred or
+more (Shoal served 150 times fewer requests in <code>debug</code> mode
+than in <code>release</code> mode), but find bugs that the other modes
+hide. The sanitizers, which both modes enable, check every memory
+access, Seastar’s own expensive checks are on, and Seastar deliberately
+runs its tasks in an unpredictable order, and makes every
+<code>co_await</code> give up the CPU, to expose code that works only by
+luck. <a href="ch-testing.html#ch-testing">Chapter 29</a> explains what
+these modes do.</p>
+<p>You build and install each mode separately, and an application must
+be built in the same mode as the Seastar it uses. This book uses
+<code>release</code> unless it says otherwise.</p>
+<h3 class="unnumbered" id="choosing-a-compiler">Choosing a compiler</h3>
+<p>Seastar builds with both GCC and Clang. By default,
+<code>configure.py</code> uses GCC (<code>g++</code>); to use Clang, say
+so:</p>
+<pre><code>$ ./configure.py --mode=release --compiler=clang++ --prefix=$HOME/seastar-install</code></pre>
+<p>Either compiler works, but if you are starting a serious project, we
+recommend Clang. Both large Seastar applications use it. ScyllaDB moved
+from GCC to Clang in 2020, when Clang’s support for coroutines was more
+mature than GCC’s, and since then has come to rely on other parts of the
+LLVM toolchain too: its linker, <code>lld</code>, its link-time and
+profile-guided optimization, and its code coverage tools. Redpanda
+builds with a version of Clang that it pins and downloads, so that all
+its developers use exactly the same compiler. And Seastar’s continuous
+integration, the automatic tests that GitHub runs on every proposed
+change, builds the debug and sanitize modes only with Clang, so those
+modes are better tested with it. (The reason is a GCC bug that
+miscompiled some coroutines, which the sanitizers caught. GCC 16.2 fixed
+it, but GCC 15 and 16.1 have it.) GCC remains a good choice, especially
+since it’s the default compiler of most distributions. All the code in
+this book was checked with both.</p>
+<p>Whichever you choose, build your application with the same compiler
+as Seastar. Mixing them is not supported, and doesn’t even get far,
+because some of the compiler options that Seastar passes on to your
+build are specific to the compiler that built it.</p>
+<p><code>configure.py</code> also chooses the C++ standard. By default,
+it uses the newest one your compiler supports, today C++26 with recent
+compilers, and <code>--c++-standard=23</code> asks for C++23 instead.
+Your own programs are then compiled for the same standard as Seastar,
+without your having to choose it: as the next section shows, Seastar
+tells your build which standard to use. The code in this book uses
+nothing newer than C++23, unless it says otherwise, and we checked all
+of it with both standards.</p>
+<h3 class="unnumbered" id="when-a-dependency-doesnt-fit">When a
+dependency doesn’t fit</h3>
+<p>Sometimes a library that your distribution provides is too old for
+Seastar, or, more rarely, has a bug that Seastar can’t live with. For
+such cases, <code>configure.py</code> can download a known-good version
+of the library, and build it as part of Seastar’s build. This is called
+<em>cooking</em> it. For example, when we built Seastar on Fedora 44 for
+this book, <code>configure.py</code> refused the distribution’s c-ares,
+a library for asynchronous DNS lookups:</p>
+<pre><code>CMake Error at cmake/SeastarDependencies.cmake:93 (message):
+  c-ares 1.34.8 is not supported: it silently freezes DNS lookups
+  (https://github.com/scylladb/seastar/issues/3697).  Build with
+  ./configure.py --cook c-ares to use a known-good version, or, if this
+  c-ares is patched with the fix, set
+  -DSeastar_ASSUME_C_ARES_DNS_FREEZE_FIXED=ON</code></pre>
+<p>The message says what to do: add <code>--cook c-ares</code> to the
+<code>configure.py</code> command. You may need it on your distribution,
+or you may need to cook a different library, or none. A cooked library
+is built and installed in Seastar’s build directory, under
+<code>build/release/_cooking/installed</code>, and installing Seastar
+doesn’t copy it to Seastar’s installation directory. So when you build
+your own program, you must tell the build where the cooked libraries
+are, as the next section shows.</p>
+<p>If you prefer not to install Seastar’s dependencies on your computer
+at all, Seastar’s repository also includes the description of a Docker
+container with everything needed to build it. <a
+href="app-building-seastar.html#app-building-seastar">Appendix A</a>
+explains how to use it, and covers building Seastar in more detail: the
+rest of <code>configure.py</code>’s options, building with CMake
+directly, using Seastar without installing it, building with DPDK, and
+the pitfalls we met along the way.</p>
+<h2 class="unnumbered" id="building-your-own-program">Building your own
+program</h2>
+<p>Once Seastar is installed, there are two ways to build a program that
+uses it. <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">Chapter 2</a>
+used the simplest one: <code>pkg-config</code>, which tells the compiler
+where Seastar’s headers are and which libraries to link with. A single
+command builds a single-file program:</p>
+<pre><code>$ export PKG_CONFIG_PATH=$HOME/seastar-install/lib64/pkgconfig
+$ g++ -O2 hello.cc -o hello $(pkg-config --cflags --libs --static seastar)</code></pre>
+<p>(On some distributions, the directory is <code>lib</code> instead of
+<code>lib64</code>.)</p>
+<p>The other way is CMake, and it’s the better choice for anything
+bigger than a single file. This is how Shoal is built, starting with its
+first version below. Its whole build description, its
+<code>CMakeLists.txt</code> file, is short:</p>
+<div class="code-file">
+<code>shoal/v0/CMakeLists.txt</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">cmake_minimum_required</span>(<span class="ot">VERSION</span> <span class="dt">3.13</span>...<span class="dt">3.30</span>)</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="kw">project</span>(shoal <span class="ot">LANGUAGES</span> <span class="ot">CXX</span>)</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span>(<span class="ot">NOT</span> <span class="dv">CMAKE_BUILD_TYPE</span>)</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">set</span>(<span class="dv">CMAKE_BUILD_TYPE</span> RelWithDebInfo <span class="ot">CACHE</span> <span class="ot">STRING</span> <span class="st">&quot;The build type&quot;</span> <span class="ot">FORCE</span>)</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="cf">endif</span>()</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="kw">find_package</span>(Seastar <span class="ot">REQUIRED</span>)</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a><span class="kw">add_executable</span>(<span class="bn">shoal</span> main.cc)</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">shoal</span> <span class="ot">PRIVATE</span> <span class="bn">Seastar::seastar</span>)</span></code></pre></div>
+<p><code>find_package(Seastar)</code> finds the installed Seastar and
+the libraries it depends on, and linking with
+<code>Seastar::seastar</code> adds everything needed to compile and link
+with it: the include paths, the libraries, and the C++ standard that
+Seastar was built for, which the program must use too. So the file
+doesn’t choose a standard itself. The other settings matter too. Unless
+told otherwise, CMake compiles without any optimization, which makes a
+Seastar program many times slower (Shoal served a tenth as many
+requests), so we make the default <code>RelWithDebInfo</code>:
+optimized, and with debugging information, like Seastar’s own
+<code>release</code> mode. (<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">Chapter 6</a>
+measures this, and explains why optimization matters so much for Seastar
+code, and <a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>
+which further options production builds use.) The command line can still
+choose another build type, with <code>-DCMAKE_BUILD_TYPE</code>: for
+example <code>Debug</code>, for an unoptimized build that’s easier to
+follow in gdb. That doesn’t make it a <code>debug</code>-mode build: the
+mode is chosen when Seastar is built, and the program gets
+Seastar’s.</p>
+<blockquote>
+<p><strong>Draft note, for the editors:</strong> the paragraph above
+assumes that Seastar pull request <a
+href="https://github.com/scylladb/seastar/pull/3817"
+class="uri">https://github.com/scylladb/seastar/pull/3817</a> is merged.
+Until it is, a program built as <code>Debug</code> against a
+<code>release</code>-mode Seastar is compiled with Seastar’s debug-mode
+definitions, which the library wasn’t compiled with, and fails at run
+time (Shoal version 3 aborts on an assertion in
+<code>data_sink::put()</code>). Remove this note when the pull request
+is merged.</p>
+</blockquote>
+<p>The first line, <code>cmake_minimum_required()</code>, is required:
+since version 4, CMake refuses to work without it. Its first version,
+3.13, is the oldest CMake that can build the file, the same as for
+Seastar itself; any newer one can, including CMake 4. The second
+version, after the dots, is not a limit. Each version of CMake changes
+some of its behavior, but keeps the old behavior for files written for
+older versions, and warns about it; the second version tells CMake that
+the file is ready for the behavior of all versions up to 3.30. With only
+<code>VERSION 3.13</code>, recent versions of CMake warn twice that
+Seastar’s files look for Boost in the old way.</p>
+<p>Building Shoal takes two steps. First, <em>configure</em> a build
+directory, here <code>build</code>: tell CMake which compiler to use and
+where to find Seastar:</p>
+<pre><code>$ cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ \
+    -DCMAKE_PREFIX_PATH=&quot;$HOME/seastar-install;$SEASTAR_SRC/build/release/_cooking/installed&quot;</code></pre>
+<p>Here <code>$SEASTAR_SRC</code> is where Seastar’s source is. CMake
+doesn’t use the <code>pkg-config</code> file in
+<code>lib64/pkgconfig</code>: Seastar also installs a description of
+itself for CMake, <code>lib64/cmake/Seastar/SeastarConfig.cmake</code>,
+and <code>find_package(Seastar)</code> looks for it under each directory
+in <code>CMAKE_PREFIX_PATH</code>. The second directory there is where
+the cooked libraries are; if you didn’t cook anything, you can leave it
+out. And if you install Seastar where CMake looks by default, such as
+<code>/usr/local</code>, you can leave out
+<code>CMAKE_PREFIX_PATH</code> altogether.</p>
+<p>You configure each build directory only once (or again, to change a
+setting such as the compiler): CMake remembers its settings, in
+<code>build/CMakeCache.txt</code>. Then build the program:</p>
+<pre><code>$ cmake --build build</code></pre>
+<p>Run this command again each time you change the code: it rebuilds
+only what changed, and configures the build again by itself if
+<code>CMakeLists.txt</code> changed.</p>
+<blockquote>
+<p><strong>Draft note, for the editors:</strong> this section assumes
+that Seastar pull request <a
+href="https://github.com/scylladb/seastar/pull/3814"
+class="uri">https://github.com/scylladb/seastar/pull/3814</a> is merged.
+Until it is, configuring Shoal, which doesn’t choose a C++ standard,
+makes Seastar’s CMake files print a false “C++ Standard mismatch
+detected” warning (Shoal is still compiled with Seastar’s standard).
+Remove this note when the pull request is merged.</p>
+</blockquote>
+<blockquote>
+<p><strong>Draft note, for the editors:</strong> this chapter assumes
+that Seastar pull request <a
+href="https://github.com/scylladb/seastar/pull/3818"
+class="uri">https://github.com/scylladb/seastar/pull/3818</a>, which
+cooks c-ares as a static library, is merged. Until it is, a program
+built with the <code>pkg-config</code> command above links with the
+cooked <code>libcares.so</code>, but at run time loads the
+distribution’s, the very version that Seastar refused (CMake builds
+don’t have this problem). This chapter used to warn about it, and
+appendix A listed it as a pitfall. Remove this note when the pull
+request is merged.</p>
+</blockquote>
+<h2 class="unnumbered" id="the-c-this-book-assumes">The C++ this book
+assumes</h2>
+<p>Seastar needs at least C++23, and this book uses C++23 freely. It
+assumes that you know the C++ that most C++ programmers use: classes and
+templates, references and move semantics, RAII, exceptions, lambdas,
+smart pointers, and the standard library’s strings and containers. It
+doesn’t assume coroutines, which <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> explains, or any
+experience of asynchronous or concurrent programming. When it uses a
+part of C++ that many programmers haven’t met, it explains it in a short
+section called a <em>C++ corner</em>. The index lists them all, under
+<em>C++ corner</em>.</p>
+<h3 class="unnumbered" id="names">Names</h3>
+<p>Everything Seastar provides is in the <code>seastar</code> namespace.
+Writing <code>seastar::</code> before every name quickly becomes tiring,
+so Seastar applications usually avoid it, in one of two ways. ScyllaDB,
+like Seastar’s own demos, writes <code>using namespace seastar;</code>
+and uses Seastar’s names unqualified. Redpanda defines a short alias,
+<code>namespace ss = seastar;</code>, and writes
+<code>ss::future&lt;&gt;</code> and <code>ss::sleep()</code>; its code
+has tens of thousands of these <code>ss::</code>.</p>
+<p>This book follows ScyllaDB: its code, and its text, use Seastar’s
+names without a prefix. To see where a name comes from, look it up in
+the index: it lists each Seastar name in full, such as
+<code>seastar::sharded</code>, but sorted by its short name, here under
+<em>sharded</em>.</p>
+<p>There is one catch. A few of Seastar’s names are also names in the
+standard library: <code>seastar::future</code> and
+<code>std::future</code>, <code>seastar::promise</code> and
+<code>std::promise</code>, and <code>shared_ptr</code> and
+<code>make_shared</code> in both. With
+<code>using namespace seastar</code> and
+<code>using namespace std</code> together, the compiler can’t tell which
+one you mean, so never write <code>using namespace std</code> in a
+Seastar program; this book doesn’t. Even without it, a call can be
+ambiguous, because C++ also looks for a function in the namespaces of
+its arguments’ types (<em>argument-dependent lookup</em>). For example,
+<code>make_shared&lt;std::pair&lt;std::string, std::string&gt;&gt;(a, b)</code>,
+with two <code>std::string</code> arguments, finds both
+<code>seastar::make_shared</code> and <code>std::make_shared</code>, and
+doesn’t compile. The cure is to write the namespace:
+<code>seastar::make_shared</code>. A larger program, like ScyllaDB, puts
+the <code>using</code> in a small header of its own, which every source
+file includes; Shoal will do the same when it grows beyond one file.</p>
+<div class="corner">
+<p><strong>C++ corner: errors from constrained templates.</strong> Many
+of Seastar’s templates state what they accept, in a <em>requires
+clause</em> (C++20’s <em>concepts</em>), and when a call doesn’t fit,
+the compiler’s error quotes the clause. Suppose that the echo server of
+<a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+gave <code>handle_exception()</code> a function that takes the exception
+itself, <code>const std::exception&amp; e</code>, instead of the
+<code>std::exception_ptr</code> that <code>handle_exception()</code>
+passes. Clang says (shortened):</p>
+<pre><code>echo.cc:40:52: error: no matching member function for call to
+&#39;handle_exception&#39;
+.../seastar/core/future.hh:1979:15: note: candidate template
+ignored: constraints not satisfied [with Func = (lambda at
+echo.cc:41:13)]
+.../seastar/core/future.hh:1975:14: note: because
+&#39;std::is_invocable_r_v&lt;future&lt;void&gt;, (lambda at echo.cc:41:13),
+std::exception_ptr&gt;&#39; evaluated to false</code></pre>
+<p>The first line points to the call in your code. “Constraints not
+satisfied” says that what you passed doesn’t fit, not that something is
+wrong inside Seastar, and the lines that end with “evaluated to false”
+say what was needed: here, a function that can be called with a
+<code>std::exception_ptr</code>. GCC says the same in 45 lines, arranged
+as a tree. Look in it for the line of your own code, for “constraints
+not satisfied”, and for the requires clause that it quotes from
+Seastar’s header.</p>
+</div>
+<h2 class="unnumbered" id="shoal-version-0">Shoal, version 0</h2>
+<p>It’s time to start Shoal.<a href="#fn1" class="footnote-ref"
+id="fnref1" role="doc-noteref"><sup>1</sup></a> As <a
+href="ch-case-for-seastar.html#ch-case-for-seastar">chapter 1</a> said,
+Shoal is a key-value store that speaks the Redis protocol, and by the
+end of the book it stores its data on disk, on every core. First, a word
+about its name.</p>
+<div class="sidebar">
+<p><strong>About the name.</strong> <em>Shoal</em> has one syllable, and
+rhymes with <em>goal</em> and <em>bowl</em>. A <em>school</em> of fish
+swims in coordination: all its fish turn together and head the same way,
+as if they followed a leader. When fish keep together but each one swims
+its own way, biologists call the group a <em>shoal</em>. A shoal is a
+good picture of a sharded server: shards that work independently, with
+no shared state and no leader, yet together form one service. And it
+swims in the same sea as Seastar, whose name is both the name of a sea
+creature and a pun on <em>C*</em>, a common shorthand for Cassandra.</p>
+</div>
+<p>Version 0 doesn’t store or serve anything yet. It reads its options,
+starts on every shard, logs what it found, and exits. But every later
+version starts the same way, so it’s worth looking at closely. Its code
+is all in one file, <code>main.cc</code>, and each piece of code below
+is labeled with the file it comes from. It begins with a
+<em>logger</em>:</p>
+<div class="code-file">
+<code>shoal/v0/main.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>logger shoal_log<span class="op">(</span><span class="st">&quot;shoal&quot;</span><span class="op">);</span></span></code></pre></div>
+<p>A <code>seastar::logger</code>, from
+<code>&lt;seastar/util/log.hh&gt;</code>, has a name, here “shoal”, and
+methods for messages of each <em>log level</em>: <code>error()</code>,
+<code>warn()</code>, <code>info()</code>, <code>debug()</code> and
+<code>trace()</code>. Their arguments are formatted like those of
+<code>std::format()</code>. Messages of level <code>info</code> and
+above are printed by default; the others only when the user asks for
+them, as we will see in a moment. A program usually has one logger per
+subsystem, so the user can choose how much to hear from each one. Shoal
+has only one, for now.</p>
+<p>Next, a structure holding Shoal’s settings, which for now is only the
+port it will listen on:</p>
+<div class="code-file">
+<code>shoal/v0/main.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Shoal&#39;s own settings, read from the command line.</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> options <span class="op">{</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint16_t</span> port<span class="op">;</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The heart of Shoal is the function <code>shoal_main()</code>, which
+gets the settings, and runs on shard 0:</p>
+<div class="code-file">
+<code>shoal/v0/main.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> shoal_main<span class="op">(</span>options opts<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    shoal_log<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;Shoal starting on </span><span class="sc">{}</span><span class="st"> shards, port </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>                   this_smp_shard_count<span class="op">(),</span> opts<span class="op">.</span>port<span class="op">);</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> smp<span class="op">::</span>invoke_on_all<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>        shoal_log<span class="op">.</span>debug<span class="op">(</span><span class="st">&quot;shard </span><span class="sc">{}</span><span class="st"> is ready&quot;</span><span class="op">,</span> this_shard_id<span class="op">());</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>    shoal_log<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;Shoal version 0 can&#39;t serve anything yet; exiting&quot;</span><span class="op">);</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It logs a greeting, then asks every shard to log that it is ready,
+with <code>smp::invoke_on_all()</code>, which you met in <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>.
+Each shard logs at the <code>debug</code> level, so normally you don’t
+see these messages. Finally, Shoal admits that it can’t do anything
+yet.</p>
+<p><code>main()</code> sets up the program, and calls
+<code>shoal_main()</code>:</p>
+<div class="code-file">
+<code>shoal/v0/main.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">**</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>    app_template<span class="op">::</span>config cfg<span class="op">;</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    cfg<span class="op">.</span>name <span class="op">=</span> <span class="st">&quot;Shoal&quot;</span><span class="op">;</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    cfg<span class="op">.</span>description <span class="op">=</span> <span class="st">&quot;Shoal, a Redis-compatible key-value server&quot;</span><span class="op">;</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    app_template app<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>cfg<span class="op">));</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    app<span class="op">.</span>add_options<span class="op">()</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="st">&quot;port&quot;</span><span class="op">,</span> <span class="ex">boost::</span>program_options::value<span class="op">&lt;</span><span class="dt">uint16_t</span><span class="op">&gt;()-&gt;</span>default_value<span class="op">(</span><span class="dv">6379</span><span class="op">),</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>         <span class="st">&quot;TCP port to listen on&quot;</span><span class="op">);</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> app<span class="op">.</span>run<span class="op">(</span>argc<span class="op">,</span> argv<span class="op">,</span> <span class="op">[&amp;</span>app<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> config <span class="op">=</span> app<span class="op">.</span>configuration<span class="op">();</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> shoal_main<span class="op">(</span>options<span class="op">{</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>            <span class="op">.</span>port <span class="op">=</span> config<span class="op">[</span><span class="st">&quot;port&quot;</span><span class="op">].</span>as<span class="op">&lt;</span><span class="dt">uint16_t</span><span class="op">&gt;(),</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>There are several new things here. The
+<code>app_template::config</code> gives the program a name and a
+description, which <code>--help</code> shows. Then
+<code>add_options()</code> declares Shoal’s own command-line option,
+<code>--port</code>, with its type, its default value and its help text.
+It adds to Seastar’s standard options, such as <code>-c</code> and
+<code>-m</code>, which you met in <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>:
+Shoal accepts both kinds on the same command line, as we will see when
+we run it. This uses the Boost library’s <code>program_options</code>,
+which <code>app_template</code> uses to parse the command line; the
+syntax, a series of parenthesized declarations, is Boost’s. Once
+<code>run()</code> has parsed the command line,
+<code>app.configuration()</code> holds the values of all the options,
+and we copy the ones Shoal needs into an <code>options</code>
+structure.</p>
+<p>Notice that the lambda passed to <code>run()</code> is not itself a
+coroutine. It reads the options, and passes them to
+<code>shoal_main()</code>, which is. This is deliberate. A coroutine
+lambda that captures variables, as this one captures <code>app</code>,
+can access its captures only as long as the lambda object exists, and
+<code>run()</code> destroys the lambda soon after calling it, while the
+coroutine may still be waiting. It’s one of the classic pitfalls of
+coroutines, explained in <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>. Passing
+the options to a separate coroutine function, by value, avoids it: a
+coroutine keeps its own copy of its parameters for as long as it
+runs.</p>
+<p>Build Shoal with CMake as shown above, and run it:</p>
+<pre><code>$ ./build/shoal -c2 -m1G
+INFO  [shard 0:main] shoal - Shoal starting on 2 shards, port 6379
+INFO  [shard 0:main] shoal - Shoal version 0 can&#39;t serve anything yet; exiting</code></pre>
+<p>Each log message shows its level, the shard that logged it, and the
+logger’s name, and also the date and time, which we leave out, as in <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>.
+To see the <code>debug</code> messages too, raise the log level of the
+“shoal” logger, and let’s also choose a different port:</p>
+<pre><code>$ ./build/shoal -c2 -m1G --port 6400 --logger-log-level shoal=debug
+INFO  [shard 0:main] shoal - Shoal starting on 2 shards, port 6400
+DEBUG [shard 0:main] shoal - shard 0 is ready
+DEBUG [shard 1:main] shoal - shard 1 is ready
+INFO  [shard 0:main] shoal - Shoal version 0 can&#39;t serve anything yet; exiting</code></pre>
+<p><code>--logger-log-level</code> sets the level of individual loggers,
+and <code>--default-log-level</code> sets the level of all the others.
+<code>--help-loggers</code> lists all the loggers in the program:
+Shoal’s, and those of Seastar’s own subsystems, such as “seastar” and
+“io”, which logged the lines about Seastar’s setup that you saw in <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>.</p>
+<p><code>--help</code> shows the program’s description and its own
+options:</p>
+<pre><code>$ ./build/shoal --help
+Shoal, a Redis-compatible key-value server
+Shoal options:
+  -h [ --help ]         show help message
+  --help-seastar        show help message about seastar options
+  --help-loggers        print a list of logger names and exit
+  --port arg (=6379)    TCP port to listen on</code></pre>
+<p>Seastar’s own options, such as <code>-c</code>, <code>-m</code> and
+the logging options above, are listed separately, by
+<code>--help-seastar</code>; there are almost two hundred lines of them.
+<a
+href="app-command-line-options.html#app-command-line-options">Appendix B</a>
+describes the important ones.</p>
+<p>Options can also be given in the <code>SEASTAR_OPTIONS</code>
+environment variable, written exactly as on the command line, Seastar’s
+options and the program’s own alike. If an option appears in both, the
+command line wins. This is convenient for experiments, when you want to
+give the same options to many runs, or to a program started by a
+script:</p>
+<pre><code>$ export SEASTAR_OPTIONS=&#39;-c2 -m1G&#39;
+$ ./build/shoal
+INFO  [shard 0:main] shoal - Shoal starting on 2 shards, port 6379</code></pre>
+<h2 class="unnumbered" id="getting-help-and-helping">Getting help, and
+helping</h2>
+<p>Seastar’s documentation is in its Git repository, in the
+<code>doc/</code> directory, and its API reference, generated from the
+comments in its headers, is online at <a href="https://docs.seastar.io/"
+class="uri">https://docs.seastar.io/</a>. The headers themselves are
+often the best reference: most public functions have a comment
+explaining what they do.</p>
+<p>Seastar is developed on GitHub. Questions and discussions about using
+it go to its mailing list, <code>seastar-dev</code> (<a
+href="https://groups.google.com/g/seastar-dev"
+class="uri">https://groups.google.com/g/seastar-dev</a>), or to the
+<em>Discussions</em> tab of its GitHub page, and bugs to its
+<em>Issues</em>. Changes are submitted as GitHub pull requests;
+Seastar’s <code>HACKING.md</code> explains how to prepare one. Before
+reporting a bug, it’s worth checking whether it was already reported,
+and fixed in a newer commit than the one you use.</p>
+<h2 class="unnumbered" id="exercises-2">Exercises</h2>
+<ol type="1">
+<li><p>Build Seastar in <code>release</code> mode and in
+<code>dev</code> mode, and compare how long the two builds take. Then
+build <code>pong</code> from <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+against each of them. For the <code>dev</code> build, you don’t need to
+install it: use the <code>pkg-config</code> file in its build directory,
+giving <code>pkg-config</code> its path,
+<code>build/dev/seastar.pc</code>. Compare the sizes of the two
+programs, and run both. What do you need to do to run the
+<code>dev</code> one? Why? (Hint: compare the Seastar libraries in the
+two build directories.)</p></li>
+<li><p>Add a <code>--greeting</code> option to Shoal, a string with a
+default value, and make every shard log it at the <code>info</code>
+level. Then give it on the command line, in
+<code>SEASTAR_OPTIONS</code>, and in both simultaneously with different
+values. Which value does Shoal use in each case? Can the greeting
+contain a space when it’s given in
+<code>SEASTAR_OPTIONS</code>?</p></li>
+<li><p>Run Shoal with <code>--logger-log-level shoal=trace</code>, and
+then with <code>--default-log-level debug</code>. Where do the extra
+messages come from in each case? Among the messages of the “seastar”
+logger, find the ones that say which CPU each shard runs on, and how
+much memory it got. Run Shoal with <code>-c2</code>, and then with
+<code>-c4</code>: which CPUs does Seastar choose, and how much memory
+does each shard get? Compare them with the output of
+<code>lscpu -e</code>. If your computer has cores of different speeds
+(see the first exercise of <a
+href="ch-case-for-seastar.html#ch-case-for-seastar">chapter 1</a>), did
+Seastar choose the fast ones?</p></li>
+<li><p>The first line that Seastar logs when it starts says which
+<em>reactor backend</em> it uses: the kernel interface through which it
+waits for network and disk events. Find the option that chooses it in
+<code>--help-seastar</code>, see which backends your machine offers, and
+run Shoal with each of them. One of them refuses to start without
+another option. Which one, and what does it need? (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">Chapter 5</a>
+explains what the backends do.)</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>The complete source of every version of Shoal is in the
+book’s source, whose address the Preface gives, in the
+<code>shoal</code> directory. Only the last version,
+<code>shoal/v16/</code>, is there as files; each earlier one is kept as
+its changes from the next, and the command
+<code>tools/shoal_versions.py get</code> makes the directories of all of
+them. This chapter’s version is in <code>shoal/v0/</code>.<a
+href="#fnref1" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-tutorial-introduction.html">Chapter 2: A tutorial introduction</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="part-one-shard.html">Part II: One core</a></span>
+</nav>
+</body>
+</html>

@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 31: Debugging and profiling – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-memory-leaks.html" />
+  <link rel="next" href="ch-deploying-and-tuning.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-memory-leaks.html" accesskey="p">Chapter 30: Finding memory leaks</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-deploying-and-tuning.html" accesskey="n">Chapter 32: Deploying and tuning</a></span>
+</nav>
+<main>
+<h1 data-number="31" id="ch-debugging-and-profiling"><span
+class="header-section-number">31</span> Debugging and profiling</h1>
+<p>The earlier chapters of this part found bugs with tests, with the
+<code>debug</code> build (<a
+href="ch-testing.html#ch-testing">chapter 29</a>), and with
+LeakSanitizer and repeat tests (<a
+href="ch-memory-leaks.html#ch-memory-leaks">chapter 30</a>). This
+chapter is about the tools for a program that misbehaves anyway: reading
+the backtraces that Seastar prints, looking inside a running program, or
+a dead one, with gdb, teaching gdb about Seastar, and finding where the
+time goes, with <code>perf</code> and flame graphs. Most of these tools
+aren’t Seastar’s own, but a Seastar program uses them in its own way:
+its work is split among shards, each a thread, and among tasks, which no
+ordinary backtrace shows.</p>
+<h2 class="unnumbered" id="backtraces">Backtraces</h2>
+<p>Seastar prints backtraces in several places, as we saw in earlier
+chapters: in a stall report (<a
+href="ch-stalls.html#ch-stalls">chapter 22</a>), in an exception made by
+<code>make_backtraced_exception_ptr()</code> (<a
+href="ch-errors.html#ch-errors">chapter 11</a>), in the warning about an
+exceptional future that nobody looked at (<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>),
+and when the program crashes. All are printed the same way, on one line.
+Here is a stall report of <a
+href="ch-stalls.html#ch-stalls">chapter 22</a>’s <code>gentle.cc</code>,
+which stalls on purpose, by destroying a table of a million entries in
+one step:</p>
+<pre><code>Reactor stalled for 66 ms on shard 0, in scheduling group main. Backtrace: 0x4e01fe
+0x491530 0x491a5d 0x491d09 /lib64/libc.so.6+0x19faf 0x42bcc6 0x42c70d 0x49f966 ...
+0x42aa84 (BuildId: 484cad2890ae53ffc170ff2fd2d0a7d84c1da728)</code></pre>
+<p>Each number is the address of a function call that was in progress,
+innermost first: a plain address is in the program, and
+<code>/lib64/libc.so.6+0x19faf</code> is an offset in a shared library.
+The <em>BuildId</em> identifies the exact binary that printed it, since
+the same addresses mean nothing in another build of the same program;
+<code>file</code> prints a binary’s BuildId, so a backtrace can be
+matched with the binary that made it. Seastar prints addresses, which
+are cheap to collect, even in a signal handler, rather than names, which
+the program would have to look up in its debugging information.</p>
+<p><code>seastar-addr2line</code>, in Seastar’s <code>scripts</code>
+directory, turns them into names. It reads text, a whole log if need be,
+finds the backtraces in it, and decodes each with the program given with
+<code>-e</code>:</p>
+<pre><code>$ seastar-addr2line -e gentle &lt; stall.txt
+Reactor stalled for 66 ms on shard 0, in scheduling group main. Backtrace:
+[Backtrace #0]
+void seastar::backtrace&lt;...&gt;(...) at include/seastar/util/backtrace.hh:86
+seastar::backtrace_buffer::append_backtrace_oneline() at src/core/reactor.cc:861
+...
+seastar::internal::cpu_stall_detector::on_signal() at src/core/reactor.cc:1292
+/lib64/libc.so.6: ELF 64-bit LSB shared object, x86-64, ...
+
+?? at ??:0
+std::__detail::_Hash_node&lt;...&gt;::_M_next() const at .../hashtable_policy.h:367
+ (inlined by) std::__detail::_Hashtable_alloc&lt;...&gt;::_M_deallocate_nodes(...) at ...
+ (inlined by) std::_Hashtable&lt;...&gt;::~_Hashtable() at .../hashtable.h:1902
+ (inlined by) std::unordered_map&lt;...&gt;::~unordered_map() at .../unordered_map.h:112
+ ...
+ (inlined by) main::&#39;lambda&#39;()::operator()(...) (.actor) at gentle.cc:63
+seastar::internal::coroutine_traits_base&lt;void&gt;::promise_type::run_and_dispose() ...
+seastar::reactor::task_queue::run_tasks() at src/core/reactor.cc:2784
+...</code></pre>
+<p>The first frames are the stall detector’s own, which made the report.
+Then comes the signal handler, in the C library, which has no debugging
+information here, so it’s <code>?? at ??:0</code>. And then comes the
+code that was running when the signal came: the destructor of the
+<code>unordered_map</code>, called at line 63 of <code>gentle.cc</code>,
+which is <code>t.reset()</code>. Lines that say “inlined by” are
+functions that the compiler inlined into the next one, so they have no
+address of their own; <code>seastar-addr2line</code> finds them in the
+debugging information. Without it, the decoding has only names, from the
+symbol table: built without <code>-g</code>, the same program’s frames
+were <code>gentle.cc:0</code>, with no line numbers, and one of them
+<code>?? at ??:0</code>. Seastar’s <code>release</code> mode is built
+with debugging information (<code>RelWithDebInfo</code>), so Seastar’s
+own frames decode, and so does a program built, as Shoal is, as
+<code>RelWithDebInfo</code> too. A shared library needs its own
+debugging information, which distributions install separately, such as
+Fedora’s <code>-debuginfo</code> packages.</p>
+<p>In ordinary code, a backtrace tells how the program got where it is:
+the function that failed, the function that called it, that function’s
+caller, and so on, up to <code>main()</code>. In asynchronous code, the
+backtrace often loses the callers. A coroutine that waits, with
+<code>co_await</code>, returns to its caller, which waits too, and so
+on, and their stack is gone. When the wait ends, the reactor’s loop
+resumes the coroutine, and that’s all its new stack shows. Here,
+<code>withdraw()</code> has two callers, and one of them forgot to check
+the balance first:</p>
+<div class="code-file">
+<code>examples/debugging-and-profiling/waiters.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Takes n from the balance. Every caller checks first that the balance is</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="co">// large enough, so a negative balance here is a bug.</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> withdraw<span class="op">(</span><span class="dt">int64_t</span><span class="op">&amp;</span> balance<span class="op">,</span> <span class="dt">int64_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">);</span>    <span class="co">// say, writing the withdrawal to disk</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    balance <span class="op">-=</span> n<span class="op">;</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>balance <span class="op">&lt;</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>        on_internal_error<span class="op">(</span>applog<span class="op">,</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>                          fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;negative balance </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> balance<span class="op">));</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> pay_rent<span class="op">(</span><span class="dt">int64_t</span><span class="op">&amp;</span> balance<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>balance <span class="op">&gt;=</span> <span class="dv">50</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> withdraw<span class="op">(</span>balance<span class="op">,</span> <span class="dv">50</span><span class="op">);</span></span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> buy_coffee<span class="op">(</span><span class="dt">int64_t</span><span class="op">&amp;</span> balance<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> withdraw<span class="op">(</span>balance<span class="op">,</span> <span class="dv">5</span><span class="op">);</span>    <span class="co">// forgot to check the balance</span></span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> month<span class="op">(</span><span class="dt">int64_t</span><span class="op">&amp;</span> balance<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> pay_rent<span class="op">(</span>balance<span class="op">);</span></span>
+<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> buy_coffee<span class="op">(</span>balance<span class="op">);</span></span>
+<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The backtrace of the internal error, decoded, shows the line of
+<code>withdraw()</code> that found the bug, but not who called it:</p>
+<pre><code>withdraw(long&amp;, long) (.resume) at waiters.cc:27
+...promise_type::run_and_dispose() at .../coroutine.hh:184
+seastar::reactor::task_queue::run_tasks() at src/core/reactor.cc:2784
+...
+seastar::reactor::run() at src/core/reactor.cc:3341
+...
+main at waiters.cc:50</code></pre>
+<p>After its <code>co_await sleep()</code>, <code>withdraw()</code> was
+resumed by the reactor’s loop, which <code>main()</code> started.
+Neither <code>pay_rent()</code> nor <code>buy_coffee()</code> is on the
+stack, so the backtrace doesn’t tell which of them made the mistake.</p>
+<p>The callers are still there, in memory instead of on the stack: each
+of them is a task, waiting for the coroutine it called, and Seastar
+links each task to the one waiting for it, to run it when the first is
+done. So most backtraces that Seastar prints have a second part, which
+follows these links. Here is the message itself, after the
+addresses:</p>
+<pre><code>ERROR ... app - negative balance -3, at: 0x54621e 0x546670 ...
+   --------
+   waiters.cc:24:5
+   seastar::internal::coroutine_traits_base&lt;void&gt;::promise_type
+   --------
+   waiters.cc:39:5
+   seastar::internal::coroutine_traits_base&lt;void&gt;::promise_type
+   --------
+   waiters.cc:44:5
+   seastar::internal::coroutine_traits_base&lt;void&gt;::promise_type
+   --------
+   waiters.cc:53:13
+   seastar::internal::coroutine_traits_base&lt;void&gt;::promise_type
+   --------
+   ...</code></pre>
+<p>Each entry is a task: the place where it waits, and its type. The
+first is the current task itself, <code>withdraw()</code>, which last
+waited at line 24, in its <code>sleep()</code>. The second waits for it,
+at line 39: so the caller that forgot the check is
+<code>buy_coffee()</code>. Then come <code>month()</code>, at line 44,
+the lambda in <code>main()</code>, at line 53, and tasks of
+<code>app_template</code>, whose long types are cut here.</p>
+<p><code>seastar::current_backtrace()</code>, of
+<code>&lt;seastar/util/backtrace.hh&gt;</code>, collects both parts. It
+is what <code>on_internal_error()</code>,
+<code>make_backtraced_exception_ptr()</code> and the warning about an
+ignored exceptional future print, and a program can call it too, and log
+its result with <code>{}</code>. A stall report, and the backtrace
+printed when the program crashes, have only the first part: they’re made
+in a signal handler, from the stack alone.</p>
+<p>The place where a coroutine waits is recorded only when it’s compiled
+with Clang. With GCC, Seastar leaves it out, because recording it
+crashes GCC 15.2 (GCC bug 121643, fixed in 15.3), and the entry of each
+coroutine has only its type, the same for all of them, which tells
+nothing. A continuation of <code>then()</code> has its place with either
+compiler: the line that called <code>then()</code>. When that line isn’t
+enough, Seastar can record more: built with
+<code>configure.py --enable-task-backtrace</code>, which <a
+href="app-building-seastar.html#app-building-seastar">appendix A</a>
+listed, it keeps a backtrace of where each continuation was made, and of
+where each <code>seastar::thread</code> waited, and prints it in the
+chain, instead of the type. Coroutines get no such backtrace. It
+collects a backtrace for every continuation, so it’s for a build made to
+chase one bug.</p>
+<blockquote>
+<p><strong>Draft note, for the editors:</strong> Seastar pull request <a
+href="https://github.com/scylladb/seastar/pull/4015"
+class="uri">https://github.com/scylladb/seastar/pull/4015</a> limits
+Seastar’s workaround for GCC bug 121643 to GCC 15 before 15.3. When it
+is merged, GCC 16 records the place where a coroutine waits too: change
+the start of the paragraph above to say that only GCC 15 before 15.3
+leaves it out, and remove this note.</p>
+</blockquote>
+<h2 class="unnumbered" id="gdb">gdb</h2>
+<p>gdb works with Seastar programs, as with any other, but what it shows
+needs some interpretation, and some of it needs help.</p>
+<h3 class="unnumbered" id="attaching-to-a-running-program">Attaching to
+a running program</h3>
+<p><code>gdb -p PID</code> attaches to a running process, and stops all
+its threads. For a Seastar program, that stops every shard, as one long
+stall: clients wait, and timers fire late, once gdb lets the program go
+on, with <code>continue</code>, or with <code>detach</code>, which
+leaves it running without gdb. So it’s for a program that’s already
+stuck, or for a test machine, but a quick look at a production server, a
+few seconds long, is often worth the pause. Linux lets a user attach to
+its own processes only if the setting
+<code>kernel.yama.ptrace_scope</code> allows it. With 0, a user may
+attach to any of them, and with 1, the default of some distributions,
+only to its children. With 2, only root may attach, and with 3, nobody.
+A program can also be started under gdb, as
+<code>gdb --args shoal -c2</code>, which needs no permission, unless the
+setting is 3.</p>
+<p>The first thing to tell gdb is to ignore a signal. Seastar’s stall
+detector (<a href="ch-stalls.html#ch-stalls">chapter 22</a>) reports a
+stall when a signal, <code>SIGRTMIN + 1</code>, arrives in the middle of
+it, and gdb shows this signal as <code>SIG35</code>, and stops the
+program every time one arrives:</p>
+<pre><code>handle SIG35 nostop noprint pass</code></pre>
+<p>(Older versions of Seastar also used <code>SIGRTMIN</code>,
+<code>SIG34</code>, for timers, so older advice ignores it too;
+Seastar’s timers no longer use signals.) This, and
+<code>set debuginfod enabled off</code>, which stops gdb from looking
+for debugging information on the Internet, belong in a file of gdb
+commands, which <code>gdb -x FILE</code> runs, or in
+<code>~/.gdbinit</code>.</p>
+<h3 class="unnumbered" id="threads">Threads</h3>
+<p>gdb lists all of a program’s threads, and a Seastar program, as we
+saw in <a href="ch-outside-world.html#ch-outside-world">chapter 21</a>,
+has more threads than shards. Shoal, started with <code>-c2</code>,
+waiting for clients:</p>
+<pre><code>(gdb) info threads
+  Id Target Id                         Frame
+* 1  ... (LWP 597735) &quot;shoal&quot;          ... in _io_uring_get_cqe ()
+  2  ... (LWP 597743) &quot;iou-wrk-597735&quot; ... in ?? ()
+  3  ... (LWP 597742) &quot;syscall-1&quot;      ... in __syscall_cancel_arch ()
+  4  ... (LWP 597741) &quot;syscall-0&quot;      ... in __syscall_cancel_arch ()
+  5  ... (LWP 597740) &quot;reactor-1&quot;      ... in _io_uring_get_cqe ()
+  6  ... (LWP 597738) &quot;shoal-ust&quot;      ... in syscall ()
+  7  ... (LWP 597737) &quot;shoal-ust&quot;      ... in syscall ()</code></pre>
+<p>These are the threads that we met there: shard 0 runs on the
+program’s main thread, named after the program, and the other shards on
+<code>reactor-1</code> and up; <code>syscall-0</code> and up are the
+shards’ system-call threads; <code>iou-wrk-...</code> are the kernel’s
+workers for io_uring, with nothing for gdb to show; and
+<code>shoal-ust</code> are LTTng’s. A shard that has nothing to do
+sleeps in the reactor’s backend, here io_uring’s
+<code>_io_uring_get_cqe()</code>. <code>thread apply all bt</code>
+prints the backtraces of all the threads, the last one first, so it ends
+with shard 0’s, on the program’s main thread:</p>
+<pre><code>(gdb) thread apply all bt
+...
+Thread 1 (Thread ... (LWP 597735) &quot;shoal&quot;):
+#0  ... in _io_uring_get_cqe () from /lib64/liburing.so.2
+#1  ... in __io_uring_get_cqe () from /lib64/liburing.so.2
+#2  ... in seastar::reactor_backend_uring_base::wait_and_process_events
+    (...) at src/core/reactor_backend.cc:1776
+#3  ... in seastar::reactor::wait_and_process_events (...)
+    at src/core/reactor.cc:3553
+#4  seastar::reactor::do_run (...) at src/core/reactor.cc:3491
+#5  ... in seastar::reactor::run (...) at src/core/reactor.cc:3341
+#6  ... in seastar::app_template::run_deprecated (...) at ...
+#7  ... in seastar::app_template::run (...) at src/core/app-template.cc:157
+#8  ... in seastar::app_template::run (...) at src/core/app-template.cc:172
+#9  ... in main (argc=5, argv=...) at main.cc:1081</code></pre>
+<p><code>main()</code> called <code>app_template::run()</code>, which
+runs the reactor’s loop, <code>seastar::reactor::do_run()</code>, until
+the program stops, and the loop, having no tasks to run, waits for
+events in io_uring. Frame <code>#4</code> has no address of its own
+because the compiler inlined <code>#3</code>,
+<code>wait_and_process_events()</code>, into it, so they share one stack
+frame. The backtrace of <code>reactor-1</code> is the same from
+<code>#0</code> to <code>#4</code>, but below it comes
+<code>seastar::posix_thread::start_routine()</code>, which started the
+shard’s thread, instead of <code>main()</code>.</p>
+<h3 class="unnumbered" id="asynchronous-code-in-gdb">Asynchronous code
+in gdb</h3>
+<p>A breakpoint in a coroutine stops in it as in any function, but the
+coroutine is several functions. A breakpoint on Shoal’s
+<code>pubsub::publish_here()</code> has three locations, among them the
+function that the caller calls, which allocates the coroutine’s frame
+and starts it, and the coroutine’s body, which GCC calls its
+<em>actor</em>, and which runs again on every resume. The first stop is
+in the first:</p>
+<pre><code>(gdb) break pubsub::publish_here
+Breakpoint 1 at 0x4ba8e0: pubsub::publish_here. (3 locations)
+(gdb) continue
+Thread 1 &quot;shoal&quot; hit Breakpoint 1.2,
+    pubsub::publish_here (this=..., channel=..., data=...)
+    at pubsub.cc:231</code></pre>
+<p>and the next one in the body, whose only argument is the frame:</p>
+<pre><code>Thread 1 &quot;shoal&quot; hit Breakpoint 1.1,
+    pubsub::publish_here (frame_ptr=...) at pubsub.cc:231
+(gdb) info locals
+_Coro_resume_fn = 0x4ba8e0 &lt;pubsub::publish_here()&gt;
+_Coro_promise = {&lt;seastar::task&gt; = {_vptr.task = ... &lt;vtable for
+    seastar::internal::coroutine_traits_base&lt;unsigned long&gt;::
+    promise_type+16&gt;, ...
+_Coro_resume_index = 2
+...
+message = {u = {external = {str = 0x2
+    &lt;error: Cannot access memory at address 0x2&gt;, ...
+cost = 0
+subscribers = 511</code></pre>
+<p>The frame is a structure, which gdb shows as the body’s local
+variables: the function that resumes the coroutine, its promise, which
+is a Seastar <code>task</code>, as <a
+href="ch-how-coroutines-work.html#ch-how-coroutines-work">chapter 25</a>
+explained, and which suspension point it’s at, and then the coroutine’s
+own variables, all of them, including those that the code hasn’t reached
+yet, whose values, such as <code>subscribers = 511</code>, are whatever
+the memory held. Once the coroutine has suspended and resumed, its
+backtrace, with <code>bt</code>, begins at the reactor, which resumed it
+as a task, and not at whoever waits for its result: as with the
+backtraces above, that’s in memory, in the coroutine’s promise, which
+points to the task waiting for it.</p>
+<h3 class="unnumbered" id="seastars-memory">Seastar’s memory</h3>
+<p>Every shard allocates from memory of its own, as <a
+href="ch-memory.html#ch-memory">chapter 20</a> explained, and in a
+<code>release</code> or <code>dev</code> build, each shard’s allocator
+keeps its state in the thread-local variable
+<code>seastar::memory::cpu_mem</code>, whose <code>memory</code> is
+where the shard’s memory starts, and <code>nr_pages</code> how many
+pages of 4 KB it has, and <code>nr_free_pages</code> how many of them
+are free. Seastar places the shards’ memory one after another, in one
+large region, aligned so that a shard’s number can be read from an
+address’s high bits: each shard’s memory starts
+<code>1 &lt;&lt; cpu_id_shift</code> bytes after the previous one’s,
+where Seastar computes <code>cpu_id_shift</code> from the number of
+shards when it starts. In gdb, in Shoal on two shards:</p>
+<pre><code>(gdb) thread 1
+(gdb) print &#39;seastar::memory::cpu_mem&#39;.memory
+$1 = 0x600000000000 &quot;&quot;
+(gdb) print &#39;seastar::memory::cpu_id_shift&#39;
+$2 = 36</code></pre>
+<p>So an object’s address tells which shard allocated it: shard
+<code>(address - 0x600000000000) &gt;&gt; 36</code>, here, which is how
+Seastar itself finds the shard that must free an object that another
+shard let go of. That answers a common question when a program crashes
+on an object that a shard used: is the object that shard’s, or
+another’s, which it shouldn’t have touched (<a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>)?</p>
+<h2 class="unnumbered" id="a-gdb-script-of-your-own">A gdb script of
+your own</h2>
+<p>gdb doesn’t know Seastar’s types, and shows them as they are laid out
+in memory. An <code>sstring</code> is the clearest case: in the frame
+above, the channel’s name, “news”, is somewhere in a union of two
+layouts, which <code>print</code> shows both of:</p>
+<pre><code>channel = @0x...: {u = {external = {str = 0xa007377656e &lt;error: Cannot
+    access memory at address 0xa007377656e&gt;, size = 0, pad = 0 &#39;\000&#39;},
+    internal = {str = &quot;news\000\n\000...&quot;, size = 4 &#39;\004&#39;}}}</code></pre>
+<p>gdb can be taught, with scripts in Python, to pretty-print a type,
+for example to show an <code>sstring</code> as its text instead of its
+fields, and to add commands. Seastar comes with none, but ScyllaDB has a
+large one, <code>scylla-gdb.py</code>, in its source, with commands that
+ScyllaDB’s developers use every day to find their way in a core dump,
+such as <code>scylla fiber</code>, which follows the chain of tasks that
+wait for one another, and <code>scylla task_histogram</code>, which
+counts the objects in memory by their type. Most of its commands are
+about ScyllaDB’s own data, some are about Seastar, and those depend on
+the version of Seastar’s internals that ScyllaDB uses; and it’s under
+ScyllaDB’s license, not Seastar’s. It’s worth reading as an example of
+what such a script can do, but a Seastar program is better served by a
+script of its own, which can be small.</p>
+<p>One useful example is a <em>pretty printer</em>, which gdb calls to
+print a value of a type that it was registered for, here
+<code>sstring</code>:</p>
+<div class="code-file">
+<code>examples/debugging-and-profiling/seastar.py</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode python"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Prints a seastar::sstring as the string that it holds. A short string is</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co"># kept inside the object, in u.internal, whose size is then 0 or more; a</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="co"># long one is allocated, and u.internal.size is negative.</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> sstring_printer:</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, val):</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.val <span class="op">=</span> val</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> to_string(<span class="va">self</span>):</span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        u <span class="op">=</span> <span class="va">self</span>.val[<span class="st">&#39;u&#39;</span>]</span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>        size <span class="op">=</span> <span class="bu">int</span>(u[<span class="st">&#39;internal&#39;</span>][<span class="st">&#39;size&#39;</span>])</span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> size <span class="op">&gt;=</span> <span class="dv">0</span>:</span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> u[<span class="st">&#39;internal&#39;</span>][<span class="st">&#39;str&#39;</span>].string(length<span class="op">=</span>size)</span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> u[<span class="st">&#39;external&#39;</span>][<span class="st">&#39;str&#39;</span>].string(length<span class="op">=</span><span class="bu">int</span>(u[<span class="st">&#39;external&#39;</span>][<span class="st">&#39;size&#39;</span>]))</span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> display_hint(<span class="va">self</span>):</span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="st">&#39;string&#39;</span></span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> lookup_printer(val):</span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>    tag <span class="op">=</span> val.<span class="bu">type</span>.strip_typedefs().tag</span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> tag <span class="kw">and</span> tag.startswith(<span class="st">&#39;seastar::basic_sstring&lt;&#39;</span>):</span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> sstring_printer(val)</span>
+<span id="cb13-23"><a href="#cb13-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="va">None</span></span>
+<span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a>gdb.pretty_printers.append(lookup_printer)</span></code></pre></div>
+<p>With it, gdb prints <code>channel = "news"</code>.</p>
+<p>Another useful example is adding a new command to gdb. A command is a
+class derived from <code>gdb.Command</code>, whose <code>invoke()</code>
+gdb calls. This one lists the task queues of every shard, one for each
+scheduling group (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>),
+with how many tasks are ready to run in each. Each shard’s reactor is in
+the thread-local variable <code>seastar::local_engine</code>, so the
+command switches to each thread in turn, and reads that thread’s:</p>
+<div class="code-file">
+<code>examples/debugging-and-profiling/seastar.py</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode python"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> unique_ptr_target(p):</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">&quot;&quot;&quot;What a std::unique_ptr with the default deleter points to, or None:</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="co">    such a unique_ptr holds nothing but the pointer.&quot;&quot;&quot;</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>    target <span class="op">=</span> p.<span class="bu">type</span>.template_argument(<span class="dv">0</span>)</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>    ptr <span class="op">=</span> p.address.cast(target.pointer().pointer()).dereference()</span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> ptr.dereference() <span class="cf">if</span> ptr <span class="cf">else</span> <span class="va">None</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> task_queues(gdb.Command):</span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">&quot;&quot;&quot;seastar-task-queues: for every shard, its task queues, one for each</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a><span class="co">    scheduling group, with their shares and how many tasks are ready.&quot;&quot;&quot;</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>):</span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>        <span class="bu">super</span>().<span class="fu">__init__</span>(<span class="st">&#39;seastar-task-queues&#39;</span>, gdb.COMMAND_USER)</span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> invoke(<span class="va">self</span>, arg, from_tty):</span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>        selected <span class="op">=</span> gdb.selected_thread()</span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a>        seen <span class="op">=</span> <span class="bu">set</span>()</span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span>:</span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> thread <span class="kw">in</span> <span class="bu">sorted</span>(gdb.selected_inferior().threads(), key<span class="op">=</span><span class="kw">lambda</span> t: t.num):</span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>                <span class="co"># Each shard&#39;s thread has its own reactor, in the</span></span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a>                <span class="co"># thread-local variable local_engine; other threads don&#39;t.</span></span>
+<span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>                <span class="co"># io_uring&#39;s worker threads, &quot;iou-wrk-...&quot;, have no</span></span>
+<span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a>                <span class="co"># variables of their own: in a running program gdb shows</span></span>
+<span id="cb14-25"><a href="#cb14-25" aria-hidden="true" tabindex="-1"></a>                <span class="co"># them with those of the shard that started them, and in a</span></span>
+<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a>                <span class="co"># core dump, with none.</span></span>
+<span id="cb14-27"><a href="#cb14-27" aria-hidden="true" tabindex="-1"></a>                thread.switch()</span>
+<span id="cb14-28"><a href="#cb14-28" aria-hidden="true" tabindex="-1"></a>                <span class="co"># parse_and_eval() evaluates an expression in the program,</span></span>
+<span id="cb14-29"><a href="#cb14-29" aria-hidden="true" tabindex="-1"></a>                <span class="co"># as gdb&#39;s print would, and returns a gdb.Value, whose</span></span>
+<span id="cb14-30"><a href="#cb14-30" aria-hidden="true" tabindex="-1"></a>                <span class="co"># fields are read by name, as in engine[&#39;_id&#39;].</span></span>
+<span id="cb14-31"><a href="#cb14-31" aria-hidden="true" tabindex="-1"></a>                <span class="cf">try</span>:</span>
+<span id="cb14-32"><a href="#cb14-32" aria-hidden="true" tabindex="-1"></a>                    engine <span class="op">=</span> gdb.parse_and_eval(<span class="st">&#39;seastar::local_engine&#39;</span>)</span>
+<span id="cb14-33"><a href="#cb14-33" aria-hidden="true" tabindex="-1"></a>                <span class="cf">except</span> gdb.error:</span>
+<span id="cb14-34"><a href="#cb14-34" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">continue</span></span>
+<span id="cb14-35"><a href="#cb14-35" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="kw">not</span> engine <span class="kw">or</span> <span class="bu">int</span>(engine[<span class="st">&#39;_id&#39;</span>]) <span class="kw">in</span> seen:</span>
+<span id="cb14-36"><a href="#cb14-36" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">continue</span></span>
+<span id="cb14-37"><a href="#cb14-37" aria-hidden="true" tabindex="-1"></a>                seen.add(<span class="bu">int</span>(engine[<span class="st">&#39;_id&#39;</span>]))</span>
+<span id="cb14-38"><a href="#cb14-38" aria-hidden="true" tabindex="-1"></a>                <span class="co"># A core dump doesn&#39;t keep the threads&#39; names.</span></span>
+<span id="cb14-39"><a href="#cb14-39" aria-hidden="true" tabindex="-1"></a>                name <span class="op">=</span> <span class="ss">f&#39;, &quot;</span><span class="sc">{</span>thread<span class="sc">.</span>name<span class="sc">}</span><span class="ss">&quot;&#39;</span> <span class="cf">if</span> thread.name <span class="cf">else</span> <span class="st">&#39;&#39;</span></span>
+<span id="cb14-40"><a href="#cb14-40" aria-hidden="true" tabindex="-1"></a>                <span class="bu">print</span>(<span class="ss">f&#39;shard </span><span class="sc">{</span><span class="bu">int</span>(engine[<span class="st">&quot;_id&quot;</span>])<span class="sc">}</span><span class="ss"> (gdb thread </span><span class="sc">{</span>thread<span class="sc">.</span>num<span class="sc">}{</span>name<span class="sc">}</span><span class="ss">):&#39;</span>)</span>
+<span id="cb14-41"><a href="#cb14-41" aria-hidden="true" tabindex="-1"></a>                queues <span class="op">=</span> engine[<span class="st">&#39;_task_queues&#39;</span>][<span class="st">&#39;_M_elems&#39;</span>]</span>
+<span id="cb14-42"><a href="#cb14-42" aria-hidden="true" tabindex="-1"></a>                <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(queues.<span class="bu">type</span>.strip_typedefs().<span class="bu">range</span>()[<span class="dv">1</span>] <span class="op">+</span> <span class="dv">1</span>):</span>
+<span id="cb14-43"><a href="#cb14-43" aria-hidden="true" tabindex="-1"></a>                    q <span class="op">=</span> unique_ptr_target(queues[i])</span>
+<span id="cb14-44"><a href="#cb14-44" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">if</span> q <span class="kw">is</span> <span class="va">None</span>:</span>
+<span id="cb14-45"><a href="#cb14-45" aria-hidden="true" tabindex="-1"></a>                        <span class="cf">continue</span></span>
+<span id="cb14-46"><a href="#cb14-46" aria-hidden="true" tabindex="-1"></a>                    impl <span class="op">=</span> q[<span class="st">&#39;_q&#39;</span>][<span class="st">&#39;_impl&#39;</span>]</span>
+<span id="cb14-47"><a href="#cb14-47" aria-hidden="true" tabindex="-1"></a>                    ready <span class="op">=</span> <span class="bu">int</span>(impl[<span class="st">&#39;end&#39;</span>]) <span class="op">-</span> <span class="bu">int</span>(impl[<span class="st">&#39;begin&#39;</span>])</span>
+<span id="cb14-48"><a href="#cb14-48" aria-hidden="true" tabindex="-1"></a>                    <span class="bu">print</span>(<span class="ss">f&#39;  </span><span class="sc">{</span>q[<span class="st">&quot;_name&quot;</span>]<span class="sc">}</span><span class="ss">: shares </span><span class="sc">{</span><span class="bu">float</span>(q[<span class="st">&quot;_shares&quot;</span>])<span class="sc">:g}</span><span class="ss">, &#39;</span></span>
+<span id="cb14-49"><a href="#cb14-49" aria-hidden="true" tabindex="-1"></a>                          <span class="ss">f&#39;</span><span class="sc">{</span>ready<span class="sc">}</span><span class="ss"> tasks ready&#39;</span>)</span>
+<span id="cb14-50"><a href="#cb14-50" aria-hidden="true" tabindex="-1"></a>        <span class="cf">finally</span>:</span>
+<span id="cb14-51"><a href="#cb14-51" aria-hidden="true" tabindex="-1"></a>            selected.switch()</span>
+<span id="cb14-52"><a href="#cb14-52" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-53"><a href="#cb14-53" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-54"><a href="#cb14-54" aria-hidden="true" tabindex="-1"></a><span class="co"># Creating a task_queues object adds the command &quot;seastar-task-queues&quot;</span></span>
+<span id="cb14-55"><a href="#cb14-55" aria-hidden="true" tabindex="-1"></a><span class="co"># to gdb.</span></span>
+<span id="cb14-56"><a href="#cb14-56" aria-hidden="true" tabindex="-1"></a>task_queues()</span></code></pre></div>
+<p>The names of the reactor’s members, such as
+<code>_task_queues</code>, are Seastar’s internals, which a new version
+of Seastar may change, so a script must be kept up to date with the
+Seastar that the program uses.</p>
+<p>gdb runs a script with the command <code>source seastar.py</code>,
+or, when it starts, with <code>gdb -x seastar.py</code>, or from
+<code>~/.gdbinit</code>. It can also load one by itself: when it opens a
+binary, such as <code>shoal</code>, it looks next to it for a script
+named after it, <code>shoal-gdb.py</code>. But since a script can do
+anything that the user can, gdb loads it only from a directory that the
+user declared safe, with <code>add-auto-load-safe-path DIR</code> in
+<code>~/.gdbinit</code>, and otherwise warns, and ignores it. Attached
+to Shoal while <code>valkey-benchmark</code> keeps it busy:</p>
+<pre><code>(gdb) source seastar.py
+(gdb) seastar-task-queues
+shard 0 (gdb thread 1, &quot;shoal&quot;):
+  &quot;main&quot;: shares 1000, 23 tasks ready
+  &quot;atexit&quot;: shares 1000, 0 tasks ready
+  &quot;keys&quot;: shares 100, 0 tasks ready
+  &quot;rewrite&quot;: shares 100, 0 tasks ready
+shard 1 (gdb thread 5, &quot;reactor-1&quot;):
+  &quot;main&quot;: shares 1000, 16 tasks ready
+  &quot;atexit&quot;: shares 1000, 0 tasks ready
+  &quot;keys&quot;: shares 100, 0 tasks ready
+  &quot;rewrite&quot;: shares 100, 0 tasks ready</code></pre>
+<p>The scheduling groups are Shoal’s, <code>"keys"</code> and
+<code>"rewrite"</code>, of <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>,
+with Seastar’s own <code>"main"</code> and <code>"atexit"</code>; their
+names print as strings, thanks to the pretty printer. The tasks that
+wait to run are all in <code>"main"</code>, where Shoal serves the
+benchmark’s requests: 23 on shard 0 and 16 on shard 1.</p>
+<h2 class="unnumbered" id="core-dumps">Core dumps</h2>
+<p>A <em>core dump</em> is a process’s memory, written to a file, which
+gdb can read as if the process were still there, stopped. The kernel
+writes one when a program crashes, if it’s allowed to, and
+<code>gcore PID</code>, which comes with gdb, writes one of a running
+process without stopping it for more than the time it takes. On most
+distributions today, the kernel hands the core dumps of crashed programs
+to <code>systemd-coredump</code>, which keeps them, compressed, and
+<code>coredumpctl list</code> lists them, and
+<code>coredumpctl gdb PID</code> starts gdb on one.</p>
+<p>A Seastar program’s core dump is as large as the memory that it was
+given: Shoal, started with <code>-m1G</code>, made a core dump of 1.1
+GB, though only 27 MB of it was written to disk, since the memory that
+Shoal hadn’t touched yet was left out, as a hole in the file. A
+production server, given most of a large machine’s memory, makes a core
+dump of hundreds of gigabytes, and <code>systemd-coredump</code> doesn’t
+keep, by default, one larger than 32 GB. So ScyllaDB’s installation
+configures it: its <code>scylla_coredump_setup</code> script raises the
+limits, <code>ProcessSizeMax</code> and <code>ExternalSizeMax</code>, to
+1024 GB, and the time that <code>systemd-coredump</code> may take to
+write one.</p>
+<p>Then gdb reads it with the program’s binary, the same one:</p>
+<pre><code>$ gdb -x gdbinit build/shoal core.2479975
+(gdb) source seastar.py
+(gdb) seastar-task-queues
+shard 0 (gdb thread 1):
+  &quot;main&quot;: shares 1000, 0 tasks ready
+  ...</code></pre>
+<p>Everything above works in a core dump, except what needs the process
+to run, such as breakpoints, and calling the program’s functions; and a
+core dump doesn’t keep the threads’ names, which is why the script
+prints none here.</p>
+<h2 class="unnumbered" id="profiling-with-perf">Profiling with perf</h2>
+<p>When a program is slow rather than wrong, the question is where its
+time goes. Linux’s <code>perf</code> answers it, by sampling: it
+interrupts the program, hundreds of times a second, and records where
+each shard was, with the calls that led there. A user can profile its
+own processes without root, if the kernel’s setting
+<code>kernel.perf_event_paranoid</code> allows it, but then only what
+runs in user space, not the kernel’s work for the program, and
+<code>perf</code> must be told so, or it refuses to start:</p>
+<pre><code>$ perf record -e cycles:u --user-callchains -F 499 --call-graph dwarf,8192 \
+      -p $(pidof shoal) -- sleep 5</code></pre>
+<p><code>-F 499</code> takes 499 samples a second, and
+<code>--call-graph dwarf</code> records each sample’s stack, which
+<code>perf</code> turns into calls with the program’s debugging
+information. The other way, with frame pointers (<code>-g</code>), is
+cheaper, but needs every function compiled to keep them, and Seastar
+isn’t, by default. It can be: add <code>-fno-omit-frame-pointer</code>
+to the compiler’s flags of Seastar (<code>configure.py --cflags</code>,
+or CMake’s <code>CMAKE_CXX_FLAGS</code>) and of the program; a stack
+then goes through the system’s libraries only if they were built with
+frame pointers too. We profiled Shoal 16 on two shards, while
+<code>valkey-benchmark</code> sent it <code>SET</code>s and
+<code>GET</code>s of random keys, as in <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>.</p>
+<h3 class="unnumbered" id="flame-graphs">Flame graphs</h3>
+<p>A <em>flame graph</em>, Brendan Gregg’s way of showing many stacks in
+one picture, shows where the time goes at a glance. His scripts,
+<code>stackcollapse-perf.pl</code> and <code>flamegraph.pl</code>, from
+<a href="https://github.com/brendangregg/FlameGraph"
+class="uri">https://github.com/brendangregg/FlameGraph</a>, turn
+<code>perf script</code>’s output into a picture, in which each box is a
+function, as wide as its share of the samples, above the function that
+called it:</p>
+<pre><code>$ perf script &gt; perf.txt
+$ stackcollapse-perf.pl perf.txt &gt; folded.txt
+$ flamegraph.pl folded.txt &gt; shoal.svg</code></pre>
+<p><code>folded.txt</code> has a line for each different stack, with its
+count. Drawn as it is, a Seastar program’s flame graph is hard to read.
+Each shard is a thread, with a stack of its own, so the shards are drawn
+side by side, though they do the same work. Most boxes are too narrow
+for their names, which are long: a function of <code>sstring</code> is
+<code>seastar::basic_sstring&lt;char, unsigned int, 15u, true&gt;::size</code>.
+And between every two functions that matter are several that only pass
+the call on, such as <code>std::__invoke_impl</code>,
+<code>futurize_invoke</code> and a lambda’s <code>operator()</code>. So
+we clean the stacks before drawing them, with a short script,
+<code>examples/debugging-and-profiling/clean_stacks.py</code>:</p>
+<pre><code>$ clean_stacks.py &lt; folded.txt &gt; cleaned.txt
+$ flamegraph.pl --colors aqua --bgcolors &#39;#ffffff&#39; cleaned.txt &gt; shoal.svg</code></pre>
+<p>It merges the shards, by cutting every stack below the reactor’s
+loop, <code>seastar::reactor::do_run</code>, where each shard’s thread
+runs its tasks, and adding up the stacks that are then the same. It
+keeps of each name only the function’s own, without its class, template
+arguments, parameters or namespace. And it drops the frames of C++’s
+plumbing, and shows the reactor’s loop, and the machinery that resumes
+coroutines, as one frame each. <a
+href="#fig:flame-shoal">Figure 31.1</a> is the result.</p>
+<figure id="fig:flame-shoal">
+<img src="figures/flame-shoal.svg"
+alt="A flame graph of Shoal 16 serving SETs and GETs, on two shards, merged, and cleaned by clean_stacks.py: each box is a function, as wide as its share of the samples, above the function that called it. Above the reactor’s loop, from the left, are the requests that the other shard sent this one to execute (send, invoke_on), the connection’s loop (serve), and the parser of requests (parse). The connection’s loop executes requests (execute_here), with the key table’s lookups (find, try_emplace, probe), prefetches the keys of the requests that follow (prefetch_ahead), and writes replies (write)." />
+<figcaption>Figure 31.1: A flame graph of Shoal 16 serving
+<code>SET</code>s and <code>GET</code>s, on two shards, merged, and
+cleaned by <code>clean_stacks.py</code>: each box is a function, as wide
+as its share of the samples, above the function that called it. Above
+the reactor’s loop, from the left, are the requests that the other shard
+sent this one to execute (<code>send</code>, <code>invoke_on</code>),
+the connection’s loop (<code>serve</code>), and the parser of requests
+(<code>parse</code>). The connection’s loop executes requests
+(<code>execute_here</code>), with the key table’s lookups
+(<code>find</code>, <code>try_emplace</code>, <code>probe</code>),
+prefetches the keys of the requests that follow
+(<code>prefetch_ahead</code>), and writes replies
+(<code>write</code>).</figcaption>
+</figure>
+<p>About half of the time is the connection’s loop, executing requests,
+a sixth is parsing them, and a fifth is requests that one shard executes
+for the other, with the messages between them: the cost of sharding that
+<a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+measured. What isn’t there is as telling: the kernel’s work, which a
+user’s profile can’t see, and the waiting, since <code>perf</code>
+samples only the CPU’s work. A flame graph of a program that waits, for
+a disk or a lock, shows little; for that, Seastar’s metrics (<a
+href="ch-observability.html#ch-observability">chapter 28</a>) and its
+tracing tell more.</p>
+<h3 class="unnumbered" id="from-a-function-to-an-instruction">From a
+function to an instruction</h3>
+<p>A flame graph shows the shape; <code>perf report</code> gives the
+numbers. With <code>--no-children</code>, each function is charged only
+for its own work, not its callees’:</p>
+<pre><code>$ perf report --no-children --sort symbol -g none --stdio
+    10.29%  [.] key_table&lt;entry&gt;::try_emplace(std::string_view)
+     6.02%  [.] request_reader::parse(char const*, char const*)
+     5.20%  [.] server::prefetch_ahead(...)
+     5.11%  [.] std::_Hash_bytes(void const*, unsigned long, unsigned long)
+     4.03%  [.] server::serve(...)
+     3.86%  [.] operator new(unsigned long)
+...</code></pre>
+<p>The busiest function is the table’s <code>try_emplace()</code>, with
+a tenth of the time, and <code>perf annotate</code> shows where in it,
+instruction by instruction:</p>
+<pre><code>$ perf annotate --stdio --no-source &#39;key_table&lt;entry&gt;::try_emplace(...)&#39;
+...
+    1.18 :   4b237a:        cmpq    %r13, (%rax)
+    0.78 :   4b237f:        movsbq  0x17(%r12), %rax
+   71.99 :   4b2385:        movq    %r12, %rsi
+    0.20 :   4b2388:        testb   %al, %al
+...</code></pre>
+<p>Seven tenths of the function’s time is on one instruction, a copy
+from one register to another, which takes no time at all. The time is
+the instruction before it, which the processor’s sampling charges to the
+next one: <code>movsbq 0x17(%r12)</code> reads the 24th byte of a key in
+the table, the last byte of its <code>sstring</code>, which says whether
+the string is kept inside the object. It’s the first time that the
+lookup touches this entry of the table, which, among a million keys,
+isn’t in the processor’s cache: the miss that <a
+href="ch-testing.html#ch-testing">chapter 29</a>’s benchmark measured,
+74 ns for a lookup against 12 ns when the keys stay in the cache. The
+busiest function of the server isn’t slow code; it’s one memory access.
+That’s the most common surprise of profiling a server like this, and why
+Shoal prefetches the keys of the requests that come next (<a
+href="ch-memory.html#ch-memory">chapter 20</a>).</p>
+<h2 class="unnumbered" id="exercises-30">Exercises</h2>
+<ol type="1">
+<li><p>Add to <code>seastar.py</code> a command,
+<code>seastar-memory</code>, that prints the free memory of every shard.
+Each shard’s allocator keeps its state in the thread-local variable
+<code>seastar::memory::cpu_mem</code>, whose <code>nr_free_pages</code>
+counts its free pages, of 4 KB each. Try it on a running Shoal, and on a
+core dump.</p></li>
+<li><p>Add a command, <code>seastar-shard-of</code>, that tells which
+shard allocated the object at a given address, as this chapter
+explained. Use it on the address of an <code>sstring</code> of a
+coroutine stopped at a breakpoint.</p></li>
+<li><p>Profile Shoal with its log on (<code>--appendonly yes</code>),
+and draw a flame graph. Where does the time of the log go?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-memory-leaks.html">Chapter 30: Finding memory leaks</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-deploying-and-tuning.html">Chapter 32: Deploying and tuning</a></span>
+</nav>
+</body>
+</html>

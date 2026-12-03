@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 2: A tutorial introduction – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-case-for-seastar.html" />
+  <link rel="next" href="ch-getting-started.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-case-for-seastar.html" accesskey="p">Chapter 1: The case for Seastar</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-getting-started.html" accesskey="n">Chapter 3: Getting started</a></span>
+</nav>
+<main>
+<h1 data-number="2" id="ch-tutorial-introduction"><span
+class="header-section-number">2</span> A tutorial introduction</h1>
+<p>The fastest way to get a feel for a new framework is to write a few
+small programs with it and run them. This chapter does exactly that. It
+starts with a program that prints a greeting, and ends a few pages later
+with a network server that uses every core of the machine, which we then
+measure. Along the way you will meet most of the ideas that the rest of
+the book develops: shards, futures and coroutines, concurrency without
+threads, and network I/O.</p>
+<p>We will move fast, and skip many details on purpose. Every idea in
+this chapter comes back later, in a chapter of its own, with the details
+and the pitfalls this chapter glosses over. Here, the goal is only to
+see what Seastar programs look like, and to watch them run.</p>
+<p>To build the programs in this chapter, you need Seastar itself, built
+and installed. <a
+href="ch-getting-started.html#ch-getting-started">Chapter 3</a> explains
+how to get it and build it, and <a
+href="app-building-seastar.html#app-building-seastar">appendix A</a>
+covers building it in more detail. All the programs in this chapter are
+complete. You can find them in the book’s source, in
+<code>examples/tutorial-introduction/</code>, and the text shows them,
+or the interesting parts of them, exactly as they are there.</p>
+<h2 class="unnumbered" id="hello-world">Hello, world</h2>
+<p>Here is the first Seastar program:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/hello.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The first Seastar program: it prints a greeting and exits.</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/core/app-template.hh&gt;</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/core/coroutine.hh&gt;</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;print&gt;</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> <span class="kw">namespace</span> seastar<span class="op">;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">**</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    app_template app<span class="op">;</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> app<span class="op">.</span>run<span class="op">(</span>argc<span class="op">,</span> argv<span class="op">,</span> <span class="op">[]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;Hello, world&quot;</span><span class="op">);</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span><span class="op">;</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Every Seastar program starts like this. The <code>main()</code>
+function creates an <code>app_template</code>. Its <code>run()</code>
+method parses the command line, starts Seastar, and then calls the
+function we give it, here a lambda. When the work of this function is
+finished, Seastar shuts down, and <code>run()</code> returns the
+program’s exit code.</p>
+<p>Everything that Seastar provides is in the <code>seastar</code>
+namespace, so the full name of <code>app_template</code> is
+<code>seastar::app_template</code>. To keep the code short,
+<code>hello.cc</code> starts with <code>using namespace seastar;</code>,
+and then uses Seastar’s names without the prefix. All the programs in
+this book do the same, and so does ScyllaDB. <a
+href="ch-getting-started.html#ch-getting-started">Chapter 3</a> compares
+this with the other ways that Seastar applications deal with the
+namespace.</p>
+<p>The lambda is a <em>coroutine</em>: a function that can suspend
+itself, and resume later. Coroutines were added to C++ in C++20, with
+three new keywords: <code>co_await</code>, which suspends the coroutine
+until something it waits for is ready, <code>co_return</code>, which
+returns from a coroutine, and <code>co_yield</code>, for coroutines that
+produce a series of values, which we won’t need for a while. A function
+that uses any of them is a coroutine. Our lambda has nothing to wait
+for: it prints its greeting and ends with <code>co_return</code>, which
+is what makes it a coroutine. What it returns is a
+<code>future&lt;&gt;</code>, an object that stands for the end of work
+that may not have happened yet; that’s how <code>run()</code> learns
+when the lambda’s work is finished. We call a function that returns a
+future an <em>asynchronous function</em>: when it returns, its work may
+not be finished yet, and the future tells when it is. We will make more
+interesting use of coroutines and futures in a moment.</p>
+<p>The compiler needs help to compile a coroutine: it must know how a
+coroutine that returns a <code>future&lt;&gt;</code> behaves. Seastar
+provides that in <code>&lt;seastar/core/coroutine.hh&gt;</code>, so
+every file that defines a coroutine must include this header, as
+<code>hello.cc</code> does. Without it, the compiler’s error message is
+confusing: it says that it can’t find
+<code>std::coroutine_traits</code>, the template through which C++ finds
+this knowledge, and Clang even suggests including
+<code>&lt;coroutine&gt;</code>, which isn’t enough. Each part of Seastar
+has a header of its own, and this book names it where it introduces that
+part; the complete source of every example, in the book’s repository,
+shows all the headers that it includes.</p>
+<p>Compile it with a single command:</p>
+<pre><code>$ g++ -O2 hello.cc -o hello $(pkg-config --cflags --libs --static seastar)</code></pre>
+<p><code>pkg-config</code> supplies everything the compiler and linker
+need: the location of Seastar’s headers, the C++ standard Seastar was
+built with, and the libraries a Seastar program needs, Seastar’s own and
+those it depends on. The <code>--static</code> option is there because
+Seastar is normally built as a static library, so the program must also
+link with the libraries that Seastar uses. Use the same compiler that
+built Seastar: <code>g++</code> here, or <code>clang++</code> if your
+Seastar was built with Clang, because some of the flags that
+<code>pkg-config</code> gives are specific to one compiler. <a
+href="ch-getting-started.html#ch-getting-started">Chapter 3</a> explains
+how to choose. Compiling even this small program takes a few seconds,
+because Seastar’s headers are large.</p>
+<p>Then run it:</p>
+<pre><code>$ ./hello
+INFO  2026-11-06 14:41:11,070 seastar - Reactor backend: io_uring
+INFO  2026-11-06 14:41:11,308 seastar - Perf-based stall detector creation failed (EACCESS), try setting /proc/sys/kernel/perf_event_paranoid to 1 or less to enable kernel backtraces: falling back to posix timer.
+INFO  2026-11-06 14:41:11,309 [shard 4:main] io - IO queue was unable to find a suitable maximum request length, the search was cut-off early at: 16MB
+INFO  2026-11-06 14:41:11,309 [shard 4:main] io - IO queue was unable to find a suitable maximum request length, the search was cut-off early at: 16MB
+Hello, world</code></pre>
+<p>Before our greeting, Seastar logs a few lines about how it set itself
+up: which kernel interface it uses to wait for I/O, how it detects code
+that runs too long, and what it found out about the disk, once for
+writes and once for reads. You can ignore them for now: <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+explains the first two, and <a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a> the lines
+about the disk. The rest of this chapter leaves them out of the outputs
+it shows.</p>
+<p>Small as it is, this program already did something unusual. By
+default, Seastar takes over the whole machine: it starts a thread on
+every core, and takes almost all of the machine’s memory, dividing it
+between the cores. That is what a server that owns the machine wants,
+but for experiments it’s often too much. Two options control it:
+<code>-c</code> (or <code>--smp</code>) sets the number of cores to use,
+and <code>-m</code> (or <code>--memory</code>) the amount of memory for
+the whole program, which Seastar divides equally between the cores. So
+this command uses only two cores and one gigabyte of memory, half a
+gigabyte for each core:</p>
+<pre><code>$ ./hello -c2 -m1G</code></pre>
+<p>We recommend giving both options whenever you run an experiment on a
+computer that you also use for other things, and the rest of this book
+does so. <code>./hello --help</code> lists all of Seastar’s options;
+there are many, and <a
+href="app-command-line-options.html#app-command-line-options">appendix B</a>
+explains them.</p>
+<h2 class="unnumbered" id="every-core-says-hello">Every core says
+hello</h2>
+<p>Seastar calls the thread that runs on each core, together with the
+part of the memory that belongs to it, a <em>shard</em>. The shards are
+numbered from 0, and the function we passed to <code>run()</code> runs
+on shard 0. To use the other shards, we have to ask for it explicitly.
+This program asks every shard to say hello. The interesting part of it,
+inside the lambda, is:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/shards.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;Seastar is running </span><span class="sc">{}</span><span class="st"> shards&quot;</span><span class="op">,</span> this_smp_shard_count<span class="op">());</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> smp<span class="op">::</span>invoke_on_all<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;Hello from shard </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> this_shard_id<span class="op">());</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p><code>this_smp_shard_count()</code> returns the number of shards, and
+<code>this_shard_id()</code> the number of the shard that calls it.
+<code>smp::invoke_on_all()</code> runs a function on every shard, and
+returns a future that is resolved when all of them have finished. All
+three come from <code>&lt;seastar/core/smp.hh&gt;</code>. Our coroutine
+waits for it with <code>co_await</code>, so the program ends only after
+every shard has said hello. Here is the program on four shards, run
+twice:</p>
+<pre><code>$ ./shards -c4 -m1G
+Seastar is running 4 shards
+Hello from shard 0
+Hello from shard 1
+Hello from shard 2
+Hello from shard 3
+$ ./shards -c4 -m1G
+Seastar is running 4 shards
+Hello from shard 0
+Hello from shard 1
+Hello from shard 3
+Hello from shard 2</code></pre>
+<p>As you can see, the shards didn’t greet in order, and the order
+changes from run to run, because the four shards really do run at the
+same time, each on its own core, and nothing decides which of them
+prints first. This is the only kind of parallelism in a Seastar program:
+one thread per core, each working on its own. Code running on one shard
+never runs in parallel with other code on the same shard.</p>
+<h2 class="unnumbered" id="waiting-without-blocking">Waiting without
+blocking</h2>
+<p>So far, nothing in our programs had to wait. Server programs wait all
+the time: for a client’s request to arrive, for the disk, for a timer.
+Let’s see what waiting looks like in Seastar, with a function that
+counts slowly:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/sleep.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Counts to n, one number every interval.</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> count<span class="op">(</span><span class="bu">std::</span>string_view name<span class="op">,</span> <span class="dt">int</span> n<span class="op">,</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>               <span class="bu">std::</span>chrono::milliseconds interval<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;=</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span>interval<span class="op">);</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> name<span class="op">,</span> i<span class="op">);</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>count()</code> is a coroutine too: it returns a
+<code>future&lt;&gt;</code>, which is resolved when it has finished
+counting. Each <code>co_await sleep(interval)</code> suspends the
+coroutine for the given time. It doesn’t block the thread: while the
+coroutine sleeps, the shard is free to run other code, and Seastar
+resumes the coroutine when the time is up.</p>
+<p>This line looks just like an ordinary call to a sleep function, but
+the difference is crucial. <code>seastar::sleep()</code>, from
+<code>&lt;seastar/core/sleep.hh&gt;</code>, returns a future
+immediately, and <code>co_await</code> suspends only this coroutine. A
+traditional sleep, such as <code>std::this_thread::sleep_for()</code> or
+the C library’s <code>sleep()</code>, would instead block the whole
+thread, and with it the whole shard: for the entire interval, nothing
+else could run on that core, and every other coroutine and every client
+of the shard would wait. In Seastar code, always wait with
+<code>co_await</code>, never with a call that blocks. <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">Chapter 5</a>
+measures what a blocking call does to a shard: while one coroutine
+called <code>std::this_thread::sleep_for()</code> for a second, a timer
+that should have fired every millisecond waited the whole second.</p>
+<p>First, let’s call <code>count()</code> twice, one call after the
+other, and measure how long that takes:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/sleep.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> start <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">();</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> count<span class="op">(</span><span class="st">&quot;tick&quot;</span><span class="op">,</span> <span class="dv">3</span><span class="op">,</span> <span class="dv">300</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> count<span class="op">(</span><span class="st">&quot;tock&quot;</span><span class="op">,</span> <span class="dv">2</span><span class="op">,</span> <span class="dv">500</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;one after the other: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>chrono::duration_cast<span class="op">&lt;</span><span class="bu">std::</span>chrono::milliseconds<span class="op">&gt;(</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>chrono::steady_clock::now<span class="op">()</span> <span class="op">-</span> start<span class="op">));</span></span></code></pre></div>
+<p>The program prints:</p>
+<pre><code>$ ./sleep -c1 -m1G
+tick 1
+tick 2
+tick 3
+tock 1
+tock 2
+one after the other: 1900ms</code></pre>
+<p>As expected, the second call starts only when the first has finished,
+so the two take 3 × 300 + 2 × 500 = 1,900 milliseconds.</p>
+<p>Then, let’s run the same two calls at the same time.
+<code>coroutine::all()</code> starts all the functions it is given, and
+waits until all of them have finished:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/sleep.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>start <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">();</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> coroutine<span class="op">::</span>all<span class="op">(</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">[]</span> <span class="op">{</span> <span class="cf">return</span> count<span class="op">(</span><span class="st">&quot;tick&quot;</span><span class="op">,</span> <span class="dv">3</span><span class="op">,</span> <span class="dv">300</span><span class="bu">ms</span><span class="op">);</span> <span class="op">},</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">[]</span> <span class="op">{</span> <span class="cf">return</span> count<span class="op">(</span><span class="st">&quot;tock&quot;</span><span class="op">,</span> <span class="dv">2</span><span class="op">,</span> <span class="dv">500</span><span class="bu">ms</span><span class="op">);</span> <span class="op">});</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;together: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>chrono::duration_cast<span class="op">&lt;</span><span class="bu">std::</span>chrono::milliseconds<span class="op">&gt;(</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>chrono::steady_clock::now<span class="op">()</span> <span class="op">-</span> start<span class="op">));</span></span></code></pre></div>
+<p>This part of the program prints:</p>
+<pre><code>tick 1
+tock 1
+tick 2
+tick 3
+tock 2
+together: 1000ms</code></pre>
+<p>Now the ticks and tocks interleave, and both calls end after 1,000
+milliseconds, the time of the longer one (<a
+href="#fig:sleep-timeline">Figure 2.1</a>). We ran this program on a
+single shard (<code>-c1</code>), so there was only one thread: the two
+counts waited at the same time not because they ran on different
+threads, but because neither of them held the thread while it waited.
+This is concurrency without threads, and it’s how a Seastar server
+serves many clients on each core: each client is served by a coroutine
+like these, and while one waits, the others run.</p>
+<figure id="fig:sleep-timeline">
+<img src="figures/sleep-timeline.svg"
+alt="The two runs of sleep.cc on a timeline. A bar is a sleep, and a dot is a line printed. Either way, the thread runs code only for a moment at each dark mark, and is free the rest of the time; run together, the two counts wait in the same free time, and finish in 1,000 milliseconds instead of 1,900." />
+<figcaption>Figure 2.1: The two runs of <code>sleep.cc</code> on a
+timeline. A bar is a sleep, and a dot is a line printed. Either way, the
+thread runs code only for a moment at each dark mark, and is free the
+rest of the time; run together, the two counts wait in the same free
+time, and finish in 1,000 milliseconds instead of 1,900.</figcaption>
+</figure>
+<h2 class="unnumbered" id="an-echo-server">An echo server</h2>
+<p>Now for a real server. An <em>echo server</em> sends back to each
+client whatever the client sends it. It is the “hello, world” of network
+programming: it has all the parts of a server, and almost no logic of
+its own. Here is how it serves one client:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/echo.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Serves one client until it disconnects.</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> handle_connection<span class="op">(</span>connected_socket s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> s<span class="op">.</span>input<span class="op">();</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> out <span class="op">=</span> s<span class="op">.</span>output<span class="op">();</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> buf <span class="op">=</span> <span class="cf">co_await</span> in<span class="op">.</span>read<span class="op">();</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>buf<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>            <span class="cf">break</span><span class="op">;</span>          <span class="co">// the client closed its side</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>buf<span class="op">));</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> out<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A <code>connected_socket</code> represents a network connection.
+<code>input()</code> and <code>output()</code> give us two streams over
+it: one to read what the client sends, the other to write back to it.
+<code>in.read()</code> doesn’t wait for data itself: it returns
+immediately, with a
+<code>future&lt;temporary_buffer&lt;char&gt;&gt;</code>, a future that
+will hold a buffer of the bytes that the client sends next, once they
+arrive. <code>co_await</code> waits for this future, and gives us the
+buffer itself. An empty buffer means the client has closed the
+connection, so we stop. Otherwise, <code>out.write()</code> sends the
+buffer back. The output stream collects what we write in a buffer of its
+own, and <code>out.flush()</code> sends it on its way. When the client
+is gone, <code>out.close()</code> closes our side of the connection,
+too.</p>
+<p>Each <code>co_await</code> is a point where the coroutine may have to
+wait: for the client to send more, or for the reply to be sent. And
+while it waits, the shard serves other clients. Yet
+<code>handle_connection()</code> reads like ordinary, blocking code,
+from top to bottom.</p>
+<p>The rest of the server accepts connections and hands each one to
+<code>handle_connection()</code>:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/echo.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The program&#39;s logger. Its name, &quot;echo&quot;, appears in every message it logs.</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>logger applog<span class="op">(</span><span class="st">&quot;echo&quot;</span><span class="op">);</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="co">// Accepts connections forever, serving each one in the background.</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> serve<span class="op">(</span><span class="dt">uint16_t</span> port<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    listen_options opts<span class="op">;</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>    opts<span class="op">.</span>reuse_address <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> listener <span class="op">=</span> listen<span class="op">(</span>make_ipv4_address<span class="op">({</span>port<span class="op">}),</span> opts<span class="op">);</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> <span class="op">[</span>socket<span class="op">,</span> address<span class="op">]</span> <span class="op">=</span> <span class="cf">co_await</span> listener<span class="op">.</span>accept<span class="op">();</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>        applog<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;shard </span><span class="sc">{}</span><span class="st"> serves </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> this_shard_id<span class="op">(),</span> address<span class="op">);</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>handle_connection<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>socket<span class="op">)).</span>handle_exception<span class="op">(</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>            <span class="op">[]</span> <span class="op">(</span><span class="bu">std::</span>exception_ptr e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>                applog<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;connection failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> formattable<span class="op">(</span>e<span class="op">));</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>            <span class="op">});</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>listen()</code>, from
+<code>&lt;seastar/core/seastar.hh&gt;</code>, starts listening for
+connections on the given port, on all of the machine’s network addresses
+(the types of sockets and their options, such as
+<code>listen_options</code>, come from
+<code>&lt;seastar/net/api.hh&gt;</code>). Setting
+<code>reuse_address</code> lets us restart the server immediately after
+stopping it, without waiting for the kernel to release the port. Then a
+loop accepts the connections, one at a time: <code>accept()</code> waits
+for the next one, and gives us its socket and the client’s address. We
+log the connection with <code>applog</code>, an object of Seastar’s
+<code>logger</code> class, defined just before <code>serve()</code>. A
+logger works like <code>std::println()</code>, but adds the time, the
+shard and the logger’s name, and lets the user choose at run time how
+much to log.</p>
+<p>The most interesting line of the loop is the call to
+<code>handle_connection()</code>, which we don’t <code>co_await</code>:
+if we did, the loop would wait until this client disconnected before
+accepting the next one, and the server would serve only one client at a
+time. Instead, the connection is served in the background, while the
+loop goes back to accepting more. The <code>(void)</code> says that we
+deliberately drop the future that <code>handle_connection()</code>
+returns. The compiler would otherwise warn us, because dropping a future
+is usually a mistake. But before dropping it, we call its
+<code>handle_exception()</code> method, with a function that logs the
+error, so that if serving the connection fails, the error isn’t silently
+lost (<a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+explains why). The function gets the exception as a
+<code>std::exception_ptr</code>, and <code>formattable()</code> lets the
+logger print it, with its type and its message (<a
+href="ch-errors.html#ch-errors">chapter 11</a>). Running work in the
+background like this is common, and it has consequences that we skip
+here: for example, nothing waits for these background coroutines before
+the program exits. <a
+href="ch-coordination.html#ch-coordination">Chapter 10</a> and <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a> show how
+to keep track of them.</p>
+<p>Finally, <code>main()</code>:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/echo.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">**</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Let Ctrl-C (SIGINT) and kill (SIGTERM) end the program immediately.</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>    app_template<span class="op">::</span>config cfg<span class="op">;</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>    cfg<span class="op">.</span>auto_handle_sigint_sigterm <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>    app_template app<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>cfg<span class="op">));</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> app<span class="op">.</span>run<span class="op">(</span>argc<span class="op">,</span> argv<span class="op">,</span> <span class="op">[]</span> <span class="op">{</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> serve<span class="op">(</span><span class="dv">1234</span><span class="op">);</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>As before, <code>app.run()</code> calls a lambda, which here starts
+the server by returning <code>serve(1234)</code>. The lambda doesn’t
+need to be a coroutine: it doesn’t wait for anything itself, but passes
+on the future that <code>serve()</code> returns, and <code>run()</code>
+waits for that future.</p>
+<p>The three lines that create the <code>app_template</code> deserve an
+explanation. By default, Seastar catches the signals that ask a program
+to stop, <code>SIGINT</code> (sent by Ctrl-C) and <code>SIGTERM</code>
+(sent by <code>kill</code>), and starts an orderly shutdown, which waits
+for the function given to <code>run()</code> to finish. Our
+<code>serve()</code> never finishes, so without these lines, Ctrl-C
+would not stop the server, and neither would a plain <code>kill</code>.
+Setting <code>auto_handle_sigint_sigterm</code> to false tells Seastar
+to leave these signals alone, so they simply end the program. A real
+server catches them instead, and shuts down cleanly, as <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>
+explains.</p>
+<p>Let’s try it. In one terminal, start the server on a single shard.
+This version of the server works correctly only with <code>-c1</code>,
+for a reason we will see in a moment:</p>
+<pre><code>$ ./echo -c1 -m1G</code></pre>
+<p>In another, connect to it with <code>nc</code> (netcat), type a line,
+and see it come back:</p>
+<pre><code>$ nc localhost 1234
+hello
+hello
+world
+world</code></pre>
+<p>And in the first terminal, the server logs the connection:</p>
+<pre><code>INFO  2026-11-06 15:17:58,280 [shard 0:main] echo - shard 0 serves 127.0.0.1:40868</code></pre>
+<p>You can connect many clients simultaneously, from more terminals, and
+the server serves them all, on its single thread.</p>
+<p>We started the server with <code>-c1</code> for a reason. Try it
+without, so that it starts a shard on every core, and connect several
+clients simultaneously, and most of them get no answer. When a new
+connection arrives, Seastar picks the shard that will serve it, and
+moves the connection there, to spread the clients evenly over the cores.
+But only shard 0 called <code>listen()</code> and <code>accept()</code>,
+so connections given to the other shards wait forever for someone to
+accept them. When we tried eight clients simultaneously on four shards,
+only one of them was served. This is a known pitfall (Seastar issue
+2183): a Seastar server must listen on every shard. That’s exactly what
+we want to do, so let’s see how.</p>
+<h2 class="unnumbered" id="using-every-core">Using every core</h2>
+<p>To serve on every shard, <code>main()</code> runs
+<code>serve()</code> on all of them, with the
+<code>smp::invoke_on_all()</code> we met before:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/echo-all-cores.cc</code>
+</div>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="cf">return</span> smp<span class="op">::</span>invoke_on_all<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> serve<span class="op">(</span><span class="dv">1234</span><span class="op">);</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p>Nothing else changes. All the shards now listen on port 1234, and
+each runs its own accept loop, serving the connections Seastar gives it.
+Here is what the server logs when eight clients connect simultaneously
+to the server running on four shards:</p>
+<pre><code>INFO  [shard 0:main] echo - shard 0 serves 127.0.0.1:49716
+INFO  [shard 0:main] echo - shard 0 serves 127.0.0.1:49732
+INFO  [shard 2:main] echo - shard 2 serves 127.0.0.1:49722
+INFO  [shard 2:main] echo - shard 2 serves 127.0.0.1:49746
+INFO  [shard 3:main] echo - shard 3 serves 127.0.0.1:49724
+INFO  [shard 3:main] echo - shard 3 serves 127.0.0.1:49762
+INFO  [shard 1:main] echo - shard 1 serves 127.0.0.1:49720
+INFO  [shard 1:main] echo - shard 1 serves 127.0.0.1:49738</code></pre>
+<p>(We removed the date and time from these lines, such as
+<code>2026-11-06 15:17:58,280</code> in the server’s earlier log line,
+to make them fit; the rest of the book does the same.) Each shard got
+two of the eight clients. Each client is served by a single shard from
+beginning to end, and the shards share nothing: there are no locks in
+this program, and no data that two cores touch. A server with real data
+to serve has more work to do, because a request may need data that
+belongs to another shard. That is the subject of <a
+href="part-many-cores.html#part-many-cores">Part III</a>.</p>
+<h2 class="unnumbered" id="measuring-it">Measuring it</h2>
+<p>How fast is this server? To measure a server, we need a client that
+sends it many requests, from many connections concurrently, and measures
+how many it answers per second. Writing such a client is a project of
+its own, so let’s borrow one: <code>valkey-benchmark</code>, the
+benchmark tool that comes with the Valkey key-value store (and is also
+known by its original name, <code>redis-benchmark</code>). Many Linux
+distributions package it.</p>
+<div class="sidebar">
+<p><strong>About Redis and Valkey.</strong> Valkey is a fork of Redis,
+made in 2024 when Redis changed its license, and for everything in this
+book the two behave the same. So this book says “Redis” for the protocol
+and for what both do, and “Valkey” for the programs we run, and for what
+is Valkey’s own.</p>
+</div>
+<p><code>valkey-benchmark</code> speaks the Redis protocol, so it can’t
+measure an echo server, whose replies aren’t valid Redis replies. But it
+can measure a server that answers the Redis <code>PING</code> command,
+whose reply is the line <code>+PONG</code>. A one-line change, well,
+almost, turns our echo server into such a server. Instead of writing
+back what it received, it writes <code>+PONG</code> for every line it
+received:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/pong.cc</code>
+</div>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">char</span> c <span class="op">:</span> buf<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>c <span class="op">==</span> <span class="ch">&#39;</span><span class="sc">\n</span><span class="ch">&#39;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span><span class="st">&quot;+PONG</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The new program, <code>pong</code>, listens on port 6380, and doesn’t
+log each connection, so that logging doesn’t slow it down. We measured
+it on the laptop that all of this book’s measurements come from:</p>
+<div class="sidebar">
+<p><strong>The laptop.</strong> Unless they say otherwise, all the
+measurements in this book were made on one laptop, a Lenovo with an
+Intel Core Ultra 7 258V processor, 32 GB of memory and a 1 TB NVMe SSD,
+running Fedora 44, with programs built by GCC 16. The processor has
+eight cores, without hardware threads: four fast <em>performance</em>
+cores, CPUs 0 to 3, and four slower <em>efficiency</em> cores, CPUs 4 to
+7 (<a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>
+shows how to tell them apart). The disk holds Fedora’s default file
+system, btrfs, compressed and encrypted.</p>
+<p>That isn’t the kind of machine that Seastar was made for. Seastar’s
+servers run on machines with dozens of cores, often on several processor
+sockets, with several NVMe drives formatted with XFS, and network cards
+fast enough to keep all those cores busy. A laptop can’t show how a
+program scales beyond a few cores; its cores’ speed depends on how many
+of them are busy, and on how hot they are; and btrfs is a file system
+that Seastar’s users avoid for their data (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>).
+So read the numbers for their comparisons: one way of doing something
+against another, or Shoal against Valkey, measured on the same cores,
+with the same client. The numbers themselves would be different on a
+server, and where the laptop affects a result, the chapter says so.</p>
+</div>
+<p>A benchmark measures the server only if the client can send more than
+the server can answer, and the client needs cores of its own for that.
+So we ran <code>pong</code> on one fast core, CPU 0, and the client on
+the other three fast ones:</p>
+<pre><code>$ ./pong --cpuset 0 -m1G
+$ taskset -c 1-3 valkey-benchmark -p 6380 -t ping_inline -n 400000000 -P 128 -c 96 --threads 2 -q
+PING_INLINE: 12995451.00 requests per second, p50=0.471 msec</code></pre>
+<p><code>--cpuset</code> is like <code>-c</code>, but chooses which
+cores Seastar uses, and <code>taskset</code> does the same for any other
+program. The client’s options ask for 400 million <code>PING</code>
+requests, over 96 connections, from 2 threads, with up to 128 requests
+sent on each connection before waiting for their replies. So many
+requests make the run last half a minute, which matters: with
+<code>--threads</code>, <code>valkey-benchmark</code> notices that a run
+has ended only at its next tick of a quarter of a second, so it rounds a
+run’s time up to a multiple of 0.25 seconds, and a run of a few seconds
+would report a rate several percent too low. Sending requests without
+waiting for the previous replies is called <em>pipelining</em>, and it
+makes each request much cheaper for both the client and the server. Then
+we did the same with <code>valkey-server</code>, which also answers
+<code>PING</code>, and also runs its commands on one thread, pinned to
+the same core with
+<code>taskset -c 0 valkey-server --port 6391 --save ''</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Server, on one core</th>
+<th><code>PING</code>s per second</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>valkey-server</code></td>
+<td>4,880,000</td>
+</tr>
+<tr>
+<td><code>pong</code></td>
+<td>13,100,000</td>
+</tr>
+</tbody>
+</table>
+<p>These are the best of three runs, which differed by 2% at most. Don’t
+read too much into the difference: Valkey does real work for each
+<code>PING</code>, it parses the command, looks it up, and prepares the
+reply, while our server only counts newlines. But it shows how little
+Seastar adds to the work a server does: answering a request took
+<code>pong</code>, on average, about 76 nanoseconds. Giving
+<code>pong</code> a second core, one of the slower ones, raised it to
+15.0 million <code>PING</code>s per second, but not to twice as many. To
+measure how much faster a Seastar server becomes with more cores, we
+need a server that does more work for each request, so that the client
+can keep it busy. Shoal is such a server, from <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> on, and <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+measures how it speeds up with more cores.</p>
+<h2 class="unnumbered" id="what-we-skipped">What we skipped</h2>
+<p>Our programs work, but to keep them short, we skipped many things
+that real programs need, and that the rest of the book covers:</p>
+<ul>
+<li><strong>What a future really is</strong>, how coroutines work, and
+what they cost: <a href="ch-coroutines.html#ch-coroutines">chapter 4</a>
+and <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>.</li>
+<li><strong>How Seastar runs your code</strong> on each shard, and why
+code that never waits can still cause trouble: <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>.</li>
+<li><strong>Background work</strong>, like our connections, and how to
+keep track of it: <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+and <a href="ch-coordination.html#ch-coordination">chapter 10</a>.</li>
+<li><strong>Object lifetimes</strong>: our streams must live as long as
+a coroutine uses them, which is easy here and much harder in general: <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>.</li>
+<li><strong>Errors</strong>, and what Seastar offers to handle them,
+such as an <code>accept()</code> that fails when the server runs out of
+file descriptors, which would end our echo server: <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> and <a
+href="ch-errors.html#ch-errors">chapter 11</a>.</li>
+<li><strong>Clean shutdown</strong>, instead of letting Ctrl-C kill the
+program: <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>.</li>
+<li><strong>Shards that work together</strong>, on data that belongs to
+one of them, and the <code>sharded&lt;&gt;</code> template that real
+servers use to run a service on every shard: <a
+href="part-many-cores.html#part-many-cores">Part III</a>.</li>
+<li><strong>Networking in depth</strong>: reading a protocol from a
+stream, writing large replies, and handling clients that send faster
+than we process: <a
+href="ch-networking.html#ch-networking">chapter 16</a>.</li>
+</ul>
+<p>The next chapter begins this work properly, with getting Seastar and
+starting the program that we will build throughout the book.</p>
+<h2 class="unnumbered" id="exercises-1">Exercises</h2>
+<ol type="1">
+<li><p>Add a long <code>sleep()</code> to <code>hello</code>, so it
+doesn’t end immediately, and run it with <code>-c1</code>,
+<code>-c2</code> and with no <code>-c</code> at all. While it runs, list
+its threads, with <code>ps -L -p</code> followed by its process ID, or
+in <code>top</code> after pressing <code>H</code>. How many threads does
+it start in each case? Why are there more threads than shards? The
+threads’ names are a hint.</p></li>
+<li><p>Change <code>sleep.cc</code> to run three counts at the same
+time, and print the time each of them ends. Then run it with
+<code>-c4</code>. Does it run any faster with more shards? Why
+not?</p></li>
+<li><p>The echo server writes back each buffer as soon as it reads it.
+Change it to echo whole lines only: collect what it reads until a
+newline arrives, then write back the line. (Hint: keep the incomplete
+line in a <code>std::string</code> between reads.) <code>nc</code> sends
+what you type a whole line at a time, so test it with a client that
+sends a line in pieces, such as
+<code>(printf hel; sleep 1; printf 'lo\n'; sleep 1) | nc localhost 1234</code>.</p></li>
+<li><p>Run <code>echo-all-cores</code> with <code>-c4</code>, and
+connect to it with <code>nc</code> from four terminals, one after the
+other, closing each connection before opening the next. Which shards
+serve them? Now keep them all open. Which shards serve them now? The
+<code>lba</code> field of <code>listen_options</code> chooses how new
+connections are spread over the shards. Set it to
+<code>server_socket::load_balancing_algorithm::port</code>, and repeat
+the experiment. What decides the shard now? (<code>nc -p</code> chooses
+the port that the client connects from.)</p></li>
+<li><p>Run <code>pong</code> and <code>valkey-benchmark</code> on your
+own machine as in the text, with pipelines of 1, 4, 16 and 128 requests
+(<code>-P</code>). How does the number of requests per second change?
+For each run, divide the number of requests that are waiting for a reply
+at any moment (the number of connections times the pipeline’s depth) by
+the median time a request took, which <code>valkey-benchmark</code>
+reports as <code>p50</code>. What do you find?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-case-for-seastar.html">Chapter 1: The case for Seastar</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-getting-started.html">Chapter 3: Getting started</a></span>
+</nav>
+</body>
+</html>

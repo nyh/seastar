@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 8: Object lifetime in asynchronous code – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-concurrency-within-a-shard.html" />
+  <link rel="next" href="ch-time.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-concurrency-within-a-shard.html" accesskey="p">Chapter 7: Concurrency within a shard</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-time.html" accesskey="n">Chapter 9: Time</a></span>
+</nav>
+<main>
+<h1 data-number="8" id="ch-object-lifetime"><span
+class="header-section-number">8</span> Object lifetime in asynchronous
+code</h1>
+<p>In synchronous code, an object’s lifetime takes care of itself. A
+local variable lives until its function returns, a function’s caller
+waits for it, and an object passed by reference outlives the call
+because the caller’s frame does. In asynchronous code, none of this
+holds. A coroutine that waits gives the CPU back to its caller, which
+may go on, return, and destroy its own objects, while the coroutine
+still means to use them when it wakes up. A background operation has no
+caller waiting for it at all. And an object that one fiber uses may be
+destroyed by another while the first one waits. The result is code that
+reads freed memory: it may print garbage, crash, or seem to work, until
+it doesn’t.</p>
+<p>Of all the bugs in Seastar programs, this is the most common, and the
+hardest to spot by reading the code, because the mistake is in what the
+code <em>doesn’t</em> say: who keeps an object alive while it’s in use.
+This chapter is about saying it. It shows what a coroutine keeps alive
+by itself and what it doesn’t, the conventions that Seastar’s functions
+follow, the tools for giving ownership away or sharing it, the traps of
+<code>this</code> and of lambda coroutines, and how to catch the
+mistakes that slip through, with a bug that we plant in Shoal on
+purpose.</p>
+<h2 class="unnumbered"
+id="what-a-coroutine-keeps-and-what-it-doesnt">What a coroutine keeps,
+and what it doesn’t</h2>
+<p>As <a href="ch-coroutines.html#ch-coroutines">chapter 4</a>
+explained, a coroutine’s frame holds copies of its parameters, and its
+local variables, for as long as the coroutine runs, across all its
+<code>co_await</code>s. So everything a coroutine holds <em>by
+value</em> is safe. The trouble is everything else: anything the
+coroutine reaches through a reference, a pointer, or an object that
+refers to memory it doesn’t own. The frame holds only the reference; the
+object it refers to lives wherever it lives, and nothing ties its
+lifetime to the coroutine’s.</p>
+<p>Some of these are obvious, and some are references in disguise:</p>
+<ul>
+<li>References and pointers, of course, including a parameter declared
+<code>const T&amp;</code>, which the C++ corner “coroutine parameters
+that are references”, in <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>, showed can
+dangle.</li>
+<li>Views, such as <code>std::string_view</code> and
+<code>std::span</code>, which point into someone else’s characters or
+elements.</li>
+<li>Iterators, which point into a container, and stop being valid when
+the container changes, as <code>KEYS</code> learned in <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>.</li>
+<li><code>this</code>, in a method that is a coroutine: its frame holds
+the pointer, not the object.</li>
+<li>A lambda’s captures, in a lambda that is a coroutine: they live in
+the lambda object, not in the frame, as we will see.</li>
+</ul>
+<p>For each of these, a coroutine that uses it across a
+<code>co_await</code> raises two questions. Will the object still exist
+when the coroutine wakes up? And if it does, may another fiber have
+changed it in the meantime? We met the second question in <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>,
+where other clients changed the store while <code>KEYS</code> yielded,
+and in <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>,
+where two fibers wrote to one connection. This chapter is about the
+first.</p>
+<h2 class="unnumbered"
+id="passing-objects-to-asynchronous-functions">Passing objects to
+asynchronous functions</h2>
+<h3 class="unnumbered" id="the-caller-keeps-it-alive">The caller keeps
+it alive</h3>
+<p>Seastar’s own asynchronous functions often take arguments by
+reference, or by pointer, and they all follow one convention: the caller
+must keep the object alive until the returned future is available. A
+file’s <code>dma_write()</code>, for example, takes a pointer to the
+data to write, and its documentation says that the buffer must exist
+until the future is ready. The function starts the write and returns
+immediately, while the disk still reads from the buffer. The same goes
+for an <code>input_stream&lt;char&gt;&amp;</code> given to a function
+such as <a href="ch-coroutines.html#ch-coroutines">chapter 4</a>’s
+<code>count_bytes()</code>, or a <code>semaphore&amp;</code> given to
+functions that we’ll meet in <a
+href="ch-coordination.html#ch-coordination">chapter 10</a>.</p>
+<p>The convention is natural when the caller awaits the call right away,
+as it usually does:</p>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> f<span class="op">.</span>dma_write<span class="op">(</span>pos<span class="op">,</span> buf<span class="op">.</span>get<span class="op">(),</span> size<span class="op">);</span></span></code></pre></div>
+<p>Here the caller’s frame, which owns <code>buf</code>, waits for the
+write, so <code>buf</code> outlives it. The convention becomes a trap
+only when the caller doesn’t wait: when it keeps the future to wait for
+later, after its objects are gone, or drops the future, and lets the
+operation run in the background.</p>
+<p>Your own coroutines are such functions too, and the same convention
+applies to their reference parameters. But your callers won’t read a
+documentation comment, so <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> gave a simpler
+rule for them: take parameters by value, unless every caller awaits the
+call in the same statement, or the object clearly outlives the
+coroutine.</p>
+<h3 class="unnumbered" id="giving-ownership-away">Giving ownership
+away</h3>
+<p>A background operation has no caller waiting for it, so it must own
+what it uses, or use what is guaranteed to outlive it. <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">Chapter 7</a>’s
+<code>FLUSHALL ASYNC</code> showed the simplest way: a coroutine that
+takes its data <em>by value</em>, and a caller that moves the data into
+it, with <code>std::move()</code>. The coroutine’s frame then owns the
+data, until the coroutine ends.</p>
+<p>Moving works for anything movable, and for objects that can’t be
+moved cheaply, or at all, a <code>std::unique_ptr</code> can be moved
+instead: the object stays where it is, on the heap, and the pointer,
+with the ownership, moves into the frame. Seastar’s own types follow the
+same idea. <code>temporary_buffer</code>, from <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>, owns its memory,
+can be moved but not implicitly copied, and so has exactly one owner at
+a time, which code can pass along with <code>std::move()</code>, without
+copying a byte.</p>
+<p>Code written before coroutines had a harder problem, because a
+continuation has no frame in which to keep its objects. It used
+<code>do_with()</code>, from
+<code>&lt;seastar/core/do_with.hh&gt;</code>, which keeps objects alive
+until the future returned by a function given to it is available. You
+will see it in older code, and <a
+href="ch-continuations.html#ch-continuations">chapter 23</a> explains
+it; in a coroutine, a local variable does the same.</p>
+<p>Moving an object into a call has one trap of its own, which has
+nothing to do with Seastar.</p>
+<div class="corner">
+<p><strong>C++ corner: the order of a function’s arguments.</strong> C++
+doesn’t say in which order a function’s arguments are evaluated. So a
+call that moves from an object, and also uses it, in two arguments, may
+see the object before the move, or after it:</p>
+<div class="code-file">
+<code>examples/object-lifetime/order.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> consume<span class="op">(</span><span class="bu">std::</span>string s<span class="op">,</span> <span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;got </span><span class="sc">{}</span><span class="st"> bytes, told </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> s<span class="op">.</span>size<span class="op">(),</span> n<span class="op">);</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string s<span class="op">(</span><span class="dv">100</span><span class="op">,</span> <span class="ch">&#39;x&#39;</span><span class="op">);</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    consume<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>s<span class="op">),</span> s<span class="op">.</span>size<span class="op">());</span>   <span class="co">// s.size() may be 100, or 0</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Built with GCC, this program prints
+<code>got 100 bytes, told 100</code>; built with Clang,
+<code>got 100 bytes, told 0</code>, because Clang moved <code>s</code>
+into the first parameter before it evaluated <code>s.size()</code>. Both
+are correct C++. The fix is to read what you need into a variable of its
+own before the call. (C++17 did fix one similar case, which older
+Seastar code relies on: in
+<code>p-&gt;get().then([p = std::move(p)] { ... })</code>, everything to
+the left of <code>.then</code> is evaluated before its arguments, so
+<code>p</code> is used before it’s moved.)</p>
+</div>
+<h2 class="unnumbered" id="sharing-ownership">Sharing ownership</h2>
+<p>Sometimes an object has no single owner. Several fibers use it, none
+of them knows which will finish last, and the object should live until
+the last one is done with it. <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">Chapter 7</a>’s
+Pub/Sub had this problem, with clients that publishers write to, and
+solved it by making the owner wait: a client’s connection doesn’t
+destroy the client until it has removed it from all its channels, and
+waited for the writes already started. The other way is to let the users
+share the ownership, by counting them.</p>
+<h3 class="unnumbered"
+id="lw_shared_ptr-and-shared_ptr"><code>lw_shared_ptr</code> and
+<code>shared_ptr</code></h3>
+<p>A <em>reference-counted</em> pointer, such as C++’s own
+<code>std::shared_ptr</code>, keeps a count, next to the object, of the
+pointers that point to it. Copying a pointer increments the count,
+destroying one decrements it, and when the count reaches zero, the last
+pointer destroys the object. However, Seastar applications shouldn’t use
+<code>std::shared_ptr</code>: Seastar has better alternatives, two of
+them, in fact.</p>
+<p>Seastar’s shared pointers are faster than
+<code>std::shared_ptr</code>, because <code>std::shared_ptr</code> must
+work on many cores: pointers to the same object may be copied and
+destroyed on different threads at the same time, so it updates its count
+with atomic operations. A Seastar object belongs to one shard, so
+Seastar’s pointers update their counts with ordinary instructions. To
+measure the difference, we pass such a pointer, by value, to a function
+that does nothing with it: the copy increments the count, and destroying
+it decrements it. Here is the time each call took (the best of ten runs,
+on one shard):</p>
+<table>
+<thead>
+<tr>
+<th>Pointer</th>
+<th>Time per call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>int*</code></td>
+<td>0.66 ns</td>
+</tr>
+<tr>
+<td><code>seastar::lw_shared_ptr&lt;int&gt;</code></td>
+<td>1.18 ns</td>
+</tr>
+<tr>
+<td><code>seastar::shared_ptr&lt;int&gt;</code></td>
+<td>1.17 ns</td>
+</tr>
+<tr>
+<td><code>std::shared_ptr&lt;int&gt;</code></td>
+<td>13.57 ns</td>
+</tr>
+</tbody>
+</table>
+<p>The plain pointer has no count, and shows what the call itself costs.
+But it isn’t safe, of course: it says nothing about who keeps the object
+alive, which is the subject of this chapter. Seastar’s pointers add
+about half a nanosecond, for an ordinary increment and decrement.
+<code>std::shared_ptr</code> adds about thirteen, for its atomic
+operations, even though only one core ever touches its count.</p>
+<p>Seastar has two such pointers, both from
+<code>&lt;seastar/core/shared_ptr.hh&gt;</code>. The first,
+<code>shared_ptr&lt;T&gt;</code>, is the direct replacement for
+<code>std::shared_ptr&lt;T&gt;</code>. It’s made with
+<code>seastar::make_shared&lt;T&gt;()</code>, it converts from a pointer
+to a derived class to a pointer to its base class, and it has
+<code>static_pointer_cast()</code> and
+<code>dynamic_pointer_cast()</code>. Its one important difference is the
+one above: its count isn’t atomic, so it can’t be used on more than one
+shard. It takes the same memory as <code>std::shared_ptr</code>: the
+pointer is two machine words, one pointing to the object and one to the
+count, and the object carries two more words, the count and the pointer
+to a virtual table that knows how to destroy the object.
+(<code>std::make_shared()</code>, in GCC’s standard library, adds the
+same two words, with two counts of four bytes each, for strong and weak
+pointers.) And like <code>std::shared_ptr</code>, it can point to a
+class that has only been declared, not defined, as long as
+<code>make_shared()</code> sees the definition. What it lacks are
+<code>std::shared_ptr</code>’s less common features: it can only be made
+with <code>make_shared()</code>, never from a pointer to an object
+allocated with <code>new</code>, so it has no custom deleters; and it
+has no weak pointers (Seastar’s weak pointers, later in this chapter,
+work differently).</p>
+<p>The second, <code>lw_shared_ptr&lt;T&gt;</code> (“lightweight”), is
+cheaper still, when you don’t need polymorphism: converting a pointer to
+a derived class into a pointer to its base class, say, a pointer to a
+<code>circle</code> into a pointer to a <code>shape</code>, and using
+the object through it. A <code>shared_ptr&lt;shape&gt;</code> that turns
+out to be the last pointer to a <code>circle</code> must destroy a
+<code>circle</code>, not a <code>shape</code>. That’s what the virtual
+table next to its count is for, and why the pointer is two words: one
+points to the object, as a <code>shape</code>, and the other to the
+count, which knows the object’s real type. An
+<code>lw_shared_ptr&lt;T&gt;</code> always points to a whole
+<code>T</code>, which it knows how to destroy, so it needs neither: the
+pointer is one word, and the object carries one more word, its count. An
+object of 16 bytes, for example, takes 24 bytes instead of 32, and each
+pointer to it, kept in other objects, half the space. It’s made with
+<code>make_lw_shared&lt;T&gt;()</code>.</p>
+<p>Another limitation of <code>lw_shared_ptr&lt;T&gt;</code> is that
+<code>T</code> must be defined wherever the pointer may be destroyed, so
+a class can’t simply hold an <code>lw_shared_ptr</code> to a class that
+is only declared. It can, with a little more work, in three steps:</p>
+<ol type="1">
+<li><p>Next to the declaration of <code>T</code>, specialize the
+template <code>lw_shared_ptr_deleter&lt;T&gt;</code> with a static
+method <code>dispose(T*)</code>, which destroys the object, usually with
+<code>delete</code>.</p></li>
+<li><p>Derive <code>T</code> from
+<code>enable_lw_shared_from_this&lt;T&gt;</code>, described
+below.</p></li>
+<li><p>In the file that defines <code>dispose()</code>, after the
+definition of <code>T</code>, include
+<code>&lt;seastar/core/shared_ptr_incomplete.hh&gt;</code>, and
+explicitly instantiate one of its internal functions, so that the other
+files can call it. For a class <code>segment</code>, as in an example
+later in this chapter:</p>
+<div class="code-file">
+<code>examples/object-lifetime/closing.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;seastar/core/shared_ptr_incomplete.hh&gt;</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="co">// Lets other files, which see only &quot;class segment;&quot;, call</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="co">// to_value(). This program is a single file and doesn&#39;t need</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="co">// it, but a larger one would.</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> segment<span class="op">*</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>seastar<span class="op">::</span>internal<span class="op">::</span>lw_shared_ptr_accessors<span class="op">&lt;</span>segment<span class="op">,</span> <span class="dt">void</span><span class="op">&gt;::</span>to_value<span class="op">(</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>        seastar<span class="op">::</span>lw_shared_ptr_counter_base<span class="op">*);</span></span></code></pre></div>
+<p>Without it, an optimized build may fail to link: the compiler inlines
+every use of the function in this file, and keeps no copy for the
+others.</p></li>
+</ol>
+<p>ScyllaDB and Redpanda both do this for classes that many files point
+to, and <code>dispose()</code> has another use, which we’ll see later in
+this chapter.</p>
+<blockquote>
+<p><strong>Draft note, for the editors:</strong> Seastar pull request <a
+href="https://github.com/scylladb/seastar/pull/3862"
+class="uri">https://github.com/scylladb/seastar/pull/3862</a> adds a
+simpler way to use <code>lw_shared_ptr</code> with a class that is only
+declared, which also works with Seastar’s C++ module: an
+<code>extern template</code> declaration of
+<code>lw_shared_ptr&lt;T&gt;</code> next to the declaration of
+<code>T</code>, and an explicit instantiation where <code>T</code> is
+defined, with an optional <code>lw_shared_ptr_dispose()</code> function
+instead of <code>lw_shared_ptr_deleter</code>. If it is merged, rewrite
+the three steps above to show the new way, and change
+<code>closing.cc</code>, later in this chapter, and the text about it,
+to use <code>lw_shared_ptr_dispose()</code>. Remove this note when
+that’s done.</p>
+</blockquote>
+<p>Use <code>lw_shared_ptr</code> unless you need the polymorphism.
+ScyllaDB and Redpanda together write <code>lw_shared_ptr</code> about
+2,500 times, and Seastar’s <code>shared_ptr</code> about 2,000 times,
+many of them for class hierarchies where the polymorphism is needed,
+such as the functions and statements of ScyllaDB’s query language, CQL
+(Cassandra Query Language). <code>std::shared_ptr</code> appears fewer
+than a hundred times, mostly where an object really is shared by several
+shards, such as a barrier that all the shards wait on, or held in an
+exception, which may travel to another shard. Redpanda explains one such
+use in a comment: “the use of <code>std::shared_ptr&lt;&gt;</code> is
+generally discouraged in the redpanda codebase because of the overhead
+of the atomic reference count”, but here “we need a way to keep track of
+a reference count across multiple shards, which is exactly what
+<code>std::shared_ptr&lt;&gt;</code> is meant for.”</p>
+<p>Remember that Seastar’s shared pointers, both of them, must never be
+shared between shards: they update their counts with ordinary
+instructions, so two shards that copy pointers to the same object at the
+same time would corrupt its count. <a
+href="ch-shared-nothing.html#ch-shared-nothing">Chapter 13</a> shows
+<code>foreign_ptr</code>, the way to pass ownership to another
+shard.</p>
+<p>An object can also give out pointers to itself, from a method, if its
+class derives from <code>enable_lw_shared_from_this&lt;T&gt;</code> (or
+<code>enable_shared_from_this&lt;T&gt;</code>, for
+<code>shared_ptr</code>): its <code>shared_from_this()</code> returns an
+<code>lw_shared_ptr</code> (or a <code>shared_ptr</code>) that shares
+the count of the pointers that already point to it. This is how a member
+coroutine that runs in the background can keep its own object alive:</p>
+<div class="code-file">
+<code>examples/object-lifetime/sharing.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> session <span class="op">:</span> <span class="kw">public</span> enable_lw_shared_from_this<span class="op">&lt;</span>session<span class="op">&gt;,</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>                <span class="kw">public</span> weakly_referencable<span class="op">&lt;</span>session<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    sstring _name<span class="op">;</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">bool</span> _closed <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">explicit</span> session<span class="op">(</span>sstring name<span class="op">)</span> <span class="op">:</span> _name<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>name<span class="op">))</span> <span class="op">{}</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">~</span>session<span class="op">()</span> <span class="op">{</span> <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: destroyed&quot;</span><span class="op">,</span> _name<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> close<span class="op">()</span> <span class="op">{</span> _closed <span class="op">=</span> <span class="kw">true</span><span class="op">;</span> <span class="op">}</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Runs in the background, until the session is closed.</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> keepalive<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> self <span class="op">=</span> shared_from_this<span class="op">();</span>   <span class="co">// the session lives while this runs</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(!</span>_closed<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: still here&quot;</span><span class="op">,</span> _name<span class="op">);</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: keepalive done&quot;</span><span class="op">,</span> _name<span class="op">);</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p><code>keepalive()</code> starts by taking a pointer to its own
+session, which lives in its frame, so the session can’t be destroyed
+while <code>keepalive()</code> runs, whoever else lets go of it. (The
+session also derives from
+<code>weakly_referencable&lt;session&gt;</code>, only so that the
+program can watch it with a weak pointer, and print when it’s gone; weak
+pointers are explained below.) Its owner can start it in the background,
+and forget about it:</p>
+<div class="code-file">
+<code>examples/object-lifetime/sharing.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> use_session<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> s <span class="op">=</span> make_lw_shared<span class="op">&lt;</span>session<span class="op">&gt;(</span><span class="st">&quot;s1&quot;</span><span class="op">);</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    weak_ptr<span class="op">&lt;</span>session<span class="op">&gt;</span> watch <span class="op">=</span> s<span class="op">-&gt;</span>weak_from_this<span class="op">();</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">(</span><span class="dt">void</span><span class="op">)</span>s<span class="op">-&gt;</span>keepalive<span class="op">();</span>               <span class="co">// runs in the background</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">25</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    s<span class="op">-&gt;</span>close<span class="op">();</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    s <span class="op">=</span> <span class="kw">nullptr</span><span class="op">;</span>                        <span class="co">// the owner lets go</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;owner let go; the session </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>                 watch <span class="op">?</span> <span class="st">&quot;still exists&quot;</span> <span class="op">:</span> <span class="st">&quot;is gone&quot;</span><span class="op">);</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">20</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;later, the session </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>                 watch <span class="op">?</span> <span class="st">&quot;still exists&quot;</span> <span class="op">:</span> <span class="st">&quot;is gone&quot;</span><span class="op">);</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program prints:</p>
+<pre><code>s1: still here
+s1: still here
+s1: still here
+owner let go; the session still exists
+s1: keepalive done
+s1: destroyed
+later, the session is gone</code></pre>
+<p>When the owner sets its pointer to <code>nullptr</code>, the session
+survives, because <code>keepalive()</code> still holds a pointer to it;
+it’s destroyed only when <code>keepalive()</code> ends, after it notices
+that the session was closed (<a
+href="#fig:shared-session">Figure 8.1</a>).</p>
+<figure id="fig:shared-session">
+<img src="figures/shared-session.svg"
+alt="The life of sharing.cc’s session. The owner and keepalive() each hold a pointer to it. The owner closes it and lets go at 25 ms, but the session lives on, with one pointer, until keepalive() wakes up, sees that it was closed, and ends, at 30 ms; the owner’s weak pointer later finds it gone. A thick line shows a pointer held." />
+<figcaption>Figure 8.1: The life of <code>sharing.cc</code>’s session.
+The owner and <code>keepalive()</code> each hold a pointer to it. The
+owner closes it and lets go at 25 ms, but the session lives on, with one
+pointer, until <code>keepalive()</code> wakes up, sees that it was
+closed, and ends, at 30 ms; the owner’s weak pointer later finds it
+gone. A thick line shows a pointer held.</figcaption>
+</figure>
+<p>Without the first line of <code>keepalive()</code>, the session would
+be destroyed while <code>keepalive()</code> still uses it, as exercise 1
+shows.</p>
+<p>Reference counting is convenient, but it has costs beyond the
+counting. It hides who owns an object, so that it can be hard to know
+when, or whether, the object will be destroyed; and two objects that
+hold pointers to each other keep each other alive forever. It suits
+objects with no natural owner, and a natural end, like a session that
+ends when its last user is done. For objects with an owner, such as a
+server’s services, the owner waiting for the users, as in <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>,
+is usually clearer.</p>
+<p>Seastar counts references inside some of its own types, too. A
+<code>temporary_buffer</code>’s <code>share()</code>, which <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> mentioned, makes
+another buffer for part of the same memory, without copying it, and a
+reference count keeps the memory alive until the last of the buffers
+that share it is destroyed. So a buffer made by <code>share()</code> is
+as safe to keep across a <code>co_await</code> as a shared pointer. It
+has the cost of reference counting, too, in a form that is easy to miss:
+a small piece of a large buffer, kept with <code>share()</code>, keeps
+the whole large buffer alive, which is why Seastar’s documentation warns
+against holding a <code>temporary_buffer</code> for long.</p>
+<h3 class="unnumbered" id="weak-pointers">Weak pointers</h3>
+<p>The program above also used a pointer of a third kind. A
+<code>weak_ptr&lt;T&gt;</code>, from
+<code>&lt;seastar/core/weak_ptr.hh&gt;</code>, refers to an object
+without keeping it alive: when the object is destroyed, every
+<code>weak_ptr</code> to it becomes null, and testing it tells whether
+the object still exists. A class that allows weak pointers derives from
+<code>weakly_referencable&lt;T&gt;</code>, and gives them out with
+<code>weak_from_this()</code>. Unlike <code>std::weak_ptr</code>, it
+doesn’t need the object to be reference-counted at all: the object can
+have a single owner, of any kind, and the weak pointers just watch
+it.</p>
+<p>A weak pointer suits code that wants to use an object if it’s still
+there, without being the reason it’s there: a cache of connections, say,
+or a background task that should simply stop when the object it works
+for goes away. Each time such code wakes up from a
+<code>co_await</code>, it checks its weak pointer before it uses the
+object.</p>
+<p>(Seastar also has <code>checked_ptr</code>, from
+<code>&lt;seastar/core/checked_ptr.hh&gt;</code>, a wrapper for a
+pointer that throws an exception when a null pointer is used, instead of
+crashing. It’s rarely used, and doesn’t help with objects that were
+destroyed: a pointer to freed memory isn’t null.)</p>
+<h2 class="unnumbered" id="this-in-member-coroutines"><code>this</code>
+in member coroutines</h2>
+<p>A method that is a coroutine keeps <code>this</code>, a pointer, in
+its frame, so the object must outlive the coroutine, which is easy when
+the caller awaits it, and the object belongs to the caller. It’s a trap
+when the coroutine runs in the background, because nothing then stops
+the object’s owner from destroying it:</p>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="op">(</span><span class="dt">void</span><span class="op">)</span>conn<span class="op">-&gt;</span>keepalive<span class="op">();</span>    <span class="co">// runs in the background...</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>conn <span class="op">=</span> <span class="kw">nullptr</span><span class="op">;</span>             <span class="co">// ...while its object is destroyed</span></span></code></pre></div>
+<p>There are two ways to make this safe. One is for the coroutine to
+share the ownership, as <code>session::keepalive()</code> does, with a
+pointer from <code>shared_from_this()</code> in its frame. The other is
+for the owner to wait, before it destroys the object, for the background
+work that uses it to finish: a <code>gate</code>, which <a
+href="ch-coordination.html#ch-coordination">chapter 10</a> shows, counts
+such work, and lets the owner wait for all of it. Whichever you choose,
+a background member coroutine without either is a bug, whether or not
+anyone has noticed yet.</p>
+<h2 class="unnumbered" id="lambda-coroutines">Lambda coroutines</h2>
+<p>A lambda can be a coroutine too, and lambdas are where Seastar
+programs most often go wrong, because a lambda’s captures look like
+local variables, but aren’t.</p>
+<div class="corner">
+<p><strong>C++ corner: lambdas are objects.</strong> A lambda
+expression, which C++11 added, creates an object, of a class that the
+compiler generates. Each capture is a data member of that object:
+<code>[name]</code> copies <code>name</code> into a member,
+<code>[&amp;name]</code> stores a reference in one,
+<code>[n = std::move(name)]</code> move-constructs a member named
+<code>n</code> (a capture with an initializer, which C++14 added), and
+<code>[this]</code> stores the pointer. The lambda’s body becomes the
+class’s <code>operator()</code>, a method, which finds the captures
+through its own <code>this</code>, a pointer to the lambda object.
+Captured members are <code>const</code> unless the lambda is declared
+<code>mutable</code>. So
+<code>[name] () -&gt; future&lt;&gt; { ... }</code> is roughly:</p>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> lambda <span class="op">{</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string name<span class="op">;</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> <span class="kw">operator</span><span class="op">()()</span> <span class="at">const</span> <span class="op">{</span> <span class="op">...</span> <span class="op">}</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+</div>
+<h3 class="unnumbered" id="the-lambda-coroutine-fiasco">The Lambda
+Coroutine Fiasco</h3>
+<p>When the lambda’s <code>operator()</code> is a coroutine, its frame
+holds what any member coroutine’s frame holds: a pointer to its object.
+The captures stay in the lambda object, and the coroutine reaches them
+through that pointer. So the coroutine can use its captures only as long
+as the lambda object exists, and the lambda object belongs to whoever
+called the lambda, not to the coroutine.</p>
+<figure id="fig:fiasco">
+<img src="figures/fiasco.svg" data-placement="tb"
+alt="The Lambda Coroutine Fiasco, in greet_later(), with time running to the right. Top: then()’s task holds the lambda object, with its capture name, and frees it when the call returns, the first time the coroutine waits; the coroutine’s frame still points to the lambda, and reads freed memory when it resumes. Bottom: with this auto, the lambda is moved into the frame when it’s called, so its capture lives as long as the coroutine." />
+<figcaption>Figure 8.2: The Lambda Coroutine Fiasco, in
+<code>greet_later()</code>, with time running to the right. Top:
+<code>then()</code>’s task holds the lambda object, with its capture
+<code>name</code>, and frees it when the call returns, the first time
+the coroutine waits; the coroutine’s frame still points to the lambda,
+and reads freed memory when it resumes. Bottom: with
+<code>this auto</code>, the lambda is moved into the frame when it’s
+called, so its capture lives as long as the coroutine.</figcaption>
+</figure>
+<p>That is fine when the caller keeps the lambda object until the
+coroutine ends. It’s a bug, known in Seastar as the <em>Lambda Coroutine
+Fiasco</em>, when the caller destroys the lambda object as soon as the
+call returns, which, for a coroutine, means as soon as it first
+suspends. The classic example is <code>then()</code>, a method of every
+future, which calls a function, often a lambda, with the future’s value
+once it’s available. Seastar code written before coroutines is built
+from it, and <a
+href="ch-continuations.html#ch-continuations">chapter 23</a> explains
+it:</p>
+<div class="code-file">
+<code>examples/object-lifetime/fiasco.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Wrong: then() destroys the lambda, and name with it, as soon as the</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="co">// coroutine first suspends.</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> greet_later<span class="op">(</span><span class="bu">std::</span>string name<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">).</span>then<span class="op">([</span>name<span class="op">]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;hello, </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>then()</code> moves the lambda into the task that will call it,
+and that task is freed right after the call, once the lambda’s coroutine
+has returned its future: the first time the coroutine waits (<a
+href="#fig:fiasco">Figure 8.2</a>). When the coroutine wakes up, 10
+milliseconds later, <code>name</code> is in freed memory. When we ran
+it, it printed <code>hello,</code> followed by a few bytes of garbage
+and the end of the name, and exited normally; built with
+AddressSanitizer, which we meet at the end of this chapter, it reported
+a “heap-use-after-free”, in memory that
+<code>seastar::continuation</code>, <code>then()</code>’s task, had
+freed.</p>
+<p>Which other functions destroy the lambda they’re given as soon as
+their call to it returns, before its coroutine has finished? We gave a
+lambda coroutine that captures a string, waits, and then reads its
+capture, to many of Seastar’s functions, in a program built with
+AddressSanitizer:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Given the lambda coroutine</th>
+<th>Its captures</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>then()</code></td>
+<td>freed while it waits</td>
+</tr>
+<tr>
+<td><code>app_template::run()</code></td>
+<td>freed while it waits</td>
+</tr>
+<tr>
+<td>a call stored and awaited later:
+<code>auto f = lambda(); co_await std::move(f);</code></td>
+<td>freed while it waits</td>
+</tr>
+<tr>
+<td>a call awaited immediately: <code>co_await lambda();</code></td>
+<td>safe</td>
+</tr>
+<tr>
+<td><code>smp::submit_to()</code>,
+<code>smp::invoke_on_all()</code></td>
+<td>safe</td>
+</tr>
+<tr>
+<td><code>coroutine::all</code>, <code>when_all_succeed()</code></td>
+<td>safe</td>
+</tr>
+<tr>
+<td><code>coroutine::parallel_for_each</code>,
+<code>parallel_for_each()</code>,
+<code>max_concurrent_for_each()</code></td>
+<td>safe</td>
+</tr>
+<tr>
+<td><code>with_gate()</code>, <code>do_with()</code></td>
+<td>safe</td>
+</tr>
+</tbody>
+</table>
+<p>The safe functions keep the callable until the future it returned is
+available, as their documentation promises:
+<code>coroutine::all</code>’s says so explicitly, which is why <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+could give it lambda coroutines. <code>then()</code> can’t keep it,
+because it was written for continuations, which return a future and are
+done. <code>app_template::run()</code> frees its function early too,
+which is why <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>’s Shoal
+passes to <code>run()</code> a lambda that isn’t a coroutine, and calls
+a coroutine function from it.</p>
+<p>The table can’t be complete, and a new function’s behavior isn’t
+always obvious from its name. A lambda coroutine that captures nothing
+is always safe, since it has nothing to lose. For one that captures,
+there is a better answer than checking each function’s
+documentation.</p>
+<h3 class="unnumbered" id="the-cure-deducing-this">The cure: deducing
+<code>this</code></h3>
+<p>C++23 added a feature called <em>deducing this</em>: a method, or a
+lambda, can declare its object as an explicit first parameter, written
+<code>this auto</code>, or <code>this auto&amp;</code>, and so on. With
+<code>this auto</code>, the object is passed <em>by value</em>. For a
+lambda coroutine, that is exactly the cure: when the lambda is called,
+the lambda object, with its captures, is copied or moved into the
+coroutine’s frame, like any other parameter, and lives as long as the
+coroutine does, whatever happens to the original:</p>
+<div class="code-file">
+<code>examples/object-lifetime/fiasco.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Right: with &quot;this auto&quot;, the lambda is moved into the coroutine&#39;s frame,</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// so name lives as long as the coroutine.</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> greet_later_right<span class="op">(</span><span class="bu">std::</span>string name<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">).</span>then<span class="op">([</span>name<span class="op">]</span> <span class="op">(</span><span class="kw">this</span> <span class="kw">auto</span><span class="op">)</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;hello, </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This version prints <code>hello,</code> and the whole name, and runs
+cleanly with AddressSanitizer. The cost is a copy or a move of the
+lambda’s captures into the frame, usually negligible. Since Seastar
+requires C++23, the cure is always available, and a good habit is to
+write “<code>this auto</code>” in every lambda coroutine that captures
+anything.</p>
+<p>The habit has one exception. Some functions call the lambda they’re
+given as an lvalue, not as a temporary: among those in the table,
+<code>do_with()</code>, <code>parallel_for_each()</code> and
+<code>max_concurrent_for_each()</code>. For them, <code>this auto</code>
+copies the lambda rather than moving it, so a large capture is copied on
+every call, and a lambda that captures something that can’t be copied,
+such as a <code>std::unique_ptr</code> or <code>semaphore_units</code>,
+doesn’t compile. These functions are safe without
+<code>this auto</code>, so leave it out there. <code>then()</code> moves
+its lambda, so <code>this auto</code> works there with any capture.</p>
+<div class="corner">
+<p><strong>C++ corner: where <code>this auto</code> came from.</strong>
+Every non-static method has a hidden parameter: the object it was called
+on, which it reaches through the pointer <code>this</code>. C++11 let a
+method say what kind of object it accepts, with <code>&amp;</code> or
+<code>&amp;&amp;</code> after its parameter list, so that it can, for
+example, move from the object when it’s a temporary. With
+<code>const</code>, that makes four versions of one function:
+<code>std::optional&lt;T&gt;::value()</code>, for example, has four
+overloads, for <code>&amp;</code>, <code>const&amp;</code>,
+<code>&amp;&amp;</code> and <code>const&amp;&amp;</code>, which differ
+only in their types. The proposal “Deducing this” (P0847), by Gašper
+Ažman, Sy Brand, Ben Deane and Barry Revzin, which C++23 adopted,
+replaces them with one template, by making the hidden parameter an
+ordinary one: the method’s first parameter, with the keyword
+<code>this</code> written before its type, as in
+<code>this Self&amp;&amp; self</code> in this class:</p>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> T<span class="op">&gt;</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> holder <span class="op">{</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    T _value<span class="op">;</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Self<span class="op">&gt;</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;&amp;</span> get<span class="op">(</span><span class="kw">this</span> Self<span class="op">&amp;&amp;</span> self<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>forward<span class="op">&lt;</span>Self<span class="op">&gt;(</span>self<span class="op">).</span>_value<span class="op">;</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The <code>&amp;&amp;</code> here doesn’t mean that the object must be
+a temporary. When the type before <code>&amp;&amp;</code> is a template
+parameter that the compiler deduces, <code>Self&amp;&amp;</code> is a
+<em>forwarding reference</em>, which binds to any object, and
+<code>Self</code> records what it was: <code>holder&lt;T&gt;&amp;</code>
+when <code>get()</code> is called on a variable,
+<code>const holder&lt;T&gt;&amp;</code> on a <code>const</code> one, and
+<code>holder&lt;T&gt;</code> or <code>const holder&lt;T&gt;</code> on a
+temporary. <code>Self&amp;&amp;</code> then becomes the matching
+reference (<code>&amp;</code> and <code>&amp;&amp;</code> together make
+<code>&amp;</code>), and <code>std::forward&lt;Self&gt;()</code> passes
+the object on as it came: a variable stays a variable, and a temporary
+may be moved from.</p>
+<p>Inside, there is no <code>this</code> pointer: the method reaches its
+object through that parameter, <code>self</code>, as Python and Rust
+functions do through theirs, which the paper compares it to. The
+committee debated other spellings over the paper’s revisions before
+settling on marking the parameter with a keyword that already
+existed.</p>
+<p>The object can also be passed by value, which is what this chapter
+needs. The parameter’s type is then the class itself, with no
+<code>&amp;</code>, so the method names its own class, as this method of
+<code>holder</code> does:</p>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>    T take<span class="op">(</span><span class="kw">this</span> holder self<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>move<span class="op">(</span>self<span class="op">.</span>_value<span class="op">);</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span></code></pre></div>
+<p>Unlike <code>get()</code>, <code>take()</code> isn’t a template: it’s
+an ordinary method, whose first parameter has the type
+<code>holder</code>, which, inside the class, means
+<code>holder&lt;T&gt;</code>. <code>self</code> is a copy of the object
+that <code>take()</code> was called on, or that object moved, if it was
+a temporary, and like any parameter passed by value, it lives until the
+call ends, or, in a coroutine, until the coroutine ends, whatever
+happens to the original.</p>
+<p>Lambdas got the feature too, since a lambda’s body is a method of the
+lambda’s class. But that class, which the compiler generates, has no
+name, so a lambda can’t write <code>this holder</code>, or
+<code>this const holder&amp;</code>. It writes <code>auto</code>
+instead, which, as a parameter’s type, stands for a deduced template
+parameter, like <code>Self</code> above. So <code>this auto</code> is a
+lambda’s <code>this holder</code>: the lambda object, passed by value,
+with its captures. (And <code>this auto&amp;&amp;</code> is its
+<code>this Self&amp;&amp;</code>.) Among its uses, the paper lists
+lambdas that call themselves, through that parameter, and, in a section
+titled “For lifetime management of coroutines”, this chapter’s very
+problem. A coroutine avoids dangling references by taking its parameters
+by value, which works for every parameter “except the implicit object
+parameter, which is always a reference.” Now that one can be taken by
+value too.</p>
+</div>
+<p>Older Seastar code, written before C++23, has two workarounds that
+you should recognize. One is <code>coroutine::lambda</code>, a wrapper
+that <code>then()</code> can move without moving the lambda itself,
+which stays a temporary of the statement that awaits the result:</p>
+<div class="code-file">
+<code>examples/object-lifetime/fiasco.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The workaround in code older than C++23: coroutine::lambda calls the</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co">// lambda without moving it, and the lambda stays a temporary of the</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="co">// statement, which waits until the coroutine ends.</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> greet_later_old<span class="op">(</span><span class="bu">std::</span>string name<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">).</span>then<span class="op">(</span>coroutine<span class="op">::</span>lambda<span class="op">([</span>name<span class="op">]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;hello, </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}));</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It works only when the statement awaits the result, so that the
+temporary lives long enough. The other is to give the lambda a name, so
+that it lives in the enclosing coroutine’s frame, and pass
+<code>std::ref()</code> to it. Both still work, but
+<code>this auto</code> is simpler, and works in every case.</p>
+<h2 class="unnumbered"
+id="constructors-and-destructors-cant-wait">Constructors and destructors
+can’t wait</h2>
+<p>One more consequence of asynchronous lifetimes is visible in the
+design of Seastar’s classes.</p>
+<div class="corner">
+<p><strong>C++ corner: no coroutines among constructors and
+destructors.</strong> A constructor or a destructor can’t be a
+coroutine: C++ forbids <code>co_await</code> and <code>co_return</code>
+in them. So they can do only what they can do without waiting.</p>
+</div>
+<p>So an object whose creation needs to wait, for example to open a
+file, can’t do it in its constructor. Seastar code uses an asynchronous
+factory instead: a static method, such as
+<code>static future&lt;lw_shared_ptr&lt;T&gt;&gt; create(...)</code>,
+that waits for what it needs, and then constructs the object. And an
+object whose destruction needs to wait, to flush buffered data or to let
+operations in progress finish, has an asynchronous <code>close()</code>
+or <code>stop()</code> that its owner must call, and await, before
+destroying it. That is why the streams of <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> have a
+<code>close()</code>, and why Seastar complains when an output stream
+with unsent data is destroyed without one. <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">Chapter 12</a> lists the
+objects that need this, and the helpers that make sure it happens even
+when an exception interrupts the code.</p>
+<p>Shared ownership makes this harder, because no one owner knows that
+it’s the last: the last pointer to go away might be anywhere. But
+<code>lw_shared_ptr</code> lets a class choose what happens then: a
+specialization of <code>lw_shared_ptr_deleter&lt;T&gt;</code>, whose
+static method <code>dispose()</code> the last
+<code>lw_shared_ptr&lt;T&gt;</code> calls, instead of deleting the
+object itself. This chapter used it earlier for classes that are only
+declared, but it helps here too, because <code>dispose()</code> needn’t
+delete the object immediately. It can start closing it, in the
+background, and delete it when that’s done.</p>
+<p>This program, <code>closing.cc</code>, shows how. Its
+<code>segment</code> must be closed, like a file, before it’s deleted,
+and closing it waits. The specialization is declared before the class,
+as for a class that is only declared:</p>
+<div class="code-file">
+<code>examples/object-lifetime/closing.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> segment<span class="op">;</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="kw">namespace</span> seastar <span class="op">{</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;&gt;</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> lw_shared_ptr_deleter<span class="op">&lt;</span>segment<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">static</span> <span class="dt">void</span> dispose<span class="op">(</span>segment<span class="op">*</span> s<span class="op">);</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>dispose()</code> calls the segment’s <code>unused()</code>, and
+the last pointer to a segment goes away twice:</p>
+<div class="code-file">
+<code>examples/object-lifetime/closing.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> segment <span class="op">:</span> <span class="kw">public</span> enable_lw_shared_from_this<span class="op">&lt;</span>segment<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> _id<span class="op">;</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">bool</span> _closing <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    gate<span class="op">&amp;</span> _closing_segments<span class="op">;</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    segment<span class="op">(</span><span class="dt">int</span> id<span class="op">,</span> gate<span class="op">&amp;</span> g<span class="op">)</span> <span class="op">:</span> _id<span class="op">(</span>id<span class="op">),</span> _closing_segments<span class="op">(</span>g<span class="op">)</span> <span class="op">{}</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">~</span>segment<span class="op">()</span> <span class="op">{</span> <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;segment </span><span class="sc">{}</span><span class="st">: deleted&quot;</span><span class="op">,</span> _id<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Called by dispose(), when the last pointer goes away.</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> unused<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>_closing<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>            <span class="kw">delete</span> <span class="kw">this</span><span class="op">;</span>    <span class="co">// the second time: it&#39;s closed</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span><span class="op">;</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>        _closing <span class="op">=</span> <span class="kw">true</span><span class="op">;</span>    <span class="co">// the first time: close it, in the background</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;segment </span><span class="sc">{}</span><span class="st">: unused, closing&quot;</span><span class="op">,</span> _id<span class="op">);</span></span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> self <span class="op">=</span> shared_from_this<span class="op">();</span>     <span class="co">// the count is 1 again</span></span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>close<span class="op">().</span>finally<span class="op">([</span>self <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>self<span class="op">),</span></span>
+<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a>                               h <span class="op">=</span> _closing_segments<span class="op">.</span>hold<span class="op">()]</span> <span class="op">{});</span></span>
+<span id="cb15-20"><a href="#cb15-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-21"><a href="#cb15-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-22"><a href="#cb15-22" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
+<span id="cb15-23"><a href="#cb15-23" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> close<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-24"><a href="#cb15-24" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span>   <span class="co">// as if it closed files</span></span>
+<span id="cb15-25"><a href="#cb15-25" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;segment </span><span class="sc">{}</span><span class="st">: closed&quot;</span><span class="op">,</span> _id<span class="op">);</span></span>
+<span id="cb15-26"><a href="#cb15-26" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-27"><a href="#cb15-27" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb15-28"><a href="#cb15-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-29"><a href="#cb15-29" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> lw_shared_ptr_deleter<span class="op">&lt;</span>segment<span class="op">&gt;::</span>dispose<span class="op">(</span>segment<span class="op">*</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-30"><a href="#cb15-30" aria-hidden="true" tabindex="-1"></a>    s<span class="op">-&gt;</span>unused<span class="op">();</span></span>
+<span id="cb15-31"><a href="#cb15-31" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The first time, <code>unused()</code> starts closing the segment, and
+needs the segment to stay alive meanwhile: so it makes a new pointer to
+it with <code>shared_from_this()</code>, which brings the count back
+from zero to one, and keeps that pointer in the continuation that runs
+when the closing ends. When the continuation is destroyed, that pointer,
+now the last, goes away, <code>dispose()</code> is called a second time,
+and <code>unused()</code>, seeing <code>_closing</code>, deletes the
+segment.</p>
+<p>The closing runs in the background, after every pointer that the
+program knew about is gone, so nothing would wait for it when the
+program ends: the reactor would stop before the segment was closed, and
+the segment would be leaked. So the program uses a <code>gate</code>,
+which counts background work and lets its owner wait for all of it. <a
+href="ch-coordination.html#ch-coordination">Chapter 10</a> explains
+gates; this program needs only two of their methods: <code>hold()</code>
+returns a holder that counts as one piece of work until it’s destroyed,
+and <code>close()</code> returns a future that’s ready when no holder is
+left. Each closing segment keeps a holder in the continuation, next to
+its pointer, and the program’s end waits for the gate:</p>
+<div class="code-file">
+<code>examples/object-lifetime/closing.cc</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">**</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>    app_template app<span class="op">;</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> app<span class="op">.</span>run<span class="op">(</span>argc<span class="op">,</span> argv<span class="op">,</span> <span class="op">[]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>        gate closing_segments<span class="op">;</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">{</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> s <span class="op">=</span> make_lw_shared<span class="op">&lt;</span>segment<span class="op">&gt;(</span><span class="dv">1</span><span class="op">,</span> closing_segments<span class="op">);</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> copy <span class="op">=</span> s<span class="op">;</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;two pointers to segment 1&quot;</span><span class="op">);</span></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;no pointers left; shutting down&quot;</span><span class="op">);</span></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> closing_segments<span class="op">.</span>close<span class="op">();</span>  <span class="co">// waits for segments closing</span></span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;done&quot;</span><span class="op">);</span></span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It prints:</p>
+<pre><code>two pointers to segment 1
+segment 1: unused, closing
+no pointers left; shutting down
+segment 1: closed
+segment 1: deleted
+done</code></pre>
+<p>ScyllaDB’s sstables, the files that hold its data, are shared this
+way: their <code>dispose()</code> hands an unused sstable to the
+sstables manager, which closes its files in the background, and keeps a
+list of the sstables still closing, so that ScyllaDB’s shutdown can wait
+for them.</p>
+<h2 class="unnumbered" id="finding-lifetime-bugs">Finding lifetime
+bugs</h2>
+<p>Lifetime bugs are hard to find by testing, because reading freed
+memory usually seems to work: the memory still holds its old contents,
+until something reuses it. To see how hard such a bug is to find, and
+how to find it anyway, let’s plant one in a copy of Shoal version 4. Its
+<code>FLUSHALL ASYNC</code>, in <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>,
+moves the data out of the store into a local variable, <code>old</code>,
+and then into a coroutine that destroys it gradually in the
+background:</p>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a>store old <span class="op">=</span> <span class="bu">std::</span>exchange<span class="op">(</span>db<span class="op">,</span> store<span class="op">());</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="co">// ...</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="op">(</span><span class="dt">void</span><span class="op">)</span>destroy_gently<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>old<span class="op">));</span></span></code></pre></div>
+<p><code>destroy_gently()</code> takes its <code>store</code> by value,
+so the data lives in the coroutine’s frame until the coroutine is done
+with it. We replace that call with the one that chapter warned
+against:</p>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="op">(</span><span class="dt">void</span><span class="op">)</span>clear_gently<span class="op">(</span>old<span class="op">);</span>    <span class="co">// the planted bug</span></span></code></pre></div>
+<p><code>clear_gently()</code> takes its container by reference, and
+<code>old</code> is a local variable of <code>flushall()</code>, which
+lives in <code>flushall()</code>’s frame. So when
+<code>flushall()</code> replies and ends, <code>old</code> is destroyed,
+while <code>clear_gently()</code> is still erasing keys from it in the
+background.</p>
+<p>Now we load about 330,000 keys into the buggy Shoal, built as usual,
+and send <code>FLUSHALL ASYNC</code>. Shoal crashes immediately, with a
+segmentation fault and a backtrace of bare addresses. That’s a lucky
+outcome, because the crash points near the bug. Reading freed memory can
+just as well seem to work, as exercise 1 shows, or corrupt memory
+quietly, and crash much later, somewhere else.</p>
+<p>Then we build the same Shoal against a Seastar built in
+<code>debug</code> mode, as <a
+href="app-building-seastar.html#app-building-seastar">appendix A</a>
+shows. Shoal’s <code>CMakeLists.txt</code> doesn’t change: Seastar’s
+CMake package tells the compiler to build Shoal the way Seastar was
+built, which in <code>debug</code> mode includes
+<em>AddressSanitizer</em>, a feature of GCC and Clang that checks every
+access to memory, and remembers where each block of memory was allocated
+and freed. The same test now ends with this report (shortened here):</p>
+<pre><code>ERROR: AddressSanitizer: heap-use-after-free on address 0x7c4dd61e2e48
+READ of size 8 at 0x7c4dd61e2e48 thread T0
+    ...
+    #3 in clear_gently commands.cc:152
+    #4 in std::coroutine_handle&lt;...&gt;::resume() const
+    ...
+freed by thread T0 here:
+    #0 in free.part.0
+    #1 in seastar::internal::coroutine_allocators::operator delete(void*, unsigned long)
+    #2 in flushall commands.cc:218
+
+previously allocated by thread T0 here:
+    #0 in malloc
+    #1 in seastar::internal::coroutine_allocators::operator new(unsigned long)
+    #2 in flushall commands.cc:202</code></pre>
+<p>It names the whole story. Line 152 is the test of
+<code>clear_gently()</code>’s loop, <code>while (!c.empty())</code>,
+reading the table after the coroutine woke up. The memory was allocated
+at line 202, the start of <code>flushall()</code>, and freed at line
+218, its end, by the operator that frees coroutine frames: the table
+lived in <code>flushall()</code>’s frame, which was freed when
+<code>flushall()</code> ended. A bug that crashed with a backtrace of
+addresses in the ordinary build is explained in three lines in the
+<code>debug</code> build.</p>
+<p><code>debug</code> mode does more than AddressSanitizer. It replaces
+Seastar’s memory allocator with the system’s, so that AddressSanitizer
+sees every allocation. It checks that every <code>lw_shared_ptr</code>
+and <code>shared_ptr</code> is used only on the shard that created it.
+And it runs ready tasks in a random order, to expose code that silently
+depends on an order that Seastar doesn’t promise. It’s much slower, too:
+the buggy Shoal reports stalls of tens of milliseconds while it deletes
+the keys. So it’s for tests, not for production, and every Seastar
+project should run its tests in <code>debug</code> mode, as ScyllaDB and
+Seastar’s own continuous integration do. The chapter’s other lifetime
+bugs, the Lambda Coroutine Fiasco in <code>fiasco.cc</code> and those in
+the exercises below, are caught the same way in <code>debug</code> mode,
+at the first access to freed memory.</p>
+<h2 class="unnumbered" id="exercises-7">Exercises</h2>
+<ol type="1">
+<li><p>In <code>sharing.cc</code>, delete the first line of
+<code>session::keepalive()</code>, the one that takes a pointer from
+<code>shared_from_this()</code>. Run the program built normally: what
+does it print, and in what order? Then build it against a
+<code>debug</code>-mode Seastar, and run it again. Which line does
+AddressSanitizer point to?</p></li>
+<li><p><a
+href="ch-getting-started.html#ch-getting-started">Chapter 3</a> passes
+<code>run()</code> a lambda that isn’t a coroutine. Write a program
+whose lambda <em>is</em> a coroutine, but captures <code>app</code> by
+reference, <code>[&amp;app]</code>, which seems safe, since
+<code>app</code> lives as long as <code>main()</code>: the coroutine
+sleeps for 10 milliseconds, and then reads an option from
+<code>app.configuration()</code>. Run it built normally, and in
+<code>debug</code> mode. What happens, and why? Then add
+<code>this auto</code>, and run it again.</p></li>
+<li><p>The program that measured the table of pointer costs is
+<code>ptr-cost.cc</code>. The function that it calls,
+<code>use()</code>, is marked <code>[[gnu::noinline]]</code>, and
+contains an empty <code>asm</code> statement, which tells the compiler
+that the pointer is used by code that it can’t see. Remove both, and
+measure the four kinds of pointer again, built with GCC and with Clang.
+Which results change, and why? What do they tell you about measuring
+small costs, and about what the compiler can do with ordinary
+instructions that it can’t do with atomic ones?</p></li>
+<li><p>The table of functions earlier in this chapter doesn’t include
+<code>futurize_invoke()</code>, which calls a function and turns
+whatever it returns into a future. Find out, with a <code>debug</code>
+build, whether it keeps a lambda coroutine’s captures alive: try both
+<code>co_await futurize_invoke(make_lambda())</code>, in one statement,
+and a future kept in a variable and awaited later, where
+<code>make_lambda()</code> returns a lambda coroutine that captures a
+string. Does the result depend on the function, or on how you call
+it?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-concurrency-within-a-shard.html">Chapter 7: Concurrency within a shard</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-time.html">Chapter 9: Time</a></span>
+</nav>
+</body>
+</html>

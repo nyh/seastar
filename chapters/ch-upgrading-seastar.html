@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 33: Upgrading Seastar – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-deploying-and-tuning.html" />
+  <link rel="next" href="part-world.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-deploying-and-tuning.html" accesskey="p">Chapter 32: Deploying and tuning</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="part-world.html" accesskey="n">Part VIII: Seastar in the world</a></span>
+</nav>
+<main>
+<h1 data-number="33" id="ch-upgrading-seastar"><span
+class="header-section-number">33</span> Upgrading Seastar</h1>
+<p><a href="ch-getting-started.html#ch-getting-started">Chapter 3</a>
+suggested building an application with a specific commit of Seastar,
+recorded in a git submodule or in a fork, and moving to a newer one
+deliberately. An application lives for years, and moves to newer commits
+many times during its life. This short chapter explains what may change
+from one commit of Seastar to the next, which of those changes keep your
+code working and which may not, and how to upgrade.</p>
+<h2 class="unnumbered" id="compatibility">Compatibility</h2>
+<p>Seastar promises <em>source compatibility</em>: an application that
+compiled with an older Seastar should compile with a newer one, and work
+the same. It also keeps the <em>protocols</em> that it implements
+compatible, such as the messages of its RPC framework (<a
+href="ch-rpc.html#ch-rpc">chapter 27</a>), so that two servers, one
+built with an older Seastar and one with a newer one, can talk to each
+other. That matters for a cluster, which is upgraded one server at a
+time, and runs both versions in the meantime.</p>
+<p>What Seastar doesn’t promise is <em>link compatibility</em>. An
+application must be compiled with the same Seastar that it links with.
+After an upgrade, rebuild all of the application, and every library of
+its own that uses Seastar.</p>
+<p>The promise has three more limits. It covers only Seastar’s public
+names, and it doesn’t cover APIs that Seastar calls experimental, or
+compilers and C++ standards that Seastar no longer supports. The next
+sections explain each, and how Seastar changes its API when a change
+can’t be made compatibly.</p>
+<h2 class="unnumbered" id="public-and-internal-names">Public and
+internal names</h2>
+<p>Seastar’s headers declare many things that applications shouldn’t
+use: they are there only because Seastar’s own templates and inline
+functions need them. Those are in the namespace
+<code>seastar::internal</code>, and may change or disappear at any time.
+You will see them in the headers, and your editor will offer to complete
+them, but code that uses them may stop compiling after any upgrade.</p>
+<p>Some older names became public by accident, before the
+<code>internal</code> namespace existed. They aren’t protected either.
+Seastar documents its public API with Doxygen comments in its headers,
+so a name with no documentation deserves suspicion, though not every
+public name is documented. When in doubt, ask on Seastar’s mailing
+list.</p>
+<h2 class="unnumbered" id="deprecation">Deprecation</h2>
+<p>When an API turns out to be a mistake, Seastar doesn’t remove it
+immediately. It adds a better API, and marks the old one with C++’s
+<code>[[deprecated]]</code> attribute, with a message that says what to
+use instead. The old API keeps working for a transition period, longer
+for APIs that many applications use, and is then removed.</p>
+<p>For example, Seastar’s template for running a service on every shard,
+which <a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>
+introduced, was called <code>distributed&lt;T&gt;</code> until 2015,
+when it was renamed <code>sharded&lt;T&gt;</code>. The old name remained
+as an alias, and ten years later, in 2025, it was deprecated. A program
+that still uses it compiles, but GCC warns:</p>
+<pre><code>warning: &#39;using seastar::distributed = class seastar::sharded&lt;counter&gt;&#39; is
+deprecated: Use sharded&lt;T&gt; from sharded.hh instead [-Wdeprecated-declarations]</code></pre>
+<p>Fix such warnings soon after an upgrade, while the old API still
+exists, and you can change your code at your own pace. If your
+application is built with <code>-Werror</code>, which turns every
+warning into an error, a new deprecation stops the build. Adding
+<code>-Wno-error=deprecated-declarations</code> keeps these warnings as
+warnings, while all others remain errors.</p>
+<h2 class="unnumbered" id="api-levels">API levels</h2>
+<p>Rarely, an API must change in a way that can’t be compatible: for
+example, when a function must return a different type, or when a
+template must behave differently. Old code would break, and a
+deprecation can’t help, because the old and new API can’t both exist
+under the same name. For these changes, Seastar has <em>API
+levels</em>.</p>
+<p>Each such change increases the API level, and for a while Seastar
+keeps both versions of the API, the old one in effect when an
+application asks for the previous level. So an application can upgrade
+Seastar first, still asking for the old level, then change its code, and
+only then move to the new level. The level is chosen when Seastar is
+configured, with <code>configure.py</code>’s <code>--api-level</code>
+option, or with the CMake variable <code>Seastar_API_LEVEL</code> (<a
+href="app-building-seastar.html#app-building-seastar">appendix A</a>),
+and it applies to Seastar and to the application compiled with it, since
+Seastar’s <code>pkg-config</code> file and CMake package pass it on.
+When the transition period ends, the old API is removed, and the new
+level becomes mandatory.</p>
+<p>There have been ten levels so far. Some of the changes they made:</p>
+<table>
+<colgroup>
+<col style="width: 38%" />
+<col style="width: 38%" />
+<col style="width: 23%" />
+</colgroup>
+<thead>
+<tr>
+<th style="text-align: center;">Level</th>
+<th style="text-align: center;">Year</th>
+<th>The change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">6</td>
+<td style="text-align: center;">2020</td>
+<td>A future holds one value, where before it could hold several</td>
+</tr>
+<tr>
+<td style="text-align: center;">7</td>
+<td style="text-align: center;">2023</td>
+<td>CPU scheduling groups and I/O priority classes become one (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>)</td>
+</tr>
+<tr>
+<td style="text-align: center;">9</td>
+<td style="text-align: center;">2025</td>
+<td>A new interface for implementing data sinks, the destinations of
+output streams</td>
+</tr>
+<tr>
+<td style="text-align: center;">10</td>
+<td style="text-align: center;">2026</td>
+<td><code>co_return</code> and <code>set_value()</code> convert their
+argument to the result type more like a <code>return</code> statement
+does</td>
+</tr>
+</tbody>
+</table>
+<p>At the time of writing, level 10 is the latest, and both
+<code>configure.py</code> and CMake, configured directly (<a
+href="app-building-seastar.html#app-building-seastar">appendix A</a>),
+ask for it by default. Level 7 became mandatory in 2024, so an
+application can still ask for levels 7 to 9. This book uses level 10
+throughout.</p>
+<p>Level 10 shows how a level is used. Before it, a coroutine that
+returns <code>future&lt;int&gt;</code> could <code>co_return</code> a
+<code>future&lt;int&gt;</code>, and its own future would then get that
+future’s result. This turned out to be dangerous, and was deprecated,
+with a message suggesting <code>co_return co_await f()</code> instead.
+Level 10 removed it: with level 10, <code>co_return f()</code> doesn’t
+compile at all. An application that still had such code could stay at
+level 9 while it fixed it, guided by the deprecation warnings.</p>
+<h2 class="unnumbered" id="experimental-apis">Experimental APIs</h2>
+<p>A few newer APIs are in namespaces called <code>experimental</code>.
+At the time of writing, they are:</p>
+<ul>
+<li>WebSocket support, in
+<code>seastar::experimental::websocket</code>.</li>
+<li><code>fsnotifier</code>, which reports changes to files, in
+<code>seastar::experimental</code>.</li>
+<li>The coroutine generator, in
+<code>seastar::coroutine::experimental</code>, and
+<code>file::experimental_list_directory()</code>, which uses it.</li>
+</ul>
+<p>These APIs are still being designed, and may change incompatibly,
+without deprecation or an API level.</p>
+<p>When an experimental API settles, it moves out of the
+<code>experimental</code> namespace. Its old name may remain for a
+while, as a deprecated alias, as it did in 2026 for
+<code>spawn_process()</code>, which runs other programs; or it may just
+disappear, as it did earlier the same year, when the HTTP client left
+<code>http::experimental</code> after three years there, and code that
+used the old name stopped compiling. Use experimental APIs when you need
+them, but expect to change your code when you upgrade.</p>
+<h2 class="unnumbered" id="compilers-and-standards">Compilers and
+standards</h2>
+<p>Seastar supports the last two C++ standards, today C++23 and C++26,
+and the two newest major versions of GCC and of Clang. When a new
+standard or compiler is released, Seastar drops support for the oldest.
+So upgrading Seastar may also require upgrading your compiler, and an
+application that must keep building with an older compiler can’t keep
+upgrading Seastar.</p>
+<h2 class="unnumbered" id="upgrading-step-by-step">Upgrading, step by
+step</h2>
+<p>Putting this together, an upgrade goes like this:</p>
+<ol type="1">
+<li><strong>See what changed.</strong> <code>git log OLD..NEW</code> in
+Seastar’s repository lists the commits between the two versions;
+<code>git log OLD..NEW -- include/</code> only those that changed the
+public headers. Look for deprecations
+(<code>git log -S'[[deprecated' OLD..NEW</code>), for changes of the API
+level, and for changes to experimental APIs that you use.</li>
+<li><strong>Update and rebuild.</strong> Move the submodule, or your
+fork, to the new commit, rebuild Seastar, and rebuild all of your
+application.</li>
+<li><strong>Fix what broke,</strong> which should be only uses of
+internal names, accidentally public names, and experimental APIs. Then
+fix the deprecation warnings.</li>
+<li><strong>Test,</strong> including in debug mode, which catches more
+mistakes (<a href="ch-testing.html#ch-testing">chapter 29</a>). A new
+Seastar may also behave differently where your code depended on
+something that Seastar never promised, such as the order in which tasks
+run.</li>
+<li><strong>Move to a new API level,</strong> if there is one, when your
+code is ready for it: before the old level is removed.</li>
+</ol>
+<p>Upgrading often, in small steps, is easier than upgrading rarely, in
+big ones: each step brings fewer changes, and deprecated APIs are still
+there when you meet their warnings.</p>
+<h2 class="unnumbered" id="exercises-32">Exercises</h2>
+<ol type="1">
+<li><p>Look at the commits in Seastar’s main branch in the last three
+months (<code>git log --since='3 months ago'</code>). How many are
+there, and how many different people made them? Find the commits that
+added a <code>[[deprecated]]</code> attribute
+(<code>git log -S'[[deprecated'</code> finds the commits that added or
+removed the text), and read the message that each attribute gives. What
+does it tell users to do?</p></li>
+<li><p>Find the places in Seastar’s headers that depend on the API level
+(<code>grep -rn SEASTAR_API_LEVEL include/seastar</code>). Pick one that
+compares it with 10, and find out what the older levels do differently.
+Then check the change against the table of API levels in Seastar’s
+<code>doc/compatibility.md</code>.</p></li>
+<li><p>Write a coroutine that returns <code>future&lt;int&gt;</code> and
+does <code>co_return f();</code>, where <code>f()</code> returns a
+<code>future&lt;int&gt;</code>. Compile it against Seastar at level 10,
+and read the error. Then compile it again, adding
+<code>-DSEASTAR_API_LEVEL=9</code> after <code>pkg-config</code>’s
+flags, which is enough to see what the headers would do at level 9 (but
+not to link the program: the library itself was built at level 10). What
+does the compiler say now?</p></li>
+<li><p>List all of Seastar’s experimental APIs, by searching its headers
+for <code>experimental</code>. Do you find any that this chapter
+missed?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-deploying-and-tuning.html">Chapter 32: Deploying and tuning</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="part-world.html">Part VIII: Seastar in the world</a></span>
+</nav>
+</body>
+</html>

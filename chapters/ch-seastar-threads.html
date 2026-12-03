@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 24: Seastar threads – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-continuations.html" />
+  <link rel="next" href="ch-how-coroutines-work.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-continuations.html" accesskey="p">Chapter 23: Continuations</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-how-coroutines-work.html" accesskey="n">Chapter 25: How coroutines work</a></span>
+</nav>
+<main>
+<h1 data-number="24" id="ch-seastar-threads"><span
+class="header-section-number">24</span> Seastar threads</h1>
+<p>Seastar has a third way to write code that waits, besides coroutines
+and the continuations of <a
+href="ch-continuations.html#ch-continuations">chapter 23</a>: the
+<em>Seastar thread</em>, or <code>seastar::thread</code>. Despite its
+name, a Seastar thread isn’t an operating-system thread, like those of
+<a href="ch-outside-world.html#ch-outside-world">chapter 21</a>. It
+never runs in parallel with the rest of its shard. It runs on the shard,
+in the shard’s own operating-system thread, as one more fiber (<a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>),
+and like every fiber, it runs only when the reactor gives it the shard,
+and gives the shard back when it waits. What a Seastar thread has that a
+coroutine doesn’t is a stack of its own. In it, waiting for a future is
+an ordinary function call, so the code that waits needn’t be
+asynchronous: it can be an ordinary function, called by other ordinary
+functions.</p>
+<p>Avi Kivity added threads to Seastar in May 2015, between
+continuations and coroutines, as “a blockable thread of execution”.
+Coroutines have since replaced them in most code, but they’re still the
+right tool for a few kinds of code, which this chapter shows: code that
+runs once, such as a server’s startup and shutdown, tests, and existing
+synchronous code, such as a parser, that runs too long and must yield,
+but can’t be rewritten to use futures throughout. In this chapter,
+“thread” alone always means a Seastar thread.</p>
+<h2 class="unnumbered" id="waiting-in-an-ordinary-function">Waiting in
+an ordinary function</h2>
+<p><code>async()</code>, from
+<code>&lt;seastar/core/thread.hh&gt;</code>, runs a function in a new
+<em>Seastar thread</em>, and returns a future of its result. The thread
+is an object of the class <code>seastar::thread</code>, from the same
+header, which a program can also create itself, and wait for with its
+<code>join()</code> method, but <code>async()</code> is simpler: it
+creates the thread, keeps it alive until the function returns, and gives
+back the function’s result. In a Seastar thread, a future’s
+<code>get()</code> method can wait: if the future isn’t available yet,
+<code>get()</code> suspends the thread, lets the shard run other tasks,
+and returns when the future is resolved, as <code>co_await</code> does
+in a coroutine. So the function that waits needn’t be asynchronous:</p>
+<div class="code-file">
+<code>examples/seastar-threads/basics.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Waits for a future by calling get(): only in a Seastar thread.</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> slow_answer<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    sleep<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">).</span>get<span class="op">();</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">42</span><span class="op">;</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> answer_in_thread<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> async<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> answer <span class="op">=</span> slow_answer<span class="op">();</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>        <span class="kw">using</span> ms <span class="op">=</span> <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> <span class="bu">std::</span>milli<span class="op">&gt;;</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;the answer, </span><span class="sc">{}</span><span class="st">, took </span><span class="sc">{:.0f}</span><span class="st"> ms&quot;</span><span class="op">,</span> answer<span class="op">,</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>                     ms<span class="op">(</span>clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">).</span>count<span class="op">());</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> answer<span class="op">;</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This prints <code>the answer, 42, took 100 ms</code>.
+<code>slow_answer()</code> is an ordinary function, which returns an
+<code>int</code>, not a future, and waits inside. It works because a
+Seastar thread has a stack of its own. When <code>get()</code> must
+wait, the thread saves where it is, on its stack, and switches back to
+the reactor’s stack, which goes on running other tasks; when the future
+is resolved, a task switches back to the thread’s stack, and
+<code>get()</code> returns. A coroutine can’t do this: it has no stack
+of its own, only a frame, so every function between it and the wait must
+be a coroutine too. A thread is a fiber with a stack (<a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>),
+and while it runs, it’s a task like any other, of the scheduling group
+in which it was created. Outside a Seastar thread, <code>get()</code>
+can’t wait, as <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+showed.</p>
+<p><code>async()</code> can also take, before the function, a
+<code>thread_attributes</code>, a struct with two fields:
+<code>sched_group</code>, a scheduling group for the thread to run in
+instead, and <code>stack_size</code>, the size of its stack, which the
+next section discusses:</p>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>thread_attributes attr<span class="op">;</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>attr<span class="op">.</span>sched_group <span class="op">=</span> maintenance<span class="op">;</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>attr<span class="op">.</span>stack_size <span class="op">=</span> <span class="dv">32</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">;</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> async<span class="op">(</span>attr<span class="op">,</span> <span class="op">[]</span> <span class="op">{</span> <span class="op">...</span> <span class="op">});</span></span></code></pre></div>
+<p>ScyllaDB starts its CQL server this way, in a thread that runs in the
+server’s scheduling group, so that the tasks that the server starts run
+in that group too.</p>
+<h2 class="unnumbered" id="what-a-thread-costs">What a thread costs</h2>
+<p>A thread’s stack is the price. It’s 128 KB by default, which
+<code>stack_size</code> can change, allocated from the shard’s memory,
+like any other allocation: a large allocation, in <a
+href="ch-memory.html#ch-memory">chapter 20</a>’s terms, so 100,000
+threads that exist at the same time would need 12.8 GB. And it’s fixed:
+a thread whose calls go deeper overflows it. Seastar’s debug, sanitize
+and dev builds put a guard page at the end of each stack, so that an
+overflow crashes immediately, but release builds don’t, and there an
+overflow writes over whatever lies next to the stack in the shard’s
+memory. This program measures what a thread costs, against a coroutine,
+each starting, yielding once, and ending:</p>
+<div class="code-file">
+<code>examples/seastar-threads/basics.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Starts n threads, or n coroutines, that each yield once, and waits for</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="co">// them all; returns how long each took, in nanoseconds.</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> each_thread<span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>future<span class="op">&lt;&gt;&gt;</span> all<span class="op">;</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>        all<span class="op">.</span>push_back<span class="op">(</span>async<span class="op">([]</span> <span class="op">{</span> thread<span class="op">::</span>yield<span class="op">();</span> <span class="op">}));</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> f <span class="op">:</span> all<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f<span class="op">);</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> <span class="bu">std::</span>nano<span class="op">&gt;(</span>clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">)</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>              <span class="op">.</span>count<span class="op">()</span> <span class="op">/</span> n<span class="op">;</span></span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> each_coroutine<span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>future<span class="op">&lt;&gt;&gt;</span> all<span class="op">;</span></span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a>        all<span class="op">.</span>push_back<span class="op">([]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span> <span class="cf">co_await</span> yield<span class="op">();</span> <span class="op">}());</span></span>
+<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> f <span class="op">:</span> all<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f<span class="op">);</span></span>
+<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> <span class="bu">std::</span>nano<span class="op">&gt;(</span>clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">)</span></span>
+<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a>              <span class="op">.</span>count<span class="op">()</span> <span class="op">/</span> n<span class="op">;</span></span>
+<span id="cb3-27"><a href="#cb3-27" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>examples/seastar-threads/basics.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> round <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> round <span class="op">&lt;=</span> <span class="dv">3</span><span class="op">;</span> round<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> t <span class="op">=</span> <span class="cf">co_await</span> each_thread<span class="op">(</span><span class="dv">1&#39;000</span><span class="op">);</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> c <span class="op">=</span> <span class="cf">co_await</span> each_coroutine<span class="op">(</span><span class="dv">1&#39;000</span><span class="op">);</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;round </span><span class="sc">{}</span><span class="st">: a thread </span><span class="sc">{:.0f}</span><span class="st"> ns, a coroutine </span><span class="sc">{:.0f}</span><span class="st"> ns&quot;</span><span class="op">,</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>                 round<span class="op">,</span> t<span class="op">,</span> c<span class="op">);</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The best of five runs, on one shard:</p>
+<pre><code>round 1: a thread 7032 ns, a coroutine 44 ns
+round 2: a thread 600 ns, a coroutine 34 ns
+round 3: a thread 628 ns, a coroutine 36 ns</code></pre>
+<p>The first thousand threads cost 7 microseconds each, most of it in
+the first touch of their fresh stacks, 128 MB of them: with that memory
+touched beforehand, they cost as little as the later ones. Those, whose
+stacks reuse the memory, cost about 0.6 microseconds, still 17 times as
+much as a coroutine.</p>
+<h2 class="unnumbered" id="where-threads-fit">Where threads fit</h2>
+<p>So threads aren’t for code that runs for every request: coroutines
+replaced them there, and ScyllaDB, for example, calls
+<code>async()</code> in only about a hundred places outside its tests.
+But three kinds of code still use them. One is code that runs once,
+where convenience matters more than a microsecond, such as a server’s
+startup and shutdown: ScyllaDB’s <code>main()</code> runs in a Seastar
+thread. Another is tests: ScyllaDB has 1,163 test cases that run in
+Seastar threads, against 2,003 that are coroutines, and Redpanda has
+906. The third is existing synchronous code that runs too long, at the
+end of this chapter.</p>
+<h2 class="unnumbered" id="waiting-in-a-destructor">Waiting in a
+destructor</h2>
+<p>A Seastar thread can also wait in a destructor, which a coroutine
+can’t, since a destructor can’t be a coroutine. That’s what
+<code>deferred_stop</code>, from
+<code>&lt;seastar/util/closeable.hh&gt;</code>, and
+<code>deferred_close</code> are for, as <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a> promised:
+an object whose destructor calls <code>stop()</code>, or
+<code>close()</code>, on the object that it was given, and waits for the
+returned future with <code>get()</code>. So services stop in the reverse
+order of starting, whichever way the function ends:</p>
+<div class="code-file">
+<code>examples/seastar-threads/deferred.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> run<span class="op">(</span><span class="dt">bool</span> fail<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    service database<span class="op">(</span><span class="st">&quot;database&quot;</span><span class="op">);</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> stop_database <span class="op">=</span> deferred_stop<span class="op">(</span>database<span class="op">);</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    service server<span class="op">(</span><span class="st">&quot;server&quot;</span><span class="op">);</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> stop_server <span class="op">=</span> deferred_stop<span class="op">(</span>server<span class="op">);</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>fail<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">throw</span> <span class="bu">std::</span>runtime_error<span class="op">(</span><span class="st">&quot;something failed&quot;</span><span class="op">);</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    sleep<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">).</span>get<span class="op">();</span>         <span class="co">// serve, until it&#39;s time to stop</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Run once normally, and once with <code>fail</code>, in a Seastar
+thread, it prints:</p>
+<pre><code>database started
+server started
+server stopped
+database stopped
+database started
+server started
+server stopped
+database stopped
+run: something failed</code></pre>
+<p>The object’s <code>stop()</code> must be <code>noexcept</code>: it’s
+called from a destructor, which mustn’t throw. ScyllaDB’s
+<code>main()</code> stops its services this way, with a function of its
+own, 113 times.</p>
+<h2 class="unnumbered" id="long-synchronous-code">Long synchronous
+code</h2>
+<p>Some code is neither asynchronous nor quick: a parser, a compressor,
+a library that walks a large structure. On a shard, it stalls everything
+else for as long as it runs. In a Seastar thread, it can call
+<code>thread::maybe_yield()</code> every so often, which yields if the
+task quota is used up, as <code>coroutine::maybe_yield()</code> does in
+a coroutine (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>):</p>
+<div class="code-file">
+<code>examples/seastar-threads/long-work.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Ordinary synchronous code: counts the primes below n, the slow way. With</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co">// yield, it gives other tasks a chance every so often, which only code in</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">// a Seastar thread can do.</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> count_primes<span class="op">(</span><span class="dt">int</span> n<span class="op">,</span> <span class="dt">bool</span> yield<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> count <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">2</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>        <span class="dt">bool</span> prime <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> d <span class="op">=</span> <span class="dv">2</span><span class="op">;</span> d <span class="op">*</span> d <span class="op">&lt;=</span> i<span class="op">;</span> d<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>i <span class="op">%</span> d <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>                prime <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>                <span class="cf">break</span><span class="op">;</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>        count <span class="op">+=</span> prime<span class="op">;</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>yield<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>            thread<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> count<span class="op">;</span></span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program runs it in a Seastar thread, once without yielding and
+once with, while a timer that should fire every millisecond notes how
+late it came:</p>
+<pre><code>not yielding: 348513 primes in 880 ms; the heartbeat was up to 878.8 ms late
+yielding: 348513 primes in 883 ms; the heartbeat was up to 0.0 ms late</code></pre>
+<p>The computation took as long either way, but yielding left the shard
+free for others. Note what made this possible:
+<code>count_primes()</code> calls <code>maybe_yield()</code> from deep
+inside its loops, which no coroutine could do without every function
+around the loop being a coroutine too. ScyllaDB’s Alternator parses
+large JSON requests this way: it runs the RapidJSON parser in a Seastar
+thread, with a handler that may yield at the start of each object and
+array, so a request of many megabytes doesn’t stall its shard.</p>
+<h2 class="unnumbered" id="exercises-23">Exercises</h2>
+<ol type="1">
+<li><p>Rewrite <code>run()</code> in <code>deferred.cc</code> as a
+coroutine. Why can’t it use <code>deferred_stop</code>? Make it stop its
+services in the reverse order, whichever way it ends, without a Seastar
+thread.</p></li>
+<li><p>Rewrite <code>count_primes()</code> from
+<code>long-work.cc</code> as a coroutine that yields with
+<code>coroutine::maybe_yield()</code>, and run it as the chapter did.
+Then move the test of whether one number is prime into a function of its
+own, which yields with <code>maybe_yield()</code> before it returns.
+What must the function become, and what does that cost?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-continuations.html">Chapter 23: Continuations</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-how-coroutines-work.html">Chapter 25: How coroutines work</a></span>
+</nav>
+</body>
+</html>

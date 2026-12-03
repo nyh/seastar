@@ -1,0 +1,1396 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 20: Memory – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-scheduling-groups.html" />
+  <link rel="next" href="ch-outside-world.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-scheduling-groups.html" accesskey="p">Chapter 19: Scheduling groups</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-outside-world.html" accesskey="n">Chapter 21: Blocking code and the outside world</a></span>
+</nav>
+<main>
+<h1 data-number="20" id="ch-memory"><span
+class="header-section-number">20</span> Memory</h1>
+<p>A Seastar program allocates memory all the time: a coroutine’s frame,
+a continuation, a string, a buffer. Earlier chapters said that this is
+cheap, because each shard has an allocator of its own, and <a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a> gave the
+rules that follow from that: a shard’s memory is its own, an object
+should be freed on the shard that allocated it, and memory that is free
+on one shard doesn’t help another. This chapter looks inside the
+allocator: how it divides the memory, how it serves small and large
+allocations, and what that means for a program’s design, such as why a
+shard with a gigabyte free can’t allocate 900 megabytes, and why a
+Seastar server must not count on surviving <code>std::bad_alloc</code>.
+Then come the tools: measuring a shard’s memory, finding out where it
+went, and giving it back when the allocator runs low.</p>
+<p>Shoal’s version 12 applies the lessons to its own data. It replaces
+<code>std::unordered_map</code> with a table that never makes a large
+allocation or stalls the shard as it grows, and that is laid out for the
+processor’s caches, which makes Shoal more than twice as fast with ten
+million keys, and faster than Valkey. And it adds Redis’s
+<code>--maxmemory</code>, which evicts keys to keep the data within a
+limit.</p>
+<h2 class="unnumbered" id="a-shards-memory">A shard’s memory</h2>
+<p>When a Seastar program starts, it takes the memory that
+<code>-m</code> (in full, <code>--memory</code>) gives it, or by
+default, all of the machine’s memory except a reserve for the operating
+system and other programs, of 1.5 GB or 7% of the memory, whichever is
+larger, which <code>--reserve-memory</code> changes. It divides this
+memory equally among the shards, rounding each shard’s part down to a
+multiple of 2 MB, and gives each shard a range of addresses of its own.
+On a machine with several NUMA nodes, groups of cores that each have
+memory of their own, which they reach faster than the others’, Seastar
+places each shard’s memory on its core’s node. It asks the kernel to
+back the memory with huge pages, of 2 MB rather than 4 KB, so that the
+processor needs fewer entries in its TLB, the cache of address
+translations, to cover it. And it never gives memory back to the
+operating system: memory that a shard frees stays in that shard, for its
+next allocation. So a Seastar process grows to its peak and stays there,
+which is right for a server that has the machine to itself, and is why
+<code>-m</code> matters on a machine that it shares.</p>
+<p>For the whole program, Seastar replaces the C library’s allocation
+functions, <code>malloc()</code>, <code>free()</code>,
+<code>calloc()</code>, <code>realloc()</code>,
+<code>aligned_alloc()</code>, <code>posix_memalign()</code>,
+<code>memalign()</code>, <code>cfree()</code>,
+<code>malloc_usable_size()</code> and <code>malloc_trim()</code>, and
+every form of <code>operator new</code> and
+<code>operator delete</code>, so everything that a shard allocates comes
+from its own memory: Seastar’s objects and the program’s,
+<code>std::vector</code> and <code>std::string</code>, and the memory of
+third-party libraries too. Threads that aren’t Seastar’s, such as a
+<code>std::thread</code> that the program starts or the threads of <a
+href="ch-outside-world.html#ch-outside-world">chapter 21</a>, get the C
+library’s <code>malloc()</code> instead, and so does code that runs
+before Seastar starts, such as the constructors of global objects. But
+any thread can free memory of either kind, because the program’s
+<code>free()</code> is always Seastar’s, even in those threads. It
+recognizes a shard’s memory by its address, and gives it back to that
+shard, as we’ll see below. Any other memory it passes to the C library’s
+<code>free()</code>, which never sees a shard’s memory.</p>
+<p>As <a href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>
+showed, <code>memory::stats()</code> describes the calling shard’s
+memory. This function prints two of its numbers:</p>
+<div class="code-file">
+<code>examples/memory/allocations.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> show<span class="op">(</span><span class="bu">std::</span>string_view when<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> s <span class="op">=</span> memory<span class="op">::</span>stats<span class="op">();</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: </span><span class="sc">{}</span><span class="st"> MB in all, </span><span class="sc">{}</span><span class="st"> MB free&quot;</span><span class="op">,</span> when<span class="op">,</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>                 s<span class="op">.</span>total_memory<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">20</span><span class="op">,</span> s<span class="op">.</span>free_memory<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">20</span><span class="op">);</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Run on one shard with a gigabyte, <code>-c1 -m1G</code>, it
+prints:</p>
+<pre><code>at the start: 1024 MB in all, 1004 MB free</code></pre>
+<p>The 20 MB that are already taken are mostly the allocator’s own: it
+keeps 32 bytes about each 4 KB page of the shard, which page is free,
+and what each page holds.</p>
+<h2 class="unnumbered" id="small-allocations">Small allocations</h2>
+<p>An allocation of up to 16 KB is <em>small</em>. Each shard has a pool
+for each of 42 sizes, and an allocation takes an object from the pool of
+the smallest size that fits. The sizes start at 8 bytes, and each
+doubling has four: 1.25, 1.5, 1.75 and 2 times a power of two. But above
+16 bytes, each size is rounded up to a multiple of 16, because compilers
+assume that <code>malloc()</code> aligns such memory to 16 bytes,
+<code>alignof(std::max_align_t)</code>. So the sizes are 8, 10, 12, 14,
+16, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, and so on up
+to 16,384. Above 64 bytes, an allocation wastes less than a quarter of
+what it asked for. Below that, it can waste more: 17 bytes take an
+object of 32.</p>
+<p>A pool keeps its free objects in a list, linked through the objects
+themselves: allocating takes the first, and freeing puts one back, in a
+few instructions, with no lock and no atomic operation, since no other
+thread allocates from this shard’s pools. An object has no header: the
+allocator finds an object’s pool from its address, through its table of
+pages, so an object of 64 bytes takes exactly 64 bytes. A pool gets its
+objects by taking a run of pages from the allocator of large
+allocations, below, and cutting it into objects, and returns the run
+only when every object in it is free.</p>
+<p>This is why <a href="ch-coroutines.html#ch-coroutines">chapter 4</a>
+could call a coroutine’s frame cheap: allocating it, and freeing it when
+the coroutine ends, are a few instructions each.</p>
+<h2 class="unnumbered" id="large-allocations">Large allocations</h2>
+<p>An allocation of more than 16 KB takes whole pages, from a <em>buddy
+allocator</em>: the free pages are kept in blocks whose sizes are powers
+of two, each aligned to its own size. An allocation is rounded up to the
+next power of two, and takes a free block of that size, splitting a
+larger one in halves, and the halves in halves, if it must. When a block
+is freed, the allocator looks at its <em>buddy</em>, the other half of
+the block that it was split from, whose address it computes from the
+freed block’s own, and if the buddy is free too, merges the two, and
+then the merged block with its own buddy, and so on. Splitting and
+merging take a few steps each, which is why Seastar’s allocator works
+this way. The cost is the rounding:</p>
+<div class="code-file">
+<code>examples/memory/allocations.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A large allocation takes a power of two of pages.</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> before <span class="op">=</span> memory<span class="op">::</span>stats<span class="op">().</span>free_memory<span class="op">();</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unique_ptr<span class="op">&lt;</span><span class="dt">char</span><span class="op">[]&gt;</span> p<span class="op">(</span><span class="kw">new</span> <span class="dt">char</span><span class="op">[</span><span class="dv">600</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">]);</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    escape<span class="op">(</span>p<span class="op">.</span>get<span class="op">());</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> taken <span class="op">=</span> before <span class="op">-</span> memory<span class="op">::</span>stats<span class="op">().</span>free_memory<span class="op">();</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;600 KB took </span><span class="sc">{}</span><span class="st"> KB&quot;</span><span class="op">,</span> taken <span class="op">&gt;&gt;</span> <span class="dv">10</span><span class="op">);</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This prints <code>600 KB took 1024 KB</code>. (<code>escape()</code>,
+not shown, keeps the compiler from removing an allocation that nothing
+reads.) An allocation of 600 KB took a block of a megabyte, and wasted
+40% of it.</p>
+<p>A large allocation also needs its whole block in one piece, however
+much memory is free in all:</p>
+<div class="code-file">
+<code>examples/memory/allocations.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">// An allocation must fit in one free block, however much memory</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="co">// is free in all.</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> mb <span class="op">:</span> <span class="op">{</span><span class="dv">900</span><span class="op">,</span> <span class="dv">600</span><span class="op">,</span> <span class="dv">500</span><span class="op">})</span> <span class="op">{</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>unique_ptr<span class="op">&lt;</span><span class="dt">char</span><span class="op">[]&gt;</span> p<span class="op">(</span><span class="kw">new</span> <span class="dt">char</span><span class="op">[</span>mb <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">]);</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        escape<span class="op">(</span>p<span class="op">.</span>get<span class="op">());</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> MB: allocated&quot;</span><span class="op">,</span> mb<span class="op">);</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span><span class="bu">std::</span>bad_alloc<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> MB: std::bad_alloc&quot;</span><span class="op">,</span> mb<span class="op">);</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>On a shard of a gigabyte, with 1,004 MB free, this prints:</p>
+<pre><code>900 MB: std::bad_alloc
+600 MB: std::bad_alloc
+500 MB: allocated</code></pre>
+<p>Both 900 MB and 600 MB are rounded up to a block of 1 GB, the whole
+shard, whose first pages hold the allocator’s own table. The shard’s top
+half is free, as one block of 512 MB, so 500 MB fits. On a shard of a
+gigabyte, no allocation can be larger than 512 MB, which is the result
+that exercise 4 of <a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a> found
+surprising. And it gets worse as the shard is used. After a while, its
+free memory is scattered, in blocks between allocated ones, and the
+largest free block may be much smaller than the free memory. The
+allocator can’t move allocated blocks to make room, since the program
+holds pointers to them, so a large allocation can fail on a shard that
+has plenty of memory free. This is <em>fragmentation</em>.</p>
+<p>ScyllaDB fights fragmentation in its cache with an allocator of its
+own, built on top of Seastar’s: the <em>log-structured allocator</em>,
+or LSA. LSA can move the cache’s objects: it moves an object with its
+move constructor, which also updates the pointer that refers to it, and
+code that holds other pointers into the cache must lock LSA against
+moving objects while it uses them. So LSA packs the objects into fewer
+pages, and gives the pages it emptied back to Seastar. We’ll come back
+to it with reclaimers, below. But this only works for memory managed by
+LSA.</p>
+<p>So a server that runs for months should avoid large contiguous
+allocations: a <code>std::vector</code> that grows to megabytes, a large
+string, or the bucket array of a hash table, which is about 8 MB for a
+million keys in <code>std::unordered_map</code>. It should use
+structures made of many small pieces instead. <code>chunked_fifo</code>,
+from <code>&lt;seastar/core/chunked_fifo.hh&gt;</code>, is a queue made
+of chunks of 128 elements each, so it never makes a large allocation,
+however long it gets; <code>circular_buffer</code>, which Seastar uses
+for many of its own queues, is one array that doubles as it grows, as a
+<code>std::vector</code> does, so it suits only queues that stay short.
+ScyllaDB has a <code>chunked_vector</code> and fragmented buffers for
+the same reason, and Redpanda has its <code>iobuf</code>, a buffer made
+of fragments. Shoal’s version 12, below, does the same for its keys.</p>
+<p>To find a program’s large allocations, Seastar can log a warning,
+with a backtrace, for each allocation larger than a threshold:</p>
+<div class="code-file">
+<code>examples/memory/allocations.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Log a warning, with a backtrace, for every allocation over</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 128 KB; this vector of a megabyte gets one.</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>memory<span class="op">::</span>set_large_allocation_warning_threshold<span class="op">(</span><span class="dv">128</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">);</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> big<span class="op">(</span><span class="dv">1</span> <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">);</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>escape<span class="op">(</span>big<span class="op">.</span>data<span class="op">());</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>memory<span class="op">::</span>set_large_allocation_warning_threshold<span class="op">(</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;::</span>max<span class="op">());</span></span></code></pre></div>
+<p>which logs:</p>
+<pre><code>WARN  [shard 0:main] seastar_memory - oversized allocation: 1048576 bytes.
+This is non-fatal, but could lead to latency and/or fragmentation issues.
+Please report: at 0x585b28 0x5863e6 ...</code></pre>
+<p>The warning is off by default. A shard turns it on for itself only,
+by calling
+<code>memory::set_large_allocation_warning_threshold()</code>, from
+<code>&lt;seastar/core/memory.hh&gt;</code>, so a program that wants it
+on every shard must call it on every shard.
+<code>memory::scoped_large_allocation_warning_threshold</code> changes
+the threshold until it’s destroyed, for code that is allowed larger
+allocations. After each warning, the threshold rises for a while, so
+that a program that makes many large allocations doesn’t flood its log.
+ScyllaDB, by default, warns about every allocation over 128 KB.</p>
+<h2 class="unnumbered" id="freeing-on-another-shard">Freeing on another
+shard</h2>
+<p>As <a href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>
+said, an object should be destroyed on the shard that created it, with
+<code>foreign_ptr</code> carrying it home. But memory that another shard
+frees, such as the characters of a string that a reply carried from
+shard to shard, must still go back to the shard it came from, and it
+does. An object’s address tells which shard owns it, and the shard that
+frees it puts it in a list that belongs to the owner, with one atomic
+compare-and-swap. The owner’s reactor takes the whole list, in each pass
+of its loop, and frees the objects for real. This program measures what
+a free costs, when the owner frees its own objects, and when other
+shards free them, one at a time and several simultaneously:</p>
+<div class="code-file">
+<code>examples/memory/cross-free.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> objects <span class="op">=</span> allocate<span class="op">();</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;freed by shard 0, their owner: </span><span class="sc">{:.1f}</span><span class="st"> ns each&quot;</span><span class="op">,</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>             free_all<span class="op">(</span>objects<span class="op">));</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co">// Shards 1 to n free a million of shard 0&#39;s objects each, simultaneously.</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">unsigned</span> n <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> n <span class="op">&lt;</span> this_smp_shard_count<span class="op">();</span> n<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">char</span><span class="op">*&gt;&gt;</span> batches<span class="op">(</span>n <span class="op">+</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span>shard_id s <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> s <span class="op">&lt;=</span> n<span class="op">;</span> s<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>        batches<span class="op">[</span>s<span class="op">]</span> <span class="op">=</span> allocate<span class="op">();</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> ns<span class="op">(</span>n <span class="op">+</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> smp<span class="op">::</span>invoke_on_others<span class="op">([&amp;]</span> <span class="op">{</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> s <span class="op">=</span> this_shard_id<span class="op">();</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>s <span class="op">&lt;=</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>            ns<span class="op">[</span>s<span class="op">]</span> <span class="op">=</span> free_all<span class="op">(</span>batches<span class="op">[</span>s<span class="op">]);</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;freed by </span><span class="sc">{}</span><span class="st"> other shard</span><span class="sc">{}</span><span class="st"> simultaneously: </span><span class="sc">{:.1f}</span><span class="st"> ns each&quot;</span><span class="op">,</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>                 n<span class="op">,</span> n <span class="op">&gt;</span> <span class="dv">1</span> <span class="op">?</span> <span class="st">&quot;s&quot;</span> <span class="op">:</span> <span class="st">&quot;&quot;</span><span class="op">,</span> ns<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>With four shards, on the laptop, in the best of three runs:</p>
+<table>
+<thead>
+<tr>
+<th>Who frees shard 0’s objects</th>
+<th>Time for each free</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Shard 0, their owner</td>
+<td>11.5 ns</td>
+</tr>
+<tr>
+<td>One other shard</td>
+<td>9.5 ns</td>
+</tr>
+<tr>
+<td>Two other shards simultaneously</td>
+<td>73 ns</td>
+</tr>
+<tr>
+<td>Three other shards simultaneously</td>
+<td>102 ns</td>
+</tr>
+</tbody>
+</table>
+<p>A free by one other shard is no slower than the owner’s own, since it
+only puts the object in a list, and the owner pays for the rest later,
+which this measurement doesn’t count. But several shards simultaneously
+compete for the one cache line that holds the list’s head: each
+compare-and-swap needs the line for itself, and the line moves from core
+to core, so each free costs eight to eleven times as much. A few objects
+freed on the wrong shard cost nothing worth worrying about, but a stream
+of them, from many shards to one, does. And the memory comes back to its
+owner only when the owner’s reactor runs, so an idle shard may hold
+memory that others freed until something wakes it.</p>
+<div class="sidebar">
+<p><strong>Could freeing on another shard be faster?</strong> When Avi
+Kivity added it, in January 2015, it was meant for the rare object that
+can’t be sent home to be destroyed, such as a
+<code>std::exception_ptr</code>, and the commit called it “a slow path,
+so do not abuse”. But it isn’t rare: every <code>submit_to()</code> that
+carries a string or a vector to another shard, or brings one back in its
+reply, frees that memory on the wrong shard, unless the program sends it
+home. Seastar could make these frees cheap even when many shards free at
+the same time. Each shard could collect what it frees in a list of its
+own for each owner, without atomic operations, and hand each list to its
+owner with one compare-and-swap, once in each pass of its loop. Or, like
+the queues of <code>submit_to()</code>, each pair of shards could have a
+list of its own, so that no more than two cores ever compete for one. We
+found no proposal of either. For a reasonable workload, the cost is
+small anyway: a message to another shard costs at least 45 ns, even in
+batches (<a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>),
+and the work it asks for usually costs more, so a few frees of up to 100
+ns each add little. Only many shards that free to one in a tight loop,
+as above, pay much more.</p>
+</div>
+<h2 class="unnumbered" id="watching-memory">Watching memory</h2>
+<p><code>memory::stats()</code> returns a
+<code>memory::statistics</code>, from
+<code>&lt;seastar/core/memory.hh&gt;</code>, with more than the two
+numbers above. Besides <code>total_memory()</code>,
+<code>free_memory()</code> and <code>allocated_memory()</code>, it
+counts allocations and frees, with <code>mallocs()</code>,
+<code>frees()</code> and <code>cross_cpu_frees()</code>, and the objects
+still alive, with <code>live_objects()</code>. It also counts the
+warnings above, with <code>large_allocations()</code>, and the
+allocations that failed, with <code>failed_allocations()</code>.
+<code>free_memory()</code> counts only free pages: a free object in a
+pool doesn’t count, since its page isn’t free. Seastar also exports
+these numbers as metrics, which <a
+href="ch-observability.html#ch-observability">chapter 28</a> shows how
+to watch. Since a Seastar program runs out of memory when one of its
+shards does, the number to watch is the free memory of the fullest
+shard, not the total.</p>
+<p>Finding <em>where</em> the memory went is harder. Seastar can sample
+allocations: one allocation in so many bytes, chosen at random, records
+its backtrace, and <code>memory::sampled_memory_profile()</code>, from
+<code>&lt;seastar/core/memory.hh&gt;</code>, returns, for each backtrace
+that allocated memory still in use, how many objects and about how many
+bytes. The sampling must be compiled into Seastar, with
+<code>configure.py --heap-profiling</code> (<a
+href="app-building-seastar.html#app-building-seastar">appendix A</a>),
+and turned on with <code>--heapprof</code>, which sets the average
+number of bytes between samples. <a
+href="ch-memory-leaks.html#ch-memory-leaks">Chapter 30</a> uses it to
+find memory leaks.</p>
+<h2 class="unnumbered" id="running-out-of-memory">Running out of
+memory</h2>
+<p>When a shard can’t find memory for an allocation, it first asks its
+reclaimers, below, to give some back, and if they can’t, the allocation
+fails: <code>operator new</code> throws <code>std::bad_alloc</code>, and
+<code>malloc()</code> returns a null pointer. With
+<code>--abort-on-seastar-bad-alloc</code>, the program aborts instead,
+immediately, and its core dump shows where it was, which helps in tests.
+And with
+<code>--dump-memory-diagnostics-on-alloc-failure-kind=all</code>,
+Seastar logs a report on each failure (at most once in ten seconds): the
+shard’s memory, its pools, and a table of its free blocks by size, which
+is the only view of fragmentation that Seastar gives.</p>
+<p>Can a server catch <code>std::bad_alloc</code>, give up the request
+that failed, and go on? Its own code can be written for that: with RAII,
+an exception from an allocation is like any other. But Seastar itself
+allocates memory in places where it can’t report a failure, for example
+when it schedules a continuation. A comment in
+<code>future::schedule()</code>, in
+<code>&lt;seastar/core/future.hh&gt;</code>, where <code>then()</code>
+allocates the task for its continuation, says so:</p>
+<pre><code>// If this new throws a std::bad_alloc there is nothing that
+// can be done about it. The corresponding future is not ready
+// and we cannot break the chain. Since this function is
+// noexcept, it will call std::terminate if new throws.</code></pre>
+<p>Right after this comment, <code>schedule()</code> marks its
+allocation as a <em>critical allocation section</em>: an allocation that
+mustn’t fail. It does so by creating a
+<code>memory::scoped_critical_alloc_section</code> object, which marks
+all the allocations made while it exists. The class is in
+<code>&lt;seastar/util/critical_alloc_section.hh&gt;</code>. Seastar’s
+failure report, above, is logged by default only when such an allocation
+fails, and the failure injector, below, never makes one fail. The same
+holds for sending a message to another shard, and for
+<code>yield()</code>. Seastar’s issue 84, about this, has been open
+since 2015.</p>
+<p>Coroutines help, but they don’t solve it. A coroutine that waits
+allocates nothing: when it <code>co_await</code>s a future that isn’t
+available, the coroutine itself becomes the task that the future will
+run, as <a
+href="ch-how-coroutines-work.html#ch-how-coroutines-work">chapter 25</a>
+will show, with <code>set_coroutine()</code>. Only <code>then()</code>
+must allocate a task, for its function. But a coroutine’s frame is an
+allocation of the same kind: since 2025, Seastar allocates it in a
+critical allocation section too, and a shard that can’t allocate one
+crashes. And much of Seastar’s own code, in its networking, files and
+RPC, is still written with <code>then()</code>, and a server’s
+coroutines wait on it all the same. So a Seastar server that runs out of
+memory may end, however careful its own code is. The defense is not to
+get there: bound everything that can grow. <a
+href="ch-coordination.html#ch-coordination">Chapter 10</a> bounded the
+memory of Shoal’s requests, and <a
+href="ch-networking.html#ch-networking">chapter 16</a> the memory of its
+replies, with semaphores of bytes. Caches can give memory back, as shown
+below. And large allocations, which fail first, should be avoided
+anyway.</p>
+<p>Seastar can also test the code that handles a failed allocation, with
+<code>memory::with_allocation_failures()</code>, from
+<code>&lt;seastar/util/alloc_failure_injector.hh&gt;</code>. It runs a
+function again and again, making its first allocation fail, then its
+second, and so on, until it runs to the end without a failure; a test
+checks that each run leaves everything consistent. The failures are only
+injected in Seastar’s <code>dev</code> builds, or in builds configured
+with <code>--enable-alloc-failure-injector</code> (<a
+href="app-building-seastar.html#app-building-seastar">appendix A</a>).</p>
+<h3 class="unnumbered" id="in-debug-builds">In debug builds</h3>
+<p>Seastar’s <code>debug</code> and <code>sanitize</code> builds don’t
+use its allocator at all, but the C library’s, so that AddressSanitizer
+can check every allocation. Then <code>-m</code> limits nothing,
+<code>memory::stats()</code> returns made-up numbers (a gigabyte, always
+free), reclaimers are never called, and large-allocation warnings and
+heap profiling do nothing. So whatever depends on memory running low can
+only be tested in <code>release</code> and <code>dev</code> builds.</p>
+<h2 class="unnumbered" id="giving-memory-back-reclaimers">Giving memory
+back: reclaimers</h2>
+<p>A cache should use the memory that nothing else needs, and give it
+back when something does. Seastar’s allocator can ask for it: a
+<code>memory::reclaimer</code>, from
+<code>&lt;seastar/core/memory.hh&gt;</code>, registers a function, which
+the allocator calls when the shard’s free memory falls below a low-water
+mark, about 19 MB unless the program changes it with
+<code>memory::set_min_free_pages()</code>, or when a large allocation
+finds no block. The function is asked to free so many bytes, and says
+whether it freed anything. Seastar’s documentation leaves this interface
+out, as internal, though the header has it and it’s exported to
+applications: ScyllaDB’s cache is built on it. A program that uses it
+should expect it to change, without the deprecation period that Seastar
+gives its public interfaces, and check it at every upgrade (<a
+href="ch-upgrading-seastar.html#ch-upgrading-seastar">chapter 33</a>).</p>
+<p>This cache keeps blobs of a megabyte, and drops the oldest when the
+allocator asks:</p>
+<div class="code-file">
+<code>examples/memory/reclaimer.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> blob_cache <span class="op">{</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>deque<span class="op">&lt;</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span><span class="dt">char</span><span class="op">[]&gt;&gt;</span> _blobs<span class="op">;</span>     <span class="co">// the oldest first</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> _dropped <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Called, in a fiber of its own, when the shard&#39;s free memory is low:</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// drops the oldest blobs until it has freed what the allocator asks.</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    memory<span class="op">::</span>reclaimer _reclaimer<span class="op">{[</span><span class="kw">this</span><span class="op">]</span> <span class="op">(</span>memory<span class="op">::</span>reclaimer<span class="op">::</span>request r<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>        <span class="dt">size_t</span> freed <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(</span>freed <span class="op">&lt;</span> r<span class="op">.</span>bytes_to_reclaim <span class="op">&amp;&amp;</span> <span class="op">!</span>_blobs<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>            _blobs<span class="op">.</span>pop_front<span class="op">();</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>            freed <span class="op">+=</span> blob_size<span class="op">;</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>            _dropped<span class="op">++;</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> freed <span class="op">?</span> memory<span class="op">::</span>reclaiming_result<span class="op">::</span>reclaimed_something</span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>                     <span class="op">:</span> memory<span class="op">::</span>reclaiming_result<span class="op">::</span>reclaimed_nothing<span class="op">;</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">},</span> memory<span class="op">::</span>reclaimer_scope<span class="op">::</span>async<span class="op">};</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> add<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>        _blobs<span class="op">.</span>emplace_back<span class="op">(</span><span class="kw">new</span> <span class="dt">char</span><span class="op">[</span>blob_size<span class="op">]);</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> size<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> _blobs<span class="op">.</span>size<span class="op">();</span> <span class="op">}</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> dropped<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> _dropped<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p><code>reclaimer_scope::async</code> means that the allocator never
+calls the function itself, inside an allocation, not even one that is
+about to fail, but schedules it, as a task at the front of the default
+scheduling group’s queue, which runs as soon as the current task ends. A
+reclaimer of <code>reclaimer_scope::sync</code> may be called inside an
+allocation, so it must be quick, and shouldn’t allocate memory. The
+program adds 3,000 blobs to a shard of a gigabyte, letting other tasks
+run after each:</p>
+<div class="code-file">
+<code>examples/memory/reclaimer.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>blob_cache cache<span class="op">;</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">3000</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    cache<span class="op">.</span>add<span class="op">();</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Let other fibers run, the reclaimer&#39;s among them.</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> blobs kept, </span><span class="sc">{}</span><span class="st"> dropped, </span><span class="sc">{}</span><span class="st"> MB free&quot;</span><span class="op">,</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>             cache<span class="op">.</span>size<span class="op">(),</span> cache<span class="op">.</span>dropped<span class="op">(),</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>             memory<span class="op">::</span>stats<span class="op">().</span>free_memory<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">20</span><span class="op">);</span></span></code></pre></div>
+<p>It prints <code>985 blobs kept, 2015 dropped, 19 MB free</code>: the
+cache kept what fit above the low-water mark. Without the reclaimer, the
+program fails with <code>std::bad_alloc</code> after about a thousand
+blobs, and without the <code>yield()</code>, it fails too, since the
+reclaimer, which waits for its turn as a task, never gets one.</p>
+<p>A reclaimer must free <em>pages</em>, and here lies a trap. The
+allocator counts free memory in whole pages, and a page of small objects
+becomes free only when every object on it is. Small objects that a cache
+frees go back to their pool, where its next objects of the same size
+reuse them, but they don’t help anything that needs pages: a large
+allocation, or objects of another size. And a cache that evicts small
+objects in an order unrelated to where they lie frees few whole pages.
+We filled 900 MB of a shard with objects of 1 KB, and freed half of
+them, 450 MB: freed in the order in which they were allocated, they gave
+back 449 MB of free pages, but freed at random, only 56 MB. The blobs
+above are large allocations, each with pages of its own, so dropping one
+frees its pages immediately. ScyllaDB’s log-structured allocator, above,
+solves this for its cache, since it can move the objects that remain
+into fewer pages, and give the pages it emptied back to Seastar.
+(ScyllaDB’s code is under a source-available license, not an open-source
+one, but the idea is free to reuse.) Shoal’s <code>--maxmemory</code>,
+below, avoids the trap differently.</p>
+<h2 class="unnumbered" id="shoal-version-12">Shoal, version 12</h2>
+<p>Version 12 keeps the promises of three earlier chapters. <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">Chapter 5</a>
+promised that <code>KEYS</code> wouldn’t need to start over when the
+table grows, and would look at the keys as quickly as Valkey does. <a
+href="ch-time.html#ch-time">Chapter 9</a> promised that the table would
+neither stall the shard as it grows, nor need a large allocation. And <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+promised that Shoal would close the gap to Valkey with ten million keys.
+Version 12 does all three by one change: it replaces the
+<code>std::unordered_map</code> that holds the keys with a hash table of
+its own.</p>
+<h3 class="unnumbered" id="why-ten-million-keys-are-slow">Why ten
+million keys are slow</h3>
+<p><a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">Chapter 15</a>
+found that one shard of Shoal’s version 8 does almost three times as
+many <code>GET</code>s of one key as of ten million. We counted, with
+<code>perf stat</code>, what the processor did for each
+<code>GET</code>:</p>
+<table>
+<thead>
+<tr>
+<th>For each <code>GET</code></th>
+<th>Ten million keys</th>
+<th>One key</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Instructions</td>
+<td>2,935</td>
+<td>3,015</td>
+</tr>
+<tr>
+<td>Cycles</td>
+<td>3,098</td>
+<td>859</td>
+</tr>
+<tr>
+<td>Loads from main memory</td>
+<td>4.6</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p>The instructions are the same, since the code is the same, but with
+ten million keys they took 3.6 times as many cycles. The difference is
+the loads from main memory, about 490 cycles each, as long as the
+processor takes to execute 1,700 instructions. A lookup in
+<code>std::unordered_map</code> loads the key’s bucket, which points to
+a node of the table’s list. Then it loads that node, which points to the
+next, and the key’s characters, which the 16-character keys of
+<code>valkey-benchmark</code> keep in an allocation of their own, since
+an <code>sstring</code> keeps only 14 inside itself. Last, it loads the
+value. Each load needs the address that the one before found, so the
+processor can’t start them together.</p>
+<p>There are two cures: fewer loads, and loads that overlap. Version 12
+uses both.</p>
+<h3 class="unnumbered" id="a-table-of-small-tables">A table of small
+tables</h3>
+<p>First, to keep the 16-character keys of <code>valkey-benchmark</code>
+from needing an allocation of their own, version 12 keeps its keys in a
+string type that holds up to 22 characters inside itself, rather than
+14. <code>sstring</code> is one case of a template,
+<code>basic_sstring</code>, from
+<code>&lt;seastar/core/sstring.hh&gt;</code>, whose parameters are the
+type of a character, the type of the string’s size, and how many
+characters the object keeps inside, counting the null that ends them.
+One more byte holds the length of those characters, or a negative number
+when the characters are in an allocation of their own.
+<code>sstring</code> is
+<code>basic_sstring&lt;char, uint32_t, 15&gt;</code>, which takes 16
+bytes and keeps up to 14 characters. Shoal 12’s keys use 23, for 22
+characters and the null, so with the length byte, a key takes 24
+bytes:</p>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A key, with up to 22 characters kept inline, in the table&#39;s own node,</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="co">// rather than in an allocation of their own: Redis keys are often longer</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="co">// than sstring&#39;s 14. A key_string takes 24 bytes: key_inline_size counts</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="co">// the null that ends the characters.</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">size_t</span> key_inline_size <span class="op">=</span> <span class="dv">23</span><span class="op">;</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> key_string <span class="op">=</span> basic_sstring<span class="op">&lt;</span><span class="dt">char</span><span class="op">,</span> <span class="dt">uint32_t</span><span class="op">,</span> key_inline_size<span class="op">&gt;;</span></span></code></pre></div>
+<p>Why 22, we’ll see below, when we come to the node that holds a
+key.</p>
+<p>Second, the table is made of many small hash tables, each with a few
+thousand keys at most. The first bits of a key’s hash choose its small
+table, through a <em>directory</em>, as in the <em>extendible
+hashing</em> of database systems:</p>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The keys of a shard, and their values, in many small hash tables.</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co">// A small table is an array of slots. Each slot holds a key&#39;s hash and a</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="co">// pointer to the key&#39;s node, which holds the key and its value. So a</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="co">// lookup reads one slot and one node: when the table is too big for the</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="co">// processor&#39;s cache, that&#39;s two cache misses.</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="co">//</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="co">// The first bits of a key&#39;s hash choose its small table, through a</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="co">// directory. When a small table is three quarters full, it doubles its</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="co">// slots, up to max_slots; a table that has max_slots splits in two</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="co">// instead, by the next bit of the hash. So adding a key moves at most</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="co">// one small table&#39;s slots, and never needs a large allocation.</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Value<span class="op">&gt;</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> key_table <span class="op">{</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    <span class="kw">using</span> <span class="dt">value_type</span> <span class="op">=</span> <span class="bu">std::</span>pair<span class="op">&lt;</span><span class="at">const</span> key_string<span class="op">,</span> Value<span class="op">&gt;;</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a>    <span class="at">static</span> <span class="kw">constexpr</span> <span class="dt">size_t</span> max_slots <span class="op">=</span> <span class="dv">4096</span><span class="op">;</span>   <span class="co">// in a small table</span></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">struct</span> slot <span class="op">{</span></span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> hash<span class="op">;</span></span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>        <span class="dt">value_type</span><span class="op">*</span> node<span class="op">;</span>                       <span class="co">// null: an empty slot</span></span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a>    <span class="kw">struct</span> small_table <span class="op">{</span></span>
+<span id="cb13-23"><a href="#cb13-23" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>slot<span class="op">[]&gt;</span> <span class="ex">slots</span><span class="op">;</span></span>
+<span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint32_t</span> mask<span class="op">;</span>      <span class="co">// the number of slots, minus one</span></span>
+<span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint32_t</span> size<span class="op">;</span>      <span class="co">// the number of keys</span></span>
+<span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a>        <span class="dt">unsigned</span> depth<span class="op">;</span>     <span class="co">// how many of the hash&#39;s first bits it covers</span></span>
+<span id="cb13-27"><a href="#cb13-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb13-28"><a href="#cb13-28" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The headers of the small tables, together in one vector, which is</span></span>
+<span id="cb13-29"><a href="#cb13-29" aria-hidden="true" tabindex="-1"></a>    <span class="co">// small enough to stay in the cache.</span></span>
+<span id="cb13-30"><a href="#cb13-30" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>small_table<span class="op">&gt;</span> _tables<span class="op">;</span></span>
+<span id="cb13-31"><a href="#cb13-31" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The directory: the first _depth bits of a hash choose one of its</span></span>
+<span id="cb13-32"><a href="#cb13-32" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 2^_depth entries, which is the index of a small table in _tables.</span></span>
+<span id="cb13-33"><a href="#cb13-33" aria-hidden="true" tabindex="-1"></a>    <span class="co">// A small table of depth d holds the keys whose hashes start with the</span></span>
+<span id="cb13-34"><a href="#cb13-34" aria-hidden="true" tabindex="-1"></a>    <span class="co">// same d bits, so it fills 2^(_depth - d) entries, in a row.</span></span>
+<span id="cb13-35"><a href="#cb13-35" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">uint32_t</span><span class="op">&gt;</span> _directory<span class="op">;</span></span>
+<span id="cb13-36"><a href="#cb13-36" aria-hidden="true" tabindex="-1"></a>    <span class="dt">unsigned</span> _depth <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb13-37"><a href="#cb13-37" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> _size <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>   <span class="co">// the number of keys</span></span></code></pre></div>
+<p>A small table is an array of slots, each with a key’s hash and a
+pointer to the key’s <em>node</em>, which holds the key and its value. A
+lookup goes from the slot that the hash’s low bits choose to the next
+ones, until it finds the key or an empty slot (<em>open
+addressing</em>):</p>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The slot that has this hash and key, or the empty slot where it</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="co">// would go: probing goes on to the next slot, as long as it&#39;s taken.</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="at">static</span> <span class="dt">size_t</span> probe<span class="op">(</span><span class="at">const</span> small_table<span class="op">&amp;</span> t<span class="op">,</span> <span class="dt">uint64_t</span> hash<span class="op">,</span> <span class="bu">std::</span>string_view key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> hash <span class="op">&amp;</span> t<span class="op">.</span>mask<span class="op">;</span> <span class="op">;</span> i <span class="op">=</span> <span class="op">(</span>i <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">&amp;</span> t<span class="op">.</span>mask<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> s <span class="op">=</span> t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>s<span class="op">.</span>node <span class="op">||</span> <span class="op">(</span>s<span class="op">.</span>hash <span class="op">==</span> hash <span class="op">&amp;&amp;</span> s<span class="op">.</span>node<span class="op">-&gt;</span>first <span class="op">==</span> key<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> i<span class="op">;</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>iterator find<span class="op">(</span><span class="bu">std::</span>string_view key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> h <span class="op">=</span> hash_of<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> t <span class="op">=</span> table_of<span class="op">(</span>h<span class="op">);</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> iterator<span class="op">(</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>probe<span class="op">(</span>t<span class="op">,</span> h<span class="op">,</span> key<span class="op">)].</span>node<span class="op">);</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The directory and the small tables’ headers are small, and stay in
+the processor’s cache, so a lookup loads two things from main memory: a
+slot, and a node. The slot holds the key’s full hash, so a lookup
+compares keys only when their hashes are equal, which almost always
+means that the key is found. And the node is a single cache line:</p>
+<div class="code-file">
+<code>shoal/v12/commands.hh</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A key&#39;s value, a string or a list, and, if the key has one, its</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="co">// expiration time. With its key, in the table&#39;s node, it takes 64 bytes,</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="co">// one cache line, so a command that looks up a key with a short string</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="co">// value, of up to 15 characters, needs no other.</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> entry <span class="op">{</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// For --maxmemory (version 12): about how much memory the key and its</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// value take, and when it was last used, in milliseconds.</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint32_t</span> footprint <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint32_t</span> last_used <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>expiration<span class="op">&gt;</span> expires<span class="op">;</span></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>variant<span class="op">&lt;</span>sstring<span class="op">,</span> list_ptr<span class="op">&gt;</span> value<span class="op">;</span></span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>With its key, an <code>entry</code> takes 64 bytes, 24 for the key
+and 40 for the rest, which the allocator serves from its pool of 64-byte
+objects, each in a cache line of its own. That’s why keys keep 22
+characters: a key that kept 23 would take 32 bytes, since a
+<code>basic_sstring</code>’s size is a multiple of 8, and the node 72,
+which the allocator would round up to 80. Getting there taught us how
+much this matters. Adding <code>--maxmemory</code>, below, added two
+4-byte fields to <code>entry</code>, which then took 136 bytes with its
+key, rather than 128. The allocator rounded that up to 160 bytes, and
+since 160 isn’t a multiple of 64, many of its 160-byte objects don’t
+start at the beginning of a cache line, so a node now often spread over
+three cache lines rather than two, and the field that every lookup
+wrote, at the end, was in the third, which Shoal’s prefetching, below,
+didn’t load in advance: it then loaded two cache lines of each node.
+With random keys, every request got 6% to 7% slower, from 8 bytes.
+Shrinking the node to 64 bytes, by keeping keys of up to 22 characters
+inside rather than 30, putting the small fields first, and keeping a
+list’s elements behind a pointer, made Shoal faster than before the 8
+bytes.</p>
+<p>A key that isn’t there is added to its small table. When a small
+table is three quarters full, it grows: it doubles its slots, and moves
+the keys’ slots to the new array, but not the nodes, which stay where
+they are. When it has 4,096 slots, it splits in two instead, by the next
+bit of the hash, and the directory doubles if it must:</p>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Finds the key, or adds it with a default value; returns it, and</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="co">// whether it was added.</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>pair<span class="op">&lt;</span>iterator<span class="op">,</span> <span class="dt">bool</span><span class="op">&gt;</span> try_emplace<span class="op">(</span><span class="bu">std::</span>string_view key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> h <span class="op">=</span> hash_of<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">*</span> t <span class="op">=</span> <span class="op">&amp;</span>table_of<span class="op">(</span>h<span class="op">);</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> i <span class="op">=</span> probe<span class="op">(*</span>t<span class="op">,</span> h<span class="op">,</span> key<span class="op">);</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span><span class="kw">auto</span><span class="op">*</span> n <span class="op">=</span> t<span class="op">-&gt;</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">].</span>node<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="op">{</span>iterator<span class="op">(</span>n<span class="op">),</span> <span class="kw">false</span><span class="op">};</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>t<span class="op">-&gt;</span>size <span class="op">+</span> <span class="dv">1</span> <span class="op">&gt;</span> <span class="op">(</span>t<span class="op">-&gt;</span>mask <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">/</span> <span class="dv">4</span> <span class="op">*</span> <span class="dv">3</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Full enough: grow it, or split it, and look again.</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>t<span class="op">-&gt;</span>mask <span class="op">+</span> <span class="dv">1</span> <span class="op">&lt;</span> max_slots <span class="op">||</span> <span class="op">!</span>can_split<span class="op">(*</span>t<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>            grow<span class="op">(*</span>t<span class="op">);</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a>            split<span class="op">(</span>_directory<span class="op">[</span>_depth <span class="op">?</span> h <span class="op">&gt;&gt;</span> <span class="op">(</span><span class="dv">64</span> <span class="op">-</span> _depth<span class="op">)</span> <span class="op">:</span> <span class="dv">0</span><span class="op">],</span> h<span class="op">);</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a>        t <span class="op">=</span> <span class="op">&amp;</span>table_of<span class="op">(</span>h<span class="op">);</span></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a>        i <span class="op">=</span> probe<span class="op">(*</span>t<span class="op">,</span> h<span class="op">,</span> key<span class="op">);</span></span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb17-20"><a href="#cb17-20" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">*</span> n <span class="op">=</span> <span class="kw">new</span> <span class="dt">value_type</span><span class="op">(</span>key_string<span class="op">(</span>key<span class="op">),</span> Value<span class="op">());</span></span>
+<span id="cb17-21"><a href="#cb17-21" aria-hidden="true" tabindex="-1"></a>    t<span class="op">-&gt;</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> slot<span class="op">{</span>h<span class="op">,</span> n<span class="op">};</span></span>
+<span id="cb17-22"><a href="#cb17-22" aria-hidden="true" tabindex="-1"></a>    t<span class="op">-&gt;</span>size<span class="op">++;</span></span>
+<span id="cb17-23"><a href="#cb17-23" aria-hidden="true" tabindex="-1"></a>    _size<span class="op">++;</span></span>
+<span id="cb17-24"><a href="#cb17-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">{</span>iterator<span class="op">(</span>n<span class="op">),</span> <span class="kw">true</span><span class="op">};</span></span>
+<span id="cb17-25"><a href="#cb17-25" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Splits a small table, which is full, in two, by the next bit of the</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="co">// hash: the slots of the keys whose bit is 1 move to a new small table. The</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="co">// nodes don&#39;t move, and their addresses stay the same.</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Value<span class="op">&gt;</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> key_table<span class="op">&lt;</span>Value<span class="op">&gt;::</span>split<span class="op">(</span><span class="dt">uint32_t</span> index<span class="op">,</span> <span class="dt">uint64_t</span> hash<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>_tables<span class="op">[</span>index<span class="op">].</span>depth <span class="op">==</span> _depth<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>        <span class="co">// The directory has one entry for this table: double it.</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">uint32_t</span><span class="op">&gt;</span> bigger<span class="op">(</span>_directory<span class="op">.</span>size<span class="op">()</span> <span class="op">*</span> <span class="dv">2</span><span class="op">);</span></span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> _directory<span class="op">.</span>size<span class="op">();</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>            bigger<span class="op">[</span><span class="dv">2</span> <span class="op">*</span> i<span class="op">]</span> <span class="op">=</span> bigger<span class="op">[</span><span class="dv">2</span> <span class="op">*</span> i <span class="op">+</span> <span class="dv">1</span><span class="op">]</span> <span class="op">=</span> _directory<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>        _directory <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>bigger<span class="op">);</span></span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a>        _depth<span class="op">++;</span></span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> t <span class="op">=</span> _tables<span class="op">[</span>index<span class="op">];</span></span>
+<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> bit <span class="op">=</span> <span class="dt">uint64_t</span><span class="op">(</span><span class="dv">1</span><span class="op">)</span> <span class="op">&lt;&lt;</span> <span class="op">(</span><span class="dv">63</span> <span class="op">-</span> t<span class="op">.</span>depth<span class="op">);</span></span>
+<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> depth <span class="op">=</span> t<span class="op">.</span>depth <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb18-18"><a href="#cb18-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> zeros <span class="op">=</span> make_table<span class="op">(</span>t<span class="op">.</span>mask <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> depth<span class="op">);</span></span>
+<span id="cb18-19"><a href="#cb18-19" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> ones <span class="op">=</span> make_table<span class="op">(</span>t<span class="op">.</span>mask <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> depth<span class="op">);</span></span>
+<span id="cb18-20"><a href="#cb18-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;=</span> t<span class="op">.</span>mask<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb18-21"><a href="#cb18-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">].</span>node<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb18-22"><a href="#cb18-22" aria-hidden="true" tabindex="-1"></a>            insert_slot<span class="op">(</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">].</span>hash <span class="op">&amp;</span> bit <span class="op">?</span> ones <span class="op">:</span> zeros<span class="op">,</span> t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">]);</span></span>
+<span id="cb18-23"><a href="#cb18-23" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb18-24"><a href="#cb18-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb18-25"><a href="#cb18-25" aria-hidden="true" tabindex="-1"></a>    t <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>zeros<span class="op">);</span></span>
+<span id="cb18-26"><a href="#cb18-26" aria-hidden="true" tabindex="-1"></a>    _tables<span class="op">.</span>push_back<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>ones<span class="op">));</span></span>
+<span id="cb18-27"><a href="#cb18-27" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The directory entries of the table&#39;s range whose bit is 1 now point</span></span>
+<span id="cb18-28"><a href="#cb18-28" aria-hidden="true" tabindex="-1"></a>    <span class="co">// to the new table.</span></span>
+<span id="cb18-29"><a href="#cb18-29" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint32_t</span> new_index <span class="op">=</span> _tables<span class="op">.</span>size<span class="op">()</span> <span class="op">-</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb18-30"><a href="#cb18-30" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> first <span class="op">=</span> <span class="op">(</span>hash <span class="op">&gt;&gt;</span> <span class="op">(</span><span class="dv">64</span> <span class="op">-</span> _depth<span class="op">))</span> <span class="op">&amp;</span> <span class="op">~((</span><span class="dt">size_t</span><span class="op">(</span><span class="dv">1</span><span class="op">)</span> <span class="op">&lt;&lt;</span> <span class="op">(</span>_depth <span class="op">-</span> depth <span class="op">+</span> <span class="dv">1</span><span class="op">))</span> <span class="op">-</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb18-31"><a href="#cb18-31" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> half <span class="op">=</span> <span class="dt">size_t</span><span class="op">(</span><span class="dv">1</span><span class="op">)</span> <span class="op">&lt;&lt;</span> <span class="op">(</span>_depth <span class="op">-</span> depth<span class="op">);</span></span>
+<span id="cb18-32"><a href="#cb18-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> first <span class="op">+</span> half<span class="op">;</span> i <span class="op">&lt;</span> first <span class="op">+</span> <span class="dv">2</span> <span class="op">*</span> half<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb18-33"><a href="#cb18-33" aria-hidden="true" tabindex="-1"></a>        _directory<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> new_index<span class="op">;</span></span>
+<span id="cb18-34"><a href="#cb18-34" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb18-35"><a href="#cb18-35" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>So growing the table never moves more than one small table’s slots, a
+few thousand, which takes microseconds, and a small table’s slots never
+take more than 64 KB, however many keys there are: no stalls, and no
+large allocations. Only the directory is one array, of 4 bytes for each
+of its entries, a few for each small table, so it stays small too. (Keys
+chosen to have hashes that begin alike would make every split double it,
+so for such keys, <code>can_split()</code> has their small table grow
+beyond 4,096 slots instead.)</p>
+<h3 class="unnumbered" id="prefetching">Prefetching</h3>
+<p>Two loads that each wait 490 cycles are still slow. But a pipelined
+client sends many requests without waiting for replies, and Shoal’s
+reader (<a href="ch-networking.html#ch-networking">chapter 16</a>)
+parses all those that have arrived before Shoal executes the first, so
+Shoal knows the next keys early, and can ask the processor to start
+loading what their lookups will need. The processor loads it in the
+background, while it executes the requests before, and when the lookup
+comes, the data is in the cache. Seastar’s <code>prefetch()</code>, from
+<code>&lt;seastar/core/prefetch.hh&gt;</code>, does this for a pointer:
+it issues the processor’s prefetch instruction for each cache line of
+the object. A prefetch never fails, even for an address that isn’t
+valid, and doesn’t wait for anything. The table prefetches in two
+steps:</p>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="co">// For a key that will be looked up soon: ask the CPU to start loading</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="co">// the slot where the key would be, without waiting for it...</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> prefetch_slot<span class="op">(</span><span class="bu">std::</span>string_view key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> h <span class="op">=</span> hash_of<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> t <span class="op">=</span> table_of<span class="op">(</span>h<span class="op">);</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>    prefetch<span class="op">(&amp;</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>h <span class="op">&amp;</span> t<span class="op">.</span>mask<span class="op">]);</span></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a><span class="co">// ... and, a little later, when the slot is likely in the cache, the</span></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a><span class="co">// node that the slot points to.</span></span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> prefetch_node<span class="op">(</span><span class="bu">std::</span>string_view key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> h <span class="op">=</span> hash_of<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> t <span class="op">=</span> table_of<span class="op">(</span>h<span class="op">);</span></span>
+<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span><span class="kw">auto</span><span class="op">*</span> node <span class="op">=</span> t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>h <span class="op">&amp;</span> t<span class="op">.</span>mask<span class="op">].</span>node<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-14"><a href="#cb19-14" aria-hidden="true" tabindex="-1"></a>        prefetch<span class="op">(</span>node<span class="op">);</span></span>
+<span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb19-16"><a href="#cb19-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The slot’s address comes from the hash alone, but the node’s address
+is in the slot, so the node can be prefetched only once the slot has
+arrived. Shoal prefetches the slot of the request eight ahead, and the
+node of the request four ahead, whose slot it prefetched four requests
+earlier:</p>
+<div class="code-file">
+<code>shoal/v12/main.cc</code>
+</div>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The requests of a pipeline that are parsed, but not executed yet: start</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="co">// loading the slots of the keys of the one 8 requests ahead, and the nodes</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="co">// of the one 4 ahead, whose slot was loaded 4 requests ago, so that by the</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a><span class="co">// time a request is executed, what it looks up is in the cache, and the</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="co">// cache misses of several requests overlap rather than come one by one.</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> server<span class="op">::</span>prefetch_ahead<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>deque<span class="op">&lt;</span>request<span class="op">&gt;&amp;</span> next<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> key <span class="op">=</span> <span class="op">[&amp;]</span> <span class="op">(</span><span class="dt">size_t</span> i<span class="op">)</span> <span class="op">-&gt;</span> <span class="bu">std::</span>optional<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Most commands&#39; first key is their first argument; for the</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>        <span class="co">// others, the prefetch is only wasted.</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>next<span class="op">.</span>size<span class="op">()</span> <span class="op">&gt;</span> i <span class="op">&amp;&amp;</span> next<span class="op">[</span>i<span class="op">].</span>size<span class="op">()</span> <span class="op">&gt;</span> <span class="dv">1</span> <span class="op">&amp;&amp;</span></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>                owner<span class="op">(</span>next<span class="op">[</span>i<span class="op">][</span><span class="dv">1</span><span class="op">])</span> <span class="op">==</span> this_shard_id<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> next<span class="op">[</span>i<span class="op">][</span><span class="dv">1</span><span class="op">];</span></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>nullopt<span class="op">;</span></span>
+<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb20-16"><a href="#cb20-16" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> data <span class="op">=</span> _db<span class="op">.</span>local<span class="op">().</span>data<span class="op">;</span></span>
+<span id="cb20-17"><a href="#cb20-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span><span class="kw">auto</span> k <span class="op">=</span> key<span class="op">(</span><span class="dv">7</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb20-18"><a href="#cb20-18" aria-hidden="true" tabindex="-1"></a>        data<span class="op">.</span>prefetch_slot<span class="op">(*</span>k<span class="op">);</span></span>
+<span id="cb20-19"><a href="#cb20-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-20"><a href="#cb20-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span><span class="kw">auto</span> k <span class="op">=</span> key<span class="op">(</span><span class="dv">3</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb20-21"><a href="#cb20-21" aria-hidden="true" tabindex="-1"></a>        data<span class="op">.</span>prefetch_node<span class="op">(*</span>k<span class="op">);</span></span>
+<span id="cb20-22"><a href="#cb20-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-23"><a href="#cb20-23" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>With more than one shard, most requests are executed on other shards,
+in batches, and the shard that executes a batch prefetches its keys the
+same way, before executing it. Prefetching isn’t free: it hashes each
+key twice more. With one key, which is always in the cache, it only
+costs: on one shard, too little to measure, but on several, where most
+requests arrive in batches, up to 10%.</p>
+<p><code>perf stat</code> shows what the table and the prefetching
+changed, for each <code>GET</code> of a random key out of ten million,
+on one shard:</p>
+<table>
+<thead>
+<tr>
+<th>For each <code>GET</code></th>
+<th>Shoal 8</th>
+<th>Shoal 12, without prefetching</th>
+<th>Shoal 12</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Instructions</td>
+<td>2,935</td>
+<td>2,997</td>
+<td>3,046</td>
+</tr>
+<tr>
+<td>Cycles</td>
+<td>3,098</td>
+<td>1,704</td>
+<td>969</td>
+</tr>
+<tr>
+<td>Loads from main memory</td>
+<td>4.6</td>
+<td>1.8</td>
+<td>0.4</td>
+</tr>
+</tbody>
+</table>
+<p>The instructions hardly changed, but the cycles fell to less than a
+third. The table cut the loads from main memory to fewer than two, and
+the prefetching left fewer than half a load for the lookup to wait for:
+a <code>GET</code> of a random key now costs only about 260 cycles more
+than a <code>GET</code> of a single key, 710. In requests a second, one
+shard of Shoal 12 does 3.40 million <code>GET</code>s of random keys,
+where Shoal 8 did 1.28 million, and Valkey 2.98 million. We’ll see the
+full measurements, with more cores, at the end of this section.</p>
+<h3 class="unnumbered" id="scans-that-never-start-over">Scans that never
+start over</h3>
+<p><a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">Chapter 5</a>’s
+<code>KEYS</code> yielded between buckets of
+<code>std::unordered_map</code>, and had to start over when the table
+grew, since a rehash moved every key. So did <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>’s
+log rewrite, which also had to empty its new log. In version 12, both go
+through the small tables one at a time:</p>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb21"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Calls f(element) for every element of one small table, the one at</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="co">// position, a hash. Returns the position of the next small table, or 0</span></span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="co">// after the last one. A scan that calls scan() again with the returned</span></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a><span class="co">// position, even after the table changed, visits every key that was</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a><span class="co">// there all along, once.</span></span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> F<span class="op">&gt;</span></span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a><span class="dt">size_t</span> scan<span class="op">(</span><span class="dt">size_t</span> position<span class="op">,</span> F f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> t <span class="op">=</span> table_of<span class="op">(</span>position<span class="op">);</span></span>
+<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> depth <span class="op">=</span> t<span class="op">.</span>depth<span class="op">;</span></span>
+<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;=</span> t<span class="op">.</span>mask<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>i <span class="op">+</span> <span class="dv">8</span> <span class="op">&lt;=</span> t<span class="op">.</span>mask <span class="op">&amp;&amp;</span> t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i <span class="op">+</span> <span class="dv">8</span><span class="op">].</span>node<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-12"><a href="#cb21-12" aria-hidden="true" tabindex="-1"></a>            prefetch<span class="op">(</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i <span class="op">+</span> <span class="dv">8</span><span class="op">].</span>node<span class="op">);</span></span>
+<span id="cb21-13"><a href="#cb21-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb21-14"><a href="#cb21-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">].</span>node<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-15"><a href="#cb21-15" aria-hidden="true" tabindex="-1"></a>            f<span class="op">(*</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">].</span>node<span class="op">);</span></span>
+<span id="cb21-16"><a href="#cb21-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb21-17"><a href="#cb21-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-18"><a href="#cb21-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>depth <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-19"><a href="#cb21-19" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb21-20"><a href="#cb21-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-21"><a href="#cb21-21" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> shift <span class="op">=</span> <span class="dv">64</span> <span class="op">-</span> depth<span class="op">;</span></span>
+<span id="cb21-22"><a href="#cb21-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">((</span>position <span class="op">&gt;&gt;</span> shift<span class="op">)</span> <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">&lt;&lt;</span> shift<span class="op">;</span>  <span class="co">// 0 after the last one</span></span>
+<span id="cb21-23"><a href="#cb21-23" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A position is a hash, the first of a small table’s range of hashes,
+and <code>scan()</code> returns the first hash of the next range.
+Growing a small table doesn’t change its range. Splitting one divides
+its range in two: if the table is ahead of the scan, the scan visits
+both halves; if it’s behind, the scan has visited all its keys already.
+So a scan that yields between small tables, while other clients add and
+delete keys, visits each key that is there all along exactly once, and
+never starts over. And it’s fast: it walks each small table’s slots in
+the order they lie in memory, and prefetches the node of the slot eight
+ahead. With <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>’s
+950,000 keys, a <code>KEYS</code> that matches nothing took 15.6
+milliseconds, where version 8 took 63.4, and Valkey 18.9, without
+yielding.</p>
+<h3 class="unnumbered" id="evicting-keys---maxmemory">Evicting keys:
+<code>--maxmemory</code></h3>
+<p>Redis can keep its data within a limit, <code>--maxmemory</code>, by
+evicting keys when it’s over: with
+<code>--maxmemory-policy allkeys-lru</code>, the keys used least
+recently. Shoal’s version 12 does the same, on each shard, with the
+shard’s part of the limit:</p>
+<div class="code-file">
+<code>shoal/v12/commands.hh</code>
+</div>
+<div class="sourceCode" id="cb22"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="co">// With --maxmemory: about how much memory the shard&#39;s keys and values</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="co">// take, the most they may take, and how many keys were evicted to keep</span></span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="co">// them there.</span></span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a><span class="dt">size_t</span> used_memory <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a><span class="dt">size_t</span> maxmemory <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a><span class="dt">uint64_t</span> evicted_keys <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span></code></pre></div>
+<p>A reclaimer would be one way: evict keys when Seastar’s allocator
+runs low. But <code>--maxmemory</code> is a limit that the user chooses,
+as in Redis, usually well below the memory that Shoal has, which leaves
+the rest for connections, requests and replies; a reclaimer is called
+only when the shard is nearly full. And Shoal’s keys and values are
+small objects of many sizes, so evicting them would give back few pages,
+as the trap above showed, to the buffers that need them. So Shoal counts
+the memory of its keys itself, as Redis does, with an estimate for each
+key:</p>
+<div class="code-file">
+<code>shoal/v12/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb23"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The time, in milliseconds, for remembering when a key was last used.</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="co">// expiry_clock is lowres_clock, which is cheap enough to read on every</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a><span class="co">// lookup.</span></span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a><span class="dt">uint32_t</span> lru_clock<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">std::</span>chrono::duration_cast<span class="op">&lt;</span><span class="bu">std::</span>chrono::milliseconds<span class="op">&gt;(</span></span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a>        expiry_clock<span class="op">::</span>now<span class="op">().</span>time_since_epoch<span class="op">()).</span>count<span class="op">();</span></span>
+<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb23-8"><a href="#cb23-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-9"><a href="#cb23-9" aria-hidden="true" tabindex="-1"></a><span class="co">// About how much memory a key and its value take: the table&#39;s node, of 64</span></span>
+<span id="cb23-10"><a href="#cb23-10" aria-hidden="true" tabindex="-1"></a><span class="co">// bytes, and its share of the slots, 16 bytes each, in a small table</span></span>
+<span id="cb23-11"><a href="#cb23-11" aria-hidden="true" tabindex="-1"></a><span class="co">// between three eighths and three quarters full; what the key, a string</span></span>
+<span id="cb23-12"><a href="#cb23-12" aria-hidden="true" tabindex="-1"></a><span class="co">// value or a list&#39;s elements keep outside themselves; an expiration time;</span></span>
+<span id="cb23-13"><a href="#cb23-13" aria-hidden="true" tabindex="-1"></a><span class="co">// and a list&#39;s deque, which starts with a block of 512 bytes, for 32</span></span>
+<span id="cb23-14"><a href="#cb23-14" aria-hidden="true" tabindex="-1"></a><span class="co">// elements of 16 bytes.</span></span>
+<span id="cb23-15"><a href="#cb23-15" aria-hidden="true" tabindex="-1"></a><span class="dt">size_t</span> footprint<span class="op">(</span><span class="at">const</span> key_string<span class="op">&amp;</span> key<span class="op">,</span> <span class="at">const</span> entry<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb23-16"><a href="#cb23-16" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> bytes <span class="op">=</span> <span class="dv">100</span> <span class="op">+</span> <span class="op">(</span>key<span class="op">.</span>size<span class="op">()</span> <span class="op">&gt;</span> key_inline_size <span class="op">?</span> key<span class="op">.</span>size<span class="op">()</span> <span class="op">:</span> <span class="dv">0</span><span class="op">);</span></span>
+<span id="cb23-17"><a href="#cb23-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>e<span class="op">.</span>expires<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb23-18"><a href="#cb23-18" aria-hidden="true" tabindex="-1"></a>        bytes <span class="op">+=</span> <span class="kw">sizeof</span><span class="op">(</span>expiration<span class="op">);</span></span>
+<span id="cb23-19"><a href="#cb23-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb23-20"><a href="#cb23-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span><span class="kw">auto</span><span class="op">*</span> s <span class="op">=</span> <span class="bu">std::</span>get_if<span class="op">&lt;</span>sstring<span class="op">&gt;(&amp;</span>e<span class="op">.</span>value<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb23-21"><a href="#cb23-21" aria-hidden="true" tabindex="-1"></a>        bytes <span class="op">+=</span> s<span class="op">-&gt;</span>size<span class="op">()</span> <span class="op">&gt;</span> <span class="dv">15</span> <span class="op">?</span> s<span class="op">-&gt;</span>size<span class="op">()</span> <span class="op">:</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb23-22"><a href="#cb23-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb23-23"><a href="#cb23-23" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> l <span class="op">=</span> <span class="op">*</span><span class="bu">std::</span>get<span class="op">&lt;</span>list_ptr<span class="op">&gt;(</span>e<span class="op">.</span>value<span class="op">);</span></span>
+<span id="cb23-24"><a href="#cb23-24" aria-hidden="true" tabindex="-1"></a>        bytes <span class="op">+=</span> <span class="dv">672</span> <span class="op">+</span> <span class="dv">16</span> <span class="op">*</span> l<span class="op">.</span>size<span class="op">()</span> <span class="op">+</span> l<span class="op">.</span>outside_bytes<span class="op">();</span></span>
+<span id="cb23-25"><a href="#cb23-25" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb23-26"><a href="#cb23-26" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> bytes<span class="op">;</span></span>
+<span id="cb23-27"><a href="#cb23-27" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb23-28"><a href="#cb23-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb23-29"><a href="#cb23-29" aria-hidden="true" tabindex="-1"></a><span class="co">// Called after a key may have changed: updates its footprint, and the</span></span>
+<span id="cb23-30"><a href="#cb23-30" aria-hidden="true" tabindex="-1"></a><span class="co">// shard&#39;s used_memory.</span></span>
+<span id="cb23-31"><a href="#cb23-31" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> account<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="bu">std::</span>string_view key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb23-32"><a href="#cb23-32" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> db<span class="op">.</span>data<span class="op">.</span>find<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb23-33"><a href="#cb23-33" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">!=</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb23-34"><a href="#cb23-34" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> e <span class="op">=</span> it<span class="op">-&gt;</span>second<span class="op">;</span></span>
+<span id="cb23-35"><a href="#cb23-35" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>used_memory <span class="op">-=</span> e<span class="op">.</span>footprint<span class="op">;</span></span>
+<span id="cb23-36"><a href="#cb23-36" aria-hidden="true" tabindex="-1"></a>        e<span class="op">.</span>footprint <span class="op">=</span> footprint<span class="op">(</span>it<span class="op">-&gt;</span>first<span class="op">,</span> e<span class="op">);</span></span>
+<span id="cb23-37"><a href="#cb23-37" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>used_memory <span class="op">+=</span> e<span class="op">.</span>footprint<span class="op">;</span></span>
+<span id="cb23-38"><a href="#cb23-38" aria-hidden="true" tabindex="-1"></a>        e<span class="op">.</span>last_used <span class="op">=</span> lru_clock<span class="op">();</span></span>
+<span id="cb23-39"><a href="#cb23-39" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb23-40"><a href="#cb23-40" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Every change is recorded in the log, with its key, so
+<code>record()</code> calls <code>account()</code>, and the count is
+right after every command. The estimate is close: a table of 950,000
+keys with short values took 101 bytes for each, by
+<code>memory::stats()</code>. The estimate must also be cheap: the first
+version added up a list’s elements each time, which made each
+<code>RPUSH</code> to a long list slower than the one before, so a list
+counts its bytes as elements come and go.</p>
+<p>When the shard is over its limit, the next command evicts keys
+first:</p>
+<div class="code-file">
+<code>shoal/v12/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb24"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="co">// With --maxmemory: while the shard&#39;s keys take more than their part, evict</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="co">// keys, as Redis&#39;s allkeys-lru policy does: sample a few keys at random,</span></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a><span class="co">// and evict the one that was used least recently. At most 64 keys at a time,</span></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a><span class="co">// so that one command never waits long.</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> evict<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a>    <span class="at">static</span> <span class="at">thread_local</span> <span class="bu">std::</span>minstd_rand random<span class="op">;</span></span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">64</span> <span class="op">&amp;&amp;</span> db<span class="op">.</span>used_memory <span class="op">&gt;</span> db<span class="op">.</span>maxmemory<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> victim <span class="op">=</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">();</span></span>
+<span id="cb24-9"><a href="#cb24-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> sample <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> sample <span class="op">&lt;</span> <span class="dv">5</span><span class="op">;</span> sample<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb24-10"><a href="#cb24-10" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> it <span class="op">=</span> db<span class="op">.</span>data<span class="op">.</span>sample<span class="op">(</span>random<span class="op">);</span></span>
+<span id="cb24-11"><a href="#cb24-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb24-12"><a href="#cb24-12" aria-hidden="true" tabindex="-1"></a>                <span class="cf">return</span><span class="op">;</span></span>
+<span id="cb24-13"><a href="#cb24-13" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb24-14"><a href="#cb24-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>victim <span class="op">==</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">()</span> <span class="op">||</span></span>
+<span id="cb24-15"><a href="#cb24-15" aria-hidden="true" tabindex="-1"></a>                    it<span class="op">-&gt;</span>second<span class="op">.</span>last_used <span class="op">&lt;</span> victim<span class="op">-&gt;</span>second<span class="op">.</span>last_used<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-16"><a href="#cb24-16" aria-hidden="true" tabindex="-1"></a>                victim <span class="op">=</span> it<span class="op">;</span></span>
+<span id="cb24-17"><a href="#cb24-17" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb24-18"><a href="#cb24-18" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb24-19"><a href="#cb24-19" aria-hidden="true" tabindex="-1"></a>        <span class="co">// As in Redis, the log records an eviction as a DEL.</span></span>
+<span id="cb24-20"><a href="#cb24-20" aria-hidden="true" tabindex="-1"></a>        sstring key<span class="op">(</span>victim<span class="op">-&gt;</span>first<span class="op">.</span>data<span class="op">(),</span> victim<span class="op">-&gt;</span>first<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb24-21"><a href="#cb24-21" aria-hidden="true" tabindex="-1"></a>        erase_key<span class="op">(</span>db<span class="op">,</span> victim<span class="op">);</span></span>
+<span id="cb24-22"><a href="#cb24-22" aria-hidden="true" tabindex="-1"></a>        record<span class="op">(</span>db<span class="op">,</span> <span class="op">{</span><span class="st">&quot;DEL&quot;</span><span class="op">,</span> key<span class="op">});</span></span>
+<span id="cb24-23"><a href="#cb24-23" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>evicted_keys<span class="op">++;</span></span>
+<span id="cb24-24"><a href="#cb24-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb24-25"><a href="#cb24-25" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Like Redis, Shoal doesn’t keep the keys in order of use, which would
+cost memory and time on every lookup, but samples five keys at random
+and evicts the one used least recently, an approximation that is good
+enough for a cache. Each lookup records the time in the key’s entry,
+from <code>lowres_clock</code>, which costs only 0.2 ns to read (<a
+href="ch-time.html#ch-time">chapter 9</a>). <code>sample()</code>
+chooses a random small table, and in it, the first key from a random
+slot on:</p>
+<div class="code-file">
+<code>shoal/v12/table.hh</code>
+</div>
+<div class="sourceCode" id="cb25"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A key chosen at random, or end() if the table is empty: a random</span></span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a><span class="co">// small table, and in it, the first key from a random slot on.</span></span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Random<span class="op">&gt;</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a>iterator sample<span class="op">(</span>Random<span class="op">&amp;</span> random<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>_size <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> end<span class="op">();</span></span>
+<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb25-8"><a href="#cb25-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb25-9"><a href="#cb25-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> t <span class="op">=</span> _tables<span class="op">[</span>random<span class="op">()</span> <span class="op">%</span> _tables<span class="op">.</span>size<span class="op">()];</span></span>
+<span id="cb25-10"><a href="#cb25-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>t<span class="op">.</span>size <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb25-11"><a href="#cb25-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb25-12"><a href="#cb25-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb25-13"><a href="#cb25-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> random<span class="op">()</span> <span class="op">&amp;</span> t<span class="op">.</span>mask<span class="op">;</span> <span class="op">;</span> i <span class="op">=</span> <span class="op">(</span>i <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">&amp;</span> t<span class="op">.</span>mask<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb25-14"><a href="#cb25-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">].</span>node<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb25-15"><a href="#cb25-15" aria-hidden="true" tabindex="-1"></a>                <span class="cf">return</span> iterator<span class="op">(</span>t<span class="op">.</span><span class="ex">slots</span><span class="op">[</span>i<span class="op">].</span>node<span class="op">);</span></span>
+<span id="cb25-16"><a href="#cb25-16" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb25-17"><a href="#cb25-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb25-18"><a href="#cb25-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb25-19"><a href="#cb25-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The tests check that writing far more than the limit keeps the memory
+near the limit, and keeps the keys written last, and a key read again
+and again, as they do for Valkey. Valkey’s clock for this ticks once a
+second, so the tests wait a second between the keys they expect to keep
+and the others.</p>
+<h3 class="unnumbered"
+id="throughput-against-version-8-and-valkey">Throughput against version
+8 and Valkey</h3>
+<p>As in <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>,
+we measured with <code>valkey-benchmark</code>: 40 million
+<code>SET</code>s, and then <code>GET</code>s for half a minute, in
+pipelines of 64 requests, on 64 connections, with random keys out of ten
+million, and with a single key. Version 12 ran without its log, as
+Valkey did, and its numbers are the best of three runs, in millions of
+requests a second; version 8’s and Valkey’s are <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>’s:</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr>
+<th>Server</th>
+<th>Cores</th>
+<th><code>SET</code>, random keys</th>
+<th><code>GET</code>, random keys</th>
+<th><code>SET</code>, one key</th>
+<th><code>GET</code>, one key</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Shoal 8</td>
+<td>1</td>
+<td>1.26</td>
+<td>1.28</td>
+<td>3.35</td>
+<td>3.75</td>
+</tr>
+<tr>
+<td>Shoal 8</td>
+<td>2</td>
+<td>2.23</td>
+<td>2.28</td>
+<td>5.26</td>
+<td>5.79</td>
+</tr>
+<tr>
+<td>Shoal 8</td>
+<td>3</td>
+<td>3.10</td>
+<td>3.38</td>
+<td>6.79</td>
+<td>7.21</td>
+</tr>
+<tr>
+<td>Shoal 8</td>
+<td>4</td>
+<td>4.15</td>
+<td>4.36</td>
+<td>8.51</td>
+<td>8.45</td>
+</tr>
+<tr>
+<td>Shoal 12</td>
+<td>1</td>
+<td>3.12</td>
+<td>3.40</td>
+<td>4.07</td>
+<td>4.56</td>
+</tr>
+<tr>
+<td>Shoal 12</td>
+<td>2</td>
+<td>4.17</td>
+<td>4.43</td>
+<td>5.78</td>
+<td>6.32</td>
+</tr>
+<tr>
+<td>Shoal 12</td>
+<td>3</td>
+<td>5.96</td>
+<td>6.00</td>
+<td>6.99</td>
+<td>7.27</td>
+</tr>
+<tr>
+<td>Shoal 12</td>
+<td>4</td>
+<td>7.76</td>
+<td>7.23</td>
+<td>7.82</td>
+<td>8.39</td>
+</tr>
+<tr>
+<td>Valkey</td>
+<td>1</td>
+<td>1.96</td>
+<td>2.98</td>
+<td>2.55</td>
+<td>3.31</td>
+</tr>
+<tr>
+<td>Valkey</td>
+<td>2</td>
+<td>2.49</td>
+<td>4.27</td>
+<td>3.59</td>
+<td>5.25</td>
+</tr>
+<tr>
+<td>Valkey</td>
+<td>3</td>
+<td>2.34</td>
+<td>3.86</td>
+<td>3.21</td>
+<td>4.50</td>
+</tr>
+<tr>
+<td>Valkey</td>
+<td>4</td>
+<td>2.24</td>
+<td>3.61</td>
+<td>3.05</td>
+<td>4.23</td>
+</tr>
+</tbody>
+</table>
+<p>With random keys, one shard of version 12 does 2.5 times as many
+<code>SET</code>s as version 8, and 2.7 times as many <code>GET</code>s,
+and more than Valkey’s one thread: 3.12 million <code>SET</code>s
+against 1.96, and 3.40 million <code>GET</code>s against 2.98. On four
+shards, it does 7.76 million <code>SET</code>s and 7.23 million
+<code>GET</code>s: 1.9 times as many <code>SET</code>s as version 8, and
+two thirds more <code>GET</code>s than either version 8 or Valkey at its
+best.</p>
+<p>But version 12 gains less from each added shard than version 8 did:
+with random keys, two shards do 1.3 times as many <code>GET</code>s as
+one, where version 8’s did 1.8 times as many. <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">Chapter 15</a>
+modeled this with a fraction
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>f</mi><annotation encoding="application/x-tex">f</annotation></semantics></math>,
+how much more a request costs when it’s forwarded to another shard than
+when it’s executed on its connection’s own, and fitted it to random
+keys,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>f</mi><mo>=</mo><mn>0.25</mn></mrow><annotation encoding="application/x-tex">f = 0.25</annotation></semantics></math>.
+Fitted the same way to one key, from the table above,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>f</mi><annotation encoding="application/x-tex">f</annotation></semantics></math>
+was 0.59 for version 8, and is 0.89 for version 12. In nanoseconds, a
+forwarded <code>GET</code> costs 158 more than a local one in version 8,
+and 195 more in version 12, which also prefetches the keys of the
+batches it forwards. But even version 8’s 158 nanoseconds would be a
+larger fraction of version 12’s requests, 0.72, because they got
+cheaper: a faster shard makes the same overhead weigh more, so the
+scaling looks worse while every shard got faster. With random keys,
+forwarded requests also gain less from prefetching, since a batch of
+them is often short, and its first requests have no time to prefetch
+for.</p>
+<h2 class="unnumbered" id="exercises-19">Exercises</h2>
+<ol type="1">
+<li><p>Add Redis’s <code>SCAN cursor</code>, which <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>’s
+exercise 1 also asked for, so that its cursor never starts over: encode
+in the cursor a shard and a position from <code>scan()</code>. Test it
+while another client adds and deletes keys, and check that every key
+that exists throughout is returned exactly once.</p></li>
+<li><p>In <code>allocations.cc</code>, allocate a thousand blocks of a
+megabyte, and then free every other one. How much memory does
+<code>memory::stats()</code> say is free? What is the largest allocation
+that succeeds now? Explain both numbers with the buddy
+allocator.</p></li>
+<li><p>In <code>reclaimer.cc</code>, make the blobs 1 KB rather than a
+megabyte, and add two million of them. Does the cache still keep the
+shard full, despite the trap described above? Why? Then make the
+reclaimer drop blobs at random rather than the oldest. What
+changes?</p></li>
+<li><p>Measure the lesson of version 12’s node: add an 8-byte field to
+<code>entry</code>, and check with <code>sizeof</code> which of the
+allocator’s sizes the node now takes. Measure <code>GET</code>s of
+random keys out of ten million, before and after, on one shard. Then
+make the field 16, 24 and 64 bytes. Does the cost jump, as it did in the
+chapter’s story? Why, or why not?</p></li>
+<li><p>Shoal 12 prefetches the slot of the request eight ahead, and the
+node of the request four ahead. Try other distances, such as 2 and 1, 4
+and 2, and 16 and 8, and measure <code>GET</code>s of random keys on one
+shard. Which is fastest? To find out why, count how many requests
+<code>prefetch_ahead()</code> finds parsed and waiting, each time it’s
+called.</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-scheduling-groups.html">Chapter 19: Scheduling groups</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-outside-world.html">Chapter 21: Blocking code and the outside world</a></span>
+</nav>
+</body>
+</html>

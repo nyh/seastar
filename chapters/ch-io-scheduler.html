@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 18: The I/O scheduler – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-files-and-storage.html" />
+  <link rel="next" href="part-performance.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-files-and-storage.html" accesskey="p">Chapter 17: Files and storage</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="part-performance.html" accesskey="n">Part V: Isolation and performance</a></span>
+</nav>
+<main>
+<h1 data-number="18" id="ch-io-scheduler"><span
+class="header-section-number">18</span> The I/O scheduler</h1>
+<p><a
+href="ch-files-and-storage.html#ch-files-and-storage">Chapter 17</a>
+measured a disk’s trade-off: with more reads in flight, it does more of
+them a second, but each one waits longer, and beyond some point, more
+requests in flight buy nothing but waiting, since a request waits for
+those ahead of it. Linux accepts far more requests than that: on the
+laptop, it queues up to 1,023 for each of the disk’s hardware queues
+(the file <code>/sys/block/nvme0n1/queue/nr_requests</code> says so).
+And once a request is in that queue, nothing can move it ahead or take
+it back: the disk works through what it was given in an order of its
+own, knowing nothing about which requests someone is waiting for.</p>
+<p>That matters, because a server often has several kinds of disk work
+going on at the same time: some that clients wait for, and some in the
+background. ScyllaDB, for example, reads the data that its clients ask
+for, writes its commit log, and compacts its files, all at the same
+time. If every request went to the disk as soon as it was made, a burst
+of large background writes would fill the disk’s queue, and a read that
+a client waits for would wait behind them (<a
+href="#fig:disk-queues">Figure 18.1</a>). Shoal will soon have the same
+problem. Its log grows forever, so Shoal version 11 will add a <em>log
+rewrite</em>, which writes a new, compact log in the background, while
+clients wait for their changes to be committed to the current one.</p>
+<figure id="fig:disk-queues">
+<img src="figures/disk-queues.svg" data-placement="h"
+alt="A read (R) that a client waits for, and background writes (W), without and with Seastar’s queue in front of the disk." />
+<figcaption>Figure 18.1: A read (R) that a client waits for, and
+background writes (W), without and with Seastar’s queue in front of the
+disk.</figcaption>
+</figure>
+<p>So Seastar keeps a queue of its own in front of every disk, and sends
+the disk only as much as it can do in a short time, the <em>latency
+goal</em>: by default 0.75 ms, one and a half times the task quota of <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>,
+the time for which the reactor runs tasks before it polls again. The
+rest waits in Seastar’s queue, where Seastar, rather than the disk,
+chooses what goes next. To choose, it must know what kind of work each
+request is. A program puts each kind of work in a <em>scheduling
+group</em> of its own, such as one for the reads that clients wait for
+and one for background writes, and gives each group a number of
+<em>shares</em>. Every request belongs to the group of the fiber that
+made it, and Seastar sends each group’s requests to the disk in
+proportion to its shares; a group with nothing to do leaves its part to
+the others. (Scheduling groups divide the CPU too, as <a
+href="ch-case-for-seastar.html#ch-case-for-seastar">chapter 1</a>
+mentioned, and in the same proportions, as <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>
+will explain.)</p>
+<p>A read that a client waits for can then go to the disk ahead of
+writes that were made before it, and in the disk, it waits only for the
+little that’s already there. This doesn’t make the disk any faster: the
+requests still wait, only in Seastar’s queue instead of the disk’s. What
+Seastar’s queue buys is control over which of them waits: it divides the
+disk between the groups as their shares ask, and it can also cancel a
+request that hasn’t been sent yet. This is the <em>I/O
+scheduler</em>.</p>
+<p>This chapter shows what the scheduler needs to know about the disk
+and how to measure it, then what the scheduler does with the
+measurements, how to cap a group’s bandwidth, and last, how to cancel
+I/O that’s no longer wanted. It has no new version of Shoal: version 11,
+whose log rewrite runs in a scheduling group of its own, comes in the
+next chapter, <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>,
+with the rest of scheduling groups.</p>
+<h2 class="unnumbered"
+id="what-seastar-needs-to-know-about-the-disk">What Seastar needs to
+know about the disk</h2>
+<p>The I/O scheduler, to do its job, must know the disk’s capacity: how
+many reads and writes it can do a second, and how many bytes a second it
+can read and write. From these four rates, the scheduler works out how
+much the disk can do in the latency goal, which is how much it lets be
+in flight: the limit is in the disk’s time, not in a number of requests.
+But Seastar doesn’t measure these rates when a program starts: the
+program must be given them, with options that the next section shows,
+and this book’s programs, run without those options, weren’t.</p>
+<p><a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">Chapter 2</a>
+promised to explain two lines that the programs of this book log when
+they start. They’re about these rates, which the programs weren’t
+given:</p>
+<pre><code>INFO  [shard 0:main] io - IO queue was unable to find a suitable maximum request length, the search was cut-off early at: 16MB
+INFO  [shard 0:main] io - IO queue was unable to find a suitable maximum request length, the search was cut-off early at: 16MB</code></pre>
+<p>When a program starts, the I/O scheduler of each disk works out its
+<em>maximum request length</em>: the largest request that the disk can
+do within the latency goal. A larger request would keep the disk busy
+for longer than the goal allows, so Seastar splits it into pieces of
+that length. To find it, the scheduler computes, from the four rates,
+how long a request of 512 bytes takes, then of 1 KB, 2 KB, and so on,
+doubling, and stops at the first that takes longer than the latency
+goal; the length before it is the maximum. When it wasn’t given the
+rates, the scheduler takes the disk to be infinitely fast: every request
+takes no time, so the doubling never finds one that’s too long. It gives
+up at 16 MB, the longest request that Seastar allows, and logs the
+message above, once for writes and once for reads.</p>
+<p>The message is harmless, but what it means isn’t:</p>
+<div class="sidebar">
+<p><strong>Without the disk’s properties, there’s no I/O
+scheduling.</strong> The scheduler is switched off. To an infinitely
+fast disk, every request can go immediately, so none ever waits in
+Seastar’s queue, and with an empty queue there’s nothing to choose. The
+shares of the scheduling groups, which <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>
+gives them, then divide the CPU but not the disk. That’s fine for this
+book’s examples, and for a program that does little I/O. A server that
+reads, writes and compacts at the same time needs the scheduler, and
+needs to tell it about its disk.</p>
+</div>
+<h2 class="unnumbered" id="measuring-the-disk">Measuring the disk</h2>
+<p>Seastar’s program <code>iotune</code>, in its <code>apps/</code>
+directory, measures a disk, and writes what it found in a YAML file:</p>
+<pre><code>iotune --evaluation-directory /var/lib/myserver --properties-file io_properties.yaml</code></pre>
+<p>It writes and reads files in the directory, for a few minutes, as
+hard as it can, and records four numbers: how many reads and writes a
+second the disk can do (its <em>IOPS</em>), and how many bytes a second
+it can read and write (its <em>bandwidth</em>). On the laptop:</p>
+<pre><code>Measuring sequential write bandwidth: 1546 MiB/s (deviation 6%)
+Measuring sequential read bandwidth: 6243 MiB/s
+Measuring random write IOPS: 39626 IOPS (deviation 17%)
+Measuring random read IOPS: 358333 IOPS (deviation 26%)
+Writing result to io_properties.yaml</code></pre>
+<pre><code>disks:
+  - mountpoint: /home
+    read_iops: 358333
+    read_bandwidth: 6547300352
+    write_iops: 39626
+    write_bandwidth: 1621190784</code></pre>
+<p>The disk reads nine times as many random blocks a second as it
+writes, and reads four times as many bytes. The deviations say how much
+the measurements varied while <code>iotune</code> took them: a disk
+isn’t a constant, and <code>iotune</code> is best run on an idle
+machine, more than once.</p>
+<p>A program is given the file with <code>--io-properties-file</code>,
+or the YAML itself with <code>--io-properties</code>. ScyllaDB runs
+<code>iotune</code> when it’s set up on a machine, in its script
+<code>scylla_io_setup</code>.</p>
+<p>The file may say more about a disk than the four numbers:</p>
+<ul>
+<li><strong><code>mountpoints:</code></strong>, a list instead of
+<code>mountpoint:</code>, gives a single queue to several file systems
+on one disk, such as volumes of LVM, so that they share the disk instead
+of each counting on all of it.</li>
+<li><strong><code>read_saturation_length</code> and
+<code>write_saturation_length</code></strong> are the shortest requests
+that read or write as fast as the disk can, which
+<code>iotune --saturation both</code> measures, slowly. A file’s
+<code>disk_read_max_length()</code> and
+<code>disk_write_max_length()</code> then recommend them as the longest
+requests, and Seastar’s file streams cap their buffers at them: a longer
+request would read or write no faster, and only make the requests of
+other classes wait longer behind it.</li>
+<li><strong><code>physical_block_size</code></strong> makes Seastar
+align every write to the disk’s physical block, so that the disk never
+has to read a block in order to rewrite part of it. Seastar asks the
+disk for its block size; this is for a disk that reports a smaller one
+than it uses, which <code>iotune --detect-physical-block-size</code>
+detects, by timing writes of different alignments.</li>
+<li><strong><code>duplex: true</code></strong> gives reads and writes a
+queue and a token bucket each, for a disk that does both at the same
+time without either slowing the other.</li>
+</ul>
+<p>The two messages about the disk don’t go away. Seastar makes a queue
+for each disk in the properties, and also one for all the disks that the
+properties don’t mention, which still knows nothing about them, and
+still logs the two lines. The queue of the laptop’s disk found its
+maximum request length, and said nothing. With
+<code>--logger-log-level io=debug</code>, each queue logs its latency
+goal, which shows both queues:</p>
+<pre><code>DEBUG [shard 0:main] io - IO queue uses 0.75ms latency goal for /home
+DEBUG [shard 0:main] io - IO queue uses 0.75ms latency goal for
+INFO  [shard 0:main] io - IO queue was unable to find a suitable maximum request length, the search was cut-off early at: 16MB
+INFO  [shard 0:main] io - IO queue was unable to find a suitable maximum request length, the search was cut-off early at: 16MB</code></pre>
+<p>On the laptop, <code>iotune</code> didn’t want to run at all, at
+first:</p>
+<pre><code>ERROR [shard 0:main] iotune - Linux AIO is not supported by filesystem at /home/nyh/tmp/iotune</code></pre>
+<p>Before it measures, <code>iotune</code> checks that the disk’s file
+system really does writes asynchronously. It writes a thousand blocks to
+a file of its own, with Linux AIO, and counts how often the call that
+only submits a write had to wait for it instead; more than once in ten
+writes fails the check. XFS and ext4 pass it. btrfs, the laptop’s file
+system, fails it on every write: as “File systems” in <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>
+explained, btrfs does direct writes synchronously, and a Seastar program
+avoids waiting for them only because every write takes a detour through
+another thread, which costs time and CPU. That’s why that chapter
+recommended XFS or ext4 for a Seastar server’s data. To measure the
+laptop’s disk anyway, this chapter used a copy of <code>iotune</code>
+without the check, in a directory where btrfs doesn’t compress (as <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>
+explained, compression would measure the file system instead of the
+disk).</p>
+<h2 class="unnumbered" id="how-the-scheduler-decides">How the scheduler
+decides</h2>
+<p>With the four numbers, the scheduler can tell what a request costs:
+the share of a second of the disk’s time it takes. A read of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math>
+bytes costs</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mfrac><mn>1</mn><mtext mathvariant="italic">𝑟𝑒𝑎𝑑 𝐼𝑂𝑃𝑆</mtext></mfrac><mo>+</mo><mfrac><mi>b</mi><mtext mathvariant="italic">𝑟𝑒𝑎𝑑 𝑏𝑎𝑛𝑑𝑤𝑖𝑑𝑡ℎ</mtext></mfrac></mrow><annotation encoding="application/x-tex">\frac{1}{\textit{read IOPS}} + \frac{b}{\textit{read bandwidth}}</annotation></semantics></math></p>
+<p>and a write the same, with the write numbers. Seastar’s own
+documentation (<code>doc/io-scheduler.md</code>) shows that the disk is
+busy but not overloaded when the costs of the requests it’s given add up
+to at most one second a second, whatever the mix of reads and writes,
+small and large. On the laptop, a read of 4 KB costs 3.4 µs, most of it
+the read itself (1/358,333 of a second) rather than its bytes, and a
+write of 128 KB costs 106 µs, three quarters of it its bytes.</p>
+<p>The scheduler enforces that with a <em>token bucket</em>. Tokens flow
+into the bucket at the rate of one second’s worth a second. A request is
+sent to the disk only when the bucket holds the tokens it costs, which
+it takes; otherwise, it waits in Seastar’s queue. The bucket holds at
+most the tokens of the latency goal, so after a quiet moment, the disk
+is sent at most that much at a time: whatever is sent together, the disk
+finishes in about the latency goal, which a program can change with
+<code>--io-latency-goal-ms</code>. This is also why no request may be
+longer than the maximum request length: a longer one would cost more
+tokens than the bucket can hold.</p>
+<p>The disk is shared by all the shards, and so is the bucket: by
+default, one for the shards of each NUMA node
+(<code>--num-io-groups</code> sets the number of such groups). A shard
+doesn’t wait for the tokens to be there before it takes them: it
+reserves them, which may put the bucket in debt, and sends the request
+when the bucket’s income has paid for its place in line. So the shards’
+requests go to the disk in the order in which they were reserved, as
+customers who take a numbered ticket are served in order, and no shard
+can take the tokens that another is waiting for.</p>
+<p>This is the kind of sharing that <a
+href="ch-case-for-seastar.html#ch-case-for-seastar">chapter 1</a> warned
+about. The bucket is a few counters in memory, which the shards update
+with atomic operations, so the cache line that holds them moves from
+core to core. Seastar accepts this because the alternatives were worse.
+Until 2020, a few shards were the disk’s <em>coordinators</em>: they
+sent the requests to the disk, and the other shards passed their
+requests to them as messages. A coordinator could be overloaded, the
+other shards’ requests waited for the messages, and canceling a request
+needed another message. Dividing the disk’s capacity among the shards in
+fixed parts, which shares nothing, would leave the part of a shard that
+has no I/O to do unused, while other shards wait. Seastar also keeps the
+cost of the sharing small. A shard doesn’t reserve tokens for each
+request: it reserves them in batches, each at least the shard’s part of
+the latency goal (with 8 shards, an eighth of it). So when all the
+shards are busy, the cache line moves a few times for each shard in a
+latency goal, which costs a few microseconds in 0.75 ms. And because a
+group is one NUMA node’s, the line doesn’t move between the processors
+of a machine that has several.</p>
+<p>The scheduler also watches whether the disk keeps up, since a disk
+can be slower than its properties say: <code>iotune</code> measures a
+disk at its best, and a disk that’s busy with something else, or whose
+cache is full, is slower. If the disk completes requests more slowly
+than they’re sent, by more than 10%
+(<code>--io-flow-rate-threshold</code>, 1.1), the scheduler counts every
+request as costing more, by the ratio of the two rates, so that it sends
+less, until the disk catches up. Every 100 latency goals, 75 ms by
+default, the scheduler divides the requests that it sent in that time by
+those completed, and averages the ratio with the earlier ones, the new
+one weighing 5%, so that one slow moment doesn’t throttle the disk.</p>
+<p>The scheduler can’t measure exactly how fast the disk works: it
+learns that a request is done only when it next polls for completions, a
+little after the disk finished it. So it measures how fast it sees
+requests complete instead. Over 75 ms, the difference doesn’t matter:
+Seastar polls often, so it sees each completion soon after it
+happens.</p>
+<p>What’s in the queue is ordered by fair queueing between the
+<em>classes</em> of I/O. A request’s class is the scheduling group of
+the fiber that made it, the same groups that divide the CPU, with the
+same shares, as <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>
+will explain. When requests of two groups wait, each gets a part of the
+disk’s capacity in proportion to its shares; a group that has nothing to
+do leaves its part to the others.</p>
+<h2 class="unnumbered" id="reads-and-writes-together">Reads and writes,
+together</h2>
+<p>This program, <code>reads-and-writes.cc</code>, reads 4 KB at random
+offsets, with as many reads in flight as its option
+<code>--reads-in-flight</code> says (one, by default), for ten seconds,
+and measures how many it did, and how long each took:</p>
+<div class="code-file">
+<code>examples/io-scheduler/reads-and-writes.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads 4 KB at random places, with in_flight concurrent reads, until the</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="co">// time is up, and prints how many it did, and how long they took.</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> read_randomly<span class="op">(</span>file<span class="op">&amp;</span> f<span class="op">,</span> <span class="dt">uint64_t</span> size<span class="op">,</span> <span class="dt">int</span> in_flight<span class="op">,</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>                       clk<span class="op">::</span>duration duration<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>mt19937_64 random<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>uniform_int_distribution<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;</span> block<span class="op">(</span><span class="dv">0</span><span class="op">,</span> size <span class="op">/</span> <span class="dv">4096</span> <span class="op">-</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> ms<span class="op">;</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> parallel_for_each<span class="op">(</span><span class="bu">std::</span>views::iota<span class="op">(</span><span class="dv">0</span><span class="op">,</span> in_flight<span class="op">),</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>                               <span class="op">[&amp;]</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(</span>clk<span class="op">::</span>now<span class="op">()</span> <span class="op">&lt;</span> start <span class="op">+</span> duration<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> read_start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> f<span class="op">.</span>dma_read<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;(</span>block<span class="op">(</span>random<span class="op">)</span> <span class="op">*</span> <span class="dv">4096</span><span class="op">,</span> <span class="dv">4096</span><span class="op">);</span></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>            ms<span class="op">.</span>push_back<span class="op">(</span><span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> <span class="bu">std::</span>milli<span class="op">&gt;(</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>                clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> read_start<span class="op">).</span>count<span class="op">());</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> seconds <span class="op">=</span> <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">).</span>count<span class="op">();</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>ranges::sort<span class="op">(</span>ms<span class="op">);</span></span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;  reads: </span><span class="sc">{:.0f}</span><span class="st"> a second, </span><span class="sc">{:.3f}</span><span class="st"> ms on average, </span><span class="sc">{:.3f}</span><span class="st"> ms &quot;</span></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a>               <span class="st">&quot;for the slowest 1%</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> ms<span class="op">.</span>size<span class="op">()</span> <span class="op">/</span> seconds<span class="op">,</span></span>
+<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>               <span class="bu">std::</span>ranges::fold_left<span class="op">(</span>ms<span class="op">,</span> <span class="fl">0.0</span><span class="op">,</span> <span class="bu">std::</span>plus<span class="op">&lt;&gt;())</span> <span class="op">/</span> ms<span class="op">.</span>size<span class="op">(),</span></span>
+<span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>               ms<span class="op">[</span>ms<span class="op">.</span>size<span class="op">()</span> <span class="op">*</span> <span class="dv">99</span> <span class="op">/</span> <span class="dv">100</span><span class="op">]);</span></span>
+<span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Then it does the same while another fiber writes over another file,
+as fast as it can, with the block size and the number of writes in
+flight that <code>--write-size</code> and
+<code>--writes-in-flight</code> say (128 KB, and 16, by default):</p>
+<div class="code-file">
+<code>examples/io-scheduler/reads-and-writes.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Writes blocks over the file, from start to end and again, with</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co">// in_flight concurrent writes, until stop is set; returns the bytes written.</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;</span> write_constantly<span class="op">(</span>file<span class="op">&amp;</span> f<span class="op">,</span> <span class="dt">uint64_t</span> size<span class="op">,</span> <span class="dt">size_t</span> block<span class="op">,</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>                                  <span class="dt">int</span> in_flight<span class="op">,</span> <span class="at">const</span> <span class="dt">bool</span><span class="op">&amp;</span> stop<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> buf <span class="op">=</span> temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;::</span>aligned<span class="op">(</span>f<span class="op">.</span>memory_dma_alignment<span class="op">(),</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>                                               block<span class="op">);</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>mt19937_64 random<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> block<span class="op">;</span> i <span class="op">+=</span> <span class="dv">8</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> r <span class="op">=</span> random<span class="op">();</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>memcpy<span class="op">(</span>buf<span class="op">.</span>get_write<span class="op">()</span> <span class="op">+</span> i<span class="op">,</span> <span class="op">&amp;</span>r<span class="op">,</span> <span class="dv">8</span><span class="op">);</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> next <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> written <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> parallel_for_each<span class="op">(</span><span class="bu">std::</span>views::iota<span class="op">(</span><span class="dv">0</span><span class="op">,</span> in_flight<span class="op">),</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>                               <span class="op">[&amp;]</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(!</span>stop<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> pos <span class="op">=</span> next<span class="op">;</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>            next <span class="op">=</span> <span class="op">(</span>next <span class="op">+</span> block<span class="op">)</span> <span class="op">%</span> size<span class="op">;</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>            written <span class="op">+=</span> <span class="cf">co_await</span> f<span class="op">.</span>dma_write<span class="op">(</span>pos<span class="op">,</span> buf<span class="op">.</span>get<span class="op">(),</span> block<span class="op">);</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> written<span class="op">;</span></span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The reads and the writes are in scheduling groups of their own, with
+the shares that the options <code>--read-shares</code> and
+<code>--write-shares</code> give them, 1,000 each by default. Scheduling
+groups are the subject of the next chapter, <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>,
+which explains them in full; this program uses only the two functions it
+needs to put each kind of I/O in a class of its own.
+<code>create_scheduling_group()</code>, from
+<code>&lt;seastar/core/scheduling.hh&gt;</code>, makes a group with a
+name and its shares, and <code>with_scheduling_group()</code>, from
+<code>&lt;seastar/core/with_scheduling_group.hh&gt;</code>, runs a
+function in a group, so that the I/O the function does is in that
+group’s class:</p>
+<div class="code-file">
+<code>examples/io-scheduler/reads-and-writes.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> read_group <span class="op">=</span> <span class="cf">co_await</span> create_scheduling_group<span class="op">(</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    <span class="st">&quot;reads&quot;</span><span class="op">,</span> config<span class="op">[</span><span class="st">&quot;read-shares&quot;</span><span class="op">].</span>as<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;());</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> write_group <span class="op">=</span> <span class="cf">co_await</span> create_scheduling_group<span class="op">(</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="st">&quot;writes&quot;</span><span class="op">,</span> config<span class="op">[</span><span class="st">&quot;write-shares&quot;</span><span class="op">].</span>as<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;());</span></span></code></pre></div>
+<div class="code-file">
+<code>examples/io-scheduler/reads-and-writes.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;with the writes:</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="dt">bool</span> stop <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> written <span class="op">=</span> with_scheduling_group<span class="op">(</span>write_group<span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> write_constantly<span class="op">(</span>writes<span class="op">,</span> size<span class="op">,</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>        config<span class="op">[</span><span class="st">&quot;write-size&quot;</span><span class="op">].</span>as<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;()</span> <span class="op">&lt;&lt;</span> <span class="dv">10</span><span class="op">,</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>        config<span class="op">[</span><span class="st">&quot;writes-in-flight&quot;</span><span class="op">].</span>as<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;(),</span> stop<span class="op">);</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> with_scheduling_group<span class="op">(</span>read_group<span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> read_randomly<span class="op">(</span>reads<span class="op">,</span> size<span class="op">,</span> reads_in_flight<span class="op">,</span> duration<span class="op">);</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>stop <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> mb <span class="op">=</span> <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>written<span class="op">)</span> <span class="op">/</span> <span class="fl">1e6</span><span class="op">;</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;  writes: </span><span class="sc">{:.0f}</span><span class="st"> MB a second</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> mb <span class="op">/</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>           <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">).</span>count<span class="op">());</span></span></code></pre></div>
+<p>The program always puts the reads and the writes in their groups, but
+the groups matter only when the scheduler is on. Without the disk’s
+properties, as “What Seastar needs to know about the disk” explained,
+the scheduler is switched off: every request goes to the disk
+immediately, whatever its group’s shares. So each run below was made
+twice: without the disk’s properties, which shows the disk without an
+I/O scheduler, and with <code>iotune</code>’s, which shows what the
+scheduler changes.</p>
+<p>First, the program was run with its default options: one read in
+flight, and 16 writes of 128 KB in flight. The writes slowed the reads
+only a little. Alone, a read took 0.050 ms on average; beside the
+writes, it took 0.072 ms, and 0.17 ms for the slowest 1%. The results
+were the same with the disk’s properties and without them, and with any
+shares. The laptop’s disk, an NVMe SSD, served the one read quickly even
+among those writes, so the scheduler had nothing to improve.</p>
+<p>So the program was run harder: 64 reads in flight, and 64 writes of a
+megabyte, each group trying to use the whole disk. Without the disk’s
+properties, and then with them, each with equal shares, and with the
+writes’ shares lowered to 100 (runs of five seconds each, the best of
+eight without the properties and of three with them):</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>Properties</th>
+<th>Shares (reads:writes)</th>
+<th style="text-align: right;">Reads a second</th>
+<th style="text-align: right;">Slowest 1%</th>
+<th style="text-align: right;">Writes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>none</td>
+<td>1000:1000</td>
+<td style="text-align: right;">176,457</td>
+<td style="text-align: right;">0.69 ms</td>
+<td style="text-align: right;">1,077 MB/s</td>
+</tr>
+<tr>
+<td>none</td>
+<td>1000:100</td>
+<td style="text-align: right;">174,532</td>
+<td style="text-align: right;">0.72 ms</td>
+<td style="text-align: right;">1,072 MB/s</td>
+</tr>
+<tr>
+<td><code>iotune</code>’s</td>
+<td>1000:1000</td>
+<td style="text-align: right;">145,113</td>
+<td style="text-align: right;">1.23 ms</td>
+<td style="text-align: right;">789 MB/s</td>
+</tr>
+<tr>
+<td><code>iotune</code>’s</td>
+<td>1000:100</td>
+<td style="text-align: right;">262,632</td>
+<td style="text-align: right;">0.99 ms</td>
+<td style="text-align: right;">170 MB/s</td>
+</tr>
+</tbody>
+</table>
+<p>Without the properties, the shares changed nothing: every request
+went to the disk immediately, and the disk decided the order in which to
+serve them. With the properties, the shares divided the disk’s time
+between the reads and the writes. To see this, multiply the number of
+requests by what each costs. A read of 4 KB costs 3.4 µs, as the
+previous section said, and a write of a megabyte (1,024 KB) costs 672
+µs. With equal shares, the disk did 145,113 reads a second, which took
+0.49 seconds of its time, and 752 writes a second (the table’s 789 MB/s,
+in millions of bytes), which took 0.51 seconds. So the reads and the
+writes each got half of the disk’s time. With the writes’ shares lowered
+to 100, the reads got 89% of the disk’s time, and the writes 11%. Shares
+of 1,000 and 100 ask for 91% and 9%, so the scheduler came close.</p>
+<p>With the properties, the disk also did less work in all, as the same
+multiplication shows. With either shares, the reads and the writes
+together took 1.00 second of the disk’s time in each second: that’s the
+most that the scheduler sends. Without the properties, with equal
+shares, the disk did 176,457 reads a second, which took 0.60 seconds by
+<code>iotune</code>’s costs, and 1,077 MB of writes, which took 0.69
+seconds: 1.29 seconds of work in each second. So when it does reads and
+writes together, this disk can do 29% more than <code>iotune</code>’s
+numbers say. <code>iotune</code> measures reads and writes separately,
+and the scheduler adds the cost of a request’s operation to the cost of
+its bytes, and the costs of reads to those of writes, as if the disk did
+one thing at a time. This disk does a mix of them faster than that, and
+the scheduler, which believes the costs, kept back more than a fifth of
+what the disk could do.</p>
+<p>The slowest reads also waited longer with the scheduler: 1.23 ms with
+equal shares, and 0.99 ms with the writes’ shares lowered, against about
+0.7 ms without it. They now waited in Seastar’s queue, for tokens,
+rather than in the disk’s.</p>
+<p>What the scheduler gives in return is control: here, the reads got
+the disk when they needed it, whatever the writes did, in the proportion
+that the shares asked for. A server whose reads are waited for by
+clients, and whose writes are background work, wants exactly that.</p>
+<div class="sidebar">
+<p><strong>Using the rest of the disk.</strong> Seastar’s developers
+have proposed ways to make the costs closer to what a disk really does.
+A pull request from 2025, <a
+href="https://github.com/scylladb/seastar/pull/2801"
+class="uri">https://github.com/scylladb/seastar/pull/2801</a>, proposed
+making a request’s cost the larger of its two parts, rather than their
+sum. Its author, from Redpanda, had found disks on which the scheduler
+allowed only about 60% of the operations a second that their properties
+listed. It was merged by mistake and unmerged, and it hasn’t been
+submitted again. An issue from 2026, <a
+href="https://github.com/scylladb/seastar/issues/3760"
+class="uri">https://github.com/scylladb/seastar/issues/3760</a>, and its
+draft pull request, <a
+href="https://github.com/scylladb/seastar/pull/3766"
+class="uri">https://github.com/scylladb/seastar/pull/3766</a>, have the
+scheduler correct the disk’s rates while the program runs, from the time
+its requests spend in the disk. But they only lower the rates, for a
+disk that is slower than its properties, and never raise them above the
+properties: they wouldn’t let this disk do the 29% more that it can.</p>
+</div>
+<h2 class="unnumbered" id="capping-a-groups-bandwidth">Capping a group’s
+bandwidth</h2>
+<p>Shares divide the disk only while it’s busy: a group alone on the
+disk may use all of it. Sometimes a group must not, even then: a
+background job may need to leave some of the disk’s bandwidth to another
+program on the same machine, which Seastar’s shares know nothing about.
+For this, <code>scheduling_group::update_io_bandwidth()</code> caps the
+bytes a second that a group’s requests may transfer, busy disk or not.
+The cap isn’t per shard: it limits what the group’s requests transfer on
+all the shards together. A supergroup, a group of groups that <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>
+shows, can be capped the same way. Redpanda caps some of its background
+work like this.</p>
+<h2 class="unnumbered" id="cancelling-io">Cancelling I/O</h2>
+<p>A request that waits in Seastar’s queue may stop being wanted before
+it’s sent: the client that asked for the data hung up, or the read was
+one of several, and another one already answered. An
+<code>io_intent</code>, from
+<code>&lt;seastar/core/io_intent.hh&gt;</code>, lets a program take such
+requests back. Every read and write takes a pointer to one, as its last
+argument; the intent’s <code>cancel()</code> removes all the requests
+made with it that are still in the queue, whose futures fail with
+<code>cancelled_error</code>. Requests already sent to the disk can’t be
+taken back, and complete as usual. This program starts a hundred reads
+together, with one intent, and cancels them a millisecond later:</p>
+<div class="code-file">
+<code>examples/io-scheduler/cancel.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> read_and_cancel<span class="op">(</span>file<span class="op">&amp;</span> f<span class="op">,</span> <span class="dt">uint64_t</span> size<span class="op">,</span> <span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    io_intent intent<span class="op">;</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>mt19937_64 random<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">constexpr</span> <span class="dt">size_t</span> len <span class="op">=</span> <span class="dv">1</span> <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">;</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>uniform_int_distribution<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;</span> block<span class="op">(</span><span class="dv">0</span><span class="op">,</span> size <span class="op">/</span> len <span class="op">-</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>future<span class="op">&lt;</span>temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&gt;&gt;</span> reads<span class="op">;</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>        reads<span class="op">.</span>push_back<span class="op">(</span>f<span class="op">.</span>dma_read<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;(</span>block<span class="op">(</span>random<span class="op">)</span> <span class="op">*</span> len<span class="op">,</span> len<span class="op">,</span> <span class="op">&amp;</span>intent<span class="op">));</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>    intent<span class="op">.</span>cancel<span class="op">();</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> done <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> canceled <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> read <span class="op">:</span> reads<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>read<span class="op">);</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a>            done<span class="op">++;</span></span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>cancelled_error<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>            canceled<span class="op">++;</span></span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> reads: </span><span class="sc">{}</span><span class="st"> done, </span><span class="sc">{}</span><span class="st"> canceled</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> n<span class="op">,</span> done<span class="op">,</span> canceled<span class="op">);</span></span>
+<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each of these reads, of a megabyte, costs 163 µs, so the millisecond,
+with the latency goal’s worth that the bucket held when the reads began,
+pays for about ten of them. Without the disk’s properties, the scheduler
+sent all of the reads to the disk immediately, and there was nothing
+left to cancel; with them, it sent only what the disk could do in its
+latency goal, and kept the rest:</p>
+<pre><code>without the properties:  100 reads: 100 done, 0 canceled
+with them:               100 reads: 10 done, 90 canceled</code></pre>
+<p>Destroying an intent cancels its requests too, so an intent must live
+as long as its requests are wanted: here, until every read is done or
+canceled.</p>
+<h2 class="unnumbered" id="watching-the-scheduler">Watching the
+scheduler</h2>
+<p>The scheduler reports what it does in metrics, which <a
+href="ch-observability.html#ch-observability">chapter 28</a> will show
+how to collect, for each disk, shard and class:</p>
+<ul>
+<li><code>io_queue_queue_length</code>: the requests waiting in
+Seastar’s queue.</li>
+<li><code>io_queue_disk_queue_length</code>: the requests sent to the
+disk and not yet completed.</li>
+<li><code>io_queue_delay</code>: how long the latest request waited in
+the queue.</li>
+<li><code>io_queue_total_read_ops</code> and
+<code>io_queue_total_write_ops</code>: the reads and the writes sent to
+the disk.</li>
+<li><code>io_queue_total_read_bytes</code> and
+<code>io_queue_total_write_bytes</code>: the bytes of those reads and
+writes.</li>
+<li><code>io_queue_total_split_ops</code>: the requests that were split
+because they were larger than the maximum length.</li>
+<li><code>io_queue_starvation_time_sec</code>: how long a class had
+requests waiting while none of its requests were at the disk.</li>
+</ul>
+<p>The scheduler also has LTTng tracepoints for every request, which
+Seastar is built with by default, and which the section “Tracing” of <a
+href="ch-observability.html#ch-observability">chapter 28</a> will
+show.</p>
+<p>To try the scheduler without writing a program,
+<code>io_tester</code>, in Seastar’s <code>apps/</code> directory, runs
+workloads that a YAML file describes: reads and writes, random or
+sequential, of any size and in any number, each in its own scheduling
+group with its shares, on as many shards as asked, and reports their
+throughput and latencies. Its documentation is
+<code>doc/io-tester.md</code>.</p>
+<h2 class="unnumbered" id="exercises-17">Exercises</h2>
+<ol type="1">
+<li><p>Run <code>reads-and-writes.cc</code> as the table’s third row
+did, with the disk’s properties and 64 reads and 64 writes in flight,
+and with <code>--io-latency-goal-ms</code> of 0.25, 2 and 5. How do the
+slowest reads, and the writes, change? Why?</p></li>
+<li><p>Run it with the writes’ shares at 300 and at 30, and work out,
+from the costs of each read and write, how the disk’s time was divided.
+How close is it to the shares?</p></li>
+<li><p>Edit the properties to claim that the disk writes only a quarter
+as fast as <code>iotune</code> measured (both write numbers), and run
+the program with its defaults. What happens to the writes, and to the
+reads?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-files-and-storage.html">Chapter 17: Files and storage</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="part-performance.html">Part V: Isolation and performance</a></span>
+</nav>
+</body>
+</html>

@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 23: Continuations – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="part-more-seastar.html" />
+  <link rel="next" href="ch-seastar-threads.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="part-more-seastar.html" accesskey="p">Part VI: More Seastar</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-seastar-threads.html" accesskey="n">Chapter 24: Seastar threads</a></span>
+</nav>
+<main>
+<h1 data-number="23" id="ch-continuations"><span
+class="header-section-number">23</span> Continuations</h1>
+<p>Before coroutines, Seastar code waited for a future by giving the
+future a function to call when it was resolved: a <em>continuation</em>.
+The chapters so far used coroutines instead, and so does almost all new
+Seastar code; <code>then()</code>, the method that takes a continuation,
+appeared in only a handful of places, such as Shoal’s fast path for
+writing replies in <a
+href="ch-networking.html#ch-networking">chapter 16</a>. But
+continuations are still worth knowing, for two reasons. A great deal of
+code uses them, including Seastar’s own, and anyone who reads it, or
+changes it, must know what it does. And they’re still the faster way to
+write a small function that is called very often and usually has its
+result at hand, as the section “When continuations are faster” will
+show.</p>
+<h2 class="unnumbered" id="from-callbacks-to-continuations">From
+callbacks to continuations</h2>
+<p><a href="ch-case-for-seastar.html#ch-case-for-seastar">Chapter 1</a>
+described the event-driven servers that came before Seastar. Each step
+that had to wait, for a timer, or for data from a client, gave the event
+loop a <em>callback</em>, a separate function, to call when the wait was
+over. By then, the function that started the wait had long returned, and
+its local variables were gone, so whatever the next step needed was kept
+in a separate object, the connection’s state, which the programmer had
+to define, allocate, pass to each callback, and free at the end. A
+simple sequence of steps became a collection of small functions and a
+state machine.</p>
+<p>A Seastar continuation is a callback too, but it’s written where it’s
+needed, as a lambda, right after the operation that it waits for, and
+its captures carry the state. This function adds one to a number, but
+takes 100 milliseconds:</p>
+<div class="code-file">
+<code>examples/continuations/slow-incr.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Returns i + 1, after 100 milliseconds.</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> slow_incr<span class="op">(</span><span class="dt">int</span> i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">).</span>then<span class="op">([</span>i<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> i <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>sleep()</code> returns a future, and the future’s
+<code>then()</code> method takes the continuation, to call when the
+sleep is over. <code>then()</code> returns immediately, with a future of
+the continuation’s result, and <code>slow_incr()</code> returns this
+future, long before the sleep is over. So the continuation can’t use
+<code>slow_incr()</code>’s parameter <code>i</code>, which no longer
+exists when the continuation runs. Instead, the capture <code>[i]</code>
+copies <code>i</code> into the lambda object, which <code>then()</code>
+keeps until it calls it. That copy is the state that an event-driven
+server kept in an object of its own, but here the compiler defines it,
+and <code>then()</code> frees it after the call. Capturing
+<code>i</code> by reference, with <code>[&amp;i]</code>, would be a bug:
+the continuation would read the place where <code>i</code> was, after
+<code>slow_incr()</code> returned and something else took that
+place.</p>
+<p>A continuation can start another operation, and return its future.
+Then the future that <code>then()</code> returns is a future of
+<em>that</em> future’s result, not a future of a future, so
+continuations chain, each starting when the previous one is done:</p>
+<div class="code-file">
+<code>examples/continuations/slow-incr.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Returns i + 1, after sleeping twice, for 100 and then 50 milliseconds.</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> slower_incr<span class="op">(</span><span class="dt">int</span> i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">).</span>then<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">50</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}).</span>then<span class="op">([</span>i<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> i <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The first continuation returns the future of a second sleep, so the
+second continuation runs only after both sleeps, 150 milliseconds after
+the call. Functions that return futures chain the same way, each
+continuation receiving the result of the previous one:</p>
+<div class="code-file">
+<code>examples/continuations/slow-incr.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Returns i + 3, by incrementing it three times, one after the other.</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> add_three<span class="op">(</span><span class="dt">int</span> i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> slow_incr<span class="op">(</span>i<span class="op">).</span>then<span class="op">([]</span> <span class="op">(</span><span class="dt">int</span> j<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> slow_incr<span class="op">(</span>j<span class="op">);</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}).</span>then<span class="op">([]</span> <span class="op">(</span><span class="dt">int</span> k<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> slow_incr<span class="op">(</span>k<span class="op">);</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program calls the three functions one after another, also with
+continuations:</p>
+<div class="code-file">
+<code>examples/continuations/slow-incr.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="cf">return</span> slow_incr<span class="op">(</span><span class="dv">1</span><span class="op">).</span>then<span class="op">([</span>start<span class="op">]</span> <span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> ms: slow_incr(1) = </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> since<span class="op">(</span>start<span class="op">),</span> n<span class="op">);</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> slower_incr<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="op">}).</span>then<span class="op">([</span>start<span class="op">]</span> <span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> ms: slower_incr(1) = </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> since<span class="op">(</span>start<span class="op">),</span> n<span class="op">);</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> add_three<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="op">}).</span>then<span class="op">([</span>start<span class="op">]</span> <span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> ms: add_three(1) = </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> since<span class="op">(</span>start<span class="op">),</span> n<span class="op">);</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p>and prints:</p>
+<pre><code>100 ms: slow_incr(1) = 2
+250 ms: slower_incr(1) = 2
+551 ms: add_three(1) = 4</code></pre>
+<p>The steps of each operation stay together, in order, in the source,
+and each continuation gets what it needs from its captures and its
+argument. Errors travel along the chain too: a failed future skips the
+continuations after it, to the one place that handles errors, as the
+section “Errors” will show, instead of every callback checking for
+errors of its own. That was a big step forward from callbacks.</p>
+<h2 class="unnumbered" id="objects-that-continuations-use">Objects that
+continuations use</h2>
+<p>Copying an <code>int</code> into a capture costs nothing, but copying
+a large object costs time, and some objects, such as a
+<code>std::unique_ptr</code>, can’t be copied at all. A capture with an
+initializer can move the object into the continuation instead, which
+then owns it, and destroys it when it’s done with it:</p>
+<div class="code-file">
+<code>examples/continuations/ownership.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Returns the sum of v&#39;s elements, after 10 milliseconds.</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> slow_sum<span class="op">(</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> v<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">).</span>then<span class="op">([</span>v <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>v<span class="op">)]</span> <span class="op">{</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>accumulate<span class="op">(</span>v<span class="op">.</span>begin<span class="op">(),</span> v<span class="op">.</span>end<span class="op">(),</span> <span class="dv">0</span><span class="op">);</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>slow_sum()</code> owns <code>v</code>, its parameter, but
+returns before the continuation runs, so it moves <code>v</code> into
+the continuation, without copying the vector’s elements. A continuation
+can only read its captures, unless it’s declared <code>mutable</code>: a
+lambda’s <code>operator()</code> is <code>const</code> by default, as
+the C++ corner “lambdas are objects”, in <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>,
+explained. A continuation that moves a captured object on, or changes
+it, is written <code>[v = std::move(v)] () mutable { ... }</code>.</p>
+<p>Moving works for one continuation. When several continuations in a
+chain use the same object, each must move it on to the next, by
+returning it, or capturing it again, which soon becomes tiresome. The
+other way is to keep the object somewhere that outlives the whole chain,
+and let the continuations capture references to it. Seastar’s
+convention, from <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>, says
+where: a function that takes a reference may use the object until its
+future is resolved, and its caller must keep the object alive until
+then. But the caller has the same problem, since it too returns before
+the chain ends. <code>do_with()</code>, from
+<code>&lt;seastar/core/do_with.hh&gt;</code>, solves it: it moves its
+arguments into memory that it allocates, calls its function with
+references to them, and destroys them only when the future that the
+function returned is resolved:</p>
+<div class="code-file">
+<code>examples/continuations/ownership.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Appends 1 and then 2 to v, each after 10 milliseconds. The caller must</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="co">// keep v alive until the returned future is resolved.</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> slow_append_twice<span class="op">(</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> v<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">).</span>then<span class="op">([&amp;</span>v<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>        v<span class="op">.</span>push_back<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}).</span>then<span class="op">([&amp;</span>v<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>        v<span class="op">.</span>push_back<span class="op">(</span><span class="dv">2</span><span class="op">);</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a><span class="co">// Appends twice to a new vector, and returns its size.</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;</span> appended_size<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> do_with<span class="op">(</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;(),</span> <span class="op">[]</span> <span class="op">(</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> v<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> slow_append_twice<span class="op">(</span>v<span class="op">).</span>then<span class="op">([&amp;</span>v<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> v<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This returns <code>2</code>. A single missing <code>&amp;</code>
+breaks it, with no warning from the compiler. If the function given to
+<code>do_with()</code> took <code>std::vector&lt;int&gt; v</code>,
+without the <code>&amp;</code>, it would get a copy, which would die
+when the function returned, long before
+<code>slow_append_twice()</code>’s continuations used it. And if
+<code>slow_append_twice()</code> itself took its parameter by value, its
+continuations would capture a reference to that parameter, which dies as
+soon as <code>slow_append_twice()</code> returns. Seastar’s old tutorial
+recommended always writing the parameters of the function given to
+<code>do_with()</code> as <code>auto&amp;</code>, so that the
+<code>&amp;</code> is harder to forget.</p>
+<h2 class="unnumbered" id="loops">Loops</h2>
+<p>Continuations become harder still when the code loops. Here is <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>’s
+<code>count_bytes()</code>, which reads from a client until it closes
+its side of the connection, written with continuations:</p>
+<div class="code-file">
+<code>examples/continuations/count-bytes-then.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads until the client closes its side, and returns how many bytes it sent.</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;</span> count_bytes<span class="op">(</span>input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> in<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> do_with<span class="op">(</span><span class="dt">size_t</span><span class="op">(</span><span class="dv">0</span><span class="op">),</span> <span class="op">[&amp;</span>in<span class="op">]</span> <span class="op">(</span><span class="dt">size_t</span><span class="op">&amp;</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> repeat<span class="op">([&amp;</span>in<span class="op">,</span> <span class="op">&amp;</span>n<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> in<span class="op">.</span>read<span class="op">().</span>then<span class="op">([&amp;</span>n<span class="op">]</span> <span class="op">(</span>temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> buf<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="op">(</span>buf<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">return</span> stop_iteration<span class="op">::</span>yes<span class="op">;</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>                n <span class="op">+=</span> buf<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>                <span class="cf">return</span> stop_iteration<span class="op">::</span>no<span class="op">;</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>            <span class="op">});</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}).</span>then<span class="op">([&amp;</span>n<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> n<span class="op">;</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A continuation is called once, but the loop must read again and
+again, and a loop of continuations needs a function that starts each
+turn when the previous one ends: <code>repeat()</code>, from
+<code>&lt;seastar/core/loop.hh&gt;</code>, calls its function again
+until the function’s future says <code>stop_iteration::yes</code>. And
+every turn of the loop adds to the same <code>n</code>, so
+<code>n</code> can’t be a copy in a capture, of which each continuation
+would have its own, nor a local variable of <code>count_bytes()</code>,
+which returns long before the loop ends, so <code>do_with()</code> keeps
+it.</p>
+<p><code>report()</code> chains three steps, each starting when the
+previous one is done:</p>
+<div class="code-file">
+<code>examples/continuations/count-bytes-then.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Tells the client how many bytes it sent.</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> report<span class="op">(</span>connected_socket s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> do_with<span class="op">(</span>s<span class="op">.</span>input<span class="op">(),</span> s<span class="op">.</span>output<span class="op">(),</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>            <span class="op">[]</span> <span class="op">(</span>input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> in<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> count_bytes<span class="op">(</span>in<span class="op">).</span>then<span class="op">([&amp;</span>out<span class="op">]</span> <span class="op">(</span><span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> out<span class="op">.</span>write<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> bytes</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> n<span class="op">));</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">}).</span>then<span class="op">([&amp;</span>out<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> out<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Again <code>do_with()</code> keeps the two streams alive, and the
+continuations capture references to them, which stay valid because
+<code>do_with()</code> keeps the objects until the whole chain is done.
+Capturing a local variable of <code>report()</code> by reference would
+have been the bug of <code>[&amp;i]</code> above: <code>report()</code>
+returns immediately, with the chain’s future, and its local variables
+die then, long before the continuations run. That’s the most common bug
+of continuation code, and the reason for every
+<code>do_with()</code>.</p>
+<p>The server’s loop, which never ends, uses <code>keep_doing()</code>,
+which calls its function again and again, as long as its future
+succeeds:</p>
+<div class="code-file">
+<code>examples/continuations/count-bytes-then.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> serve<span class="op">(</span><span class="dt">uint16_t</span> port<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    listen_options opts<span class="op">;</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    opts<span class="op">.</span>reuse_address <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> do_with<span class="op">(</span>listen<span class="op">(</span>make_ipv4_address<span class="op">({</span>port<span class="op">}),</span> opts<span class="op">),</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>            <span class="op">[]</span> <span class="op">(</span>server_socket<span class="op">&amp;</span> listener<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> keep_doing<span class="op">([&amp;</span>listener<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> listener<span class="op">.</span>accept<span class="op">().</span>then<span class="op">([]</span> <span class="op">(</span>accept_result accepted<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>                <span class="op">(</span><span class="dt">void</span><span class="op">)</span>report<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>accepted<span class="op">.</span>connection<span class="op">)).</span>handle_exception<span class="op">(</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>                    <span class="op">[]</span> <span class="op">(</span><span class="bu">std::</span>exception_ptr e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>                        applog<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;connection failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> formattable<span class="op">(</span>e<span class="op">));</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>                    <span class="op">});</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>            <span class="op">});</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program behaves exactly as <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>’s, and comparing
+the two shows what coroutines changed. Here is the coroutine
+<code>count_bytes()</code> again:</p>
+<div class="code-file">
+<code>examples/coroutines/count-bytes.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads until the client closes its side, and returns how many bytes it sent.</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;</span> count_bytes<span class="op">(</span>input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> in<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> n <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> buf <span class="op">=</span> <span class="cf">co_await</span> in<span class="op">.</span>read<span class="op">();</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>buf<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span> n<span class="op">;</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>        n <span class="op">+=</span> buf<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A coroutine’s local variables live in its frame, which stays alive
+until the coroutine ends, however many times it waits, so
+<code>n</code>, like <code>report()</code>’s two streams, is an ordinary
+local variable, and needs no <code>do_with()</code>. And a coroutine
+waits inside an ordinary <code>while</code> loop, so it needs no
+<code>repeat()</code> or <code>keep_doing()</code>.</p>
+<p>The rest of Seastar’s loops, which old code uses, are variations on
+the same idea. <code>repeat_until_value()</code> stops when its
+function’s future holds a value, in a <code>std::optional</code>.
+<code>do_until()</code> takes a condition and a function. And
+<code>do_for_each()</code> calls a function for each element of a range,
+one after another, waiting for each. New code writes a loop in a
+coroutine instead. One warning about all of them: a loop function may
+move the function that it’s given into memory that it allocates, when it
+first has to wait, so a continuation must never refer to that function’s
+captures by reference, as exercise 5 discovers.</p>
+<h2 class="unnumbered" id="seastar-and-c-a-short-history">Seastar and
+C++: a short history</h2>
+<p>Continuation code looks the way it does because of when it was
+written. Each feature of C++ that Seastar uses arrived to fix a pain,
+and old Seastar code shows the workarounds for pains that later versions
+of the language removed. The dates of Seastar’s side of this story come
+from its history in git.</p>
+<ul>
+<li><strong>C++11</strong> gave lambdas, move semantics and
+<code>std::unique_ptr</code>, and variadic templates: the raw material
+of futures and continuations. But a lambda couldn’t capture an object by
+moving it, only by copying it, or by reference.</li>
+<li><strong>C++14</strong> gave captures with an initializer, such as
+<code>[buf = std::move(buf)]</code>, without which a continuation can’t
+own an object that can only move. Seastar’s first commit, by Avi Kivity,
+on August 10, 2014, was already compiled with <code>-std=gnu++1y</code>,
+the draft of C++14.</li>
+<li><strong>C++17</strong>, Seastar’s default from December 2017,
+guaranteed the order of evaluation in chained calls, which made a
+pattern such as
+<code>p-&gt;get().then([p = std::move(p)] { ... })</code> safe (<a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>), and
+added <code>std::optional</code>, <code>std::variant</code> and
+<code>std::string_view</code>.</li>
+<li><strong>Coroutines</strong> came to Seastar on January 8, 2019, in
+commits by Paweł Dziepak, built on the Coroutines Technical
+Specification, a year before C++20 standardized them.</li>
+<li><strong>The Lambda Coroutine Fiasco</strong> of <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a> was
+documented, and partly mitigated, in September 2022; C++23’s
+<code>this auto</code> cures it.</li>
+<li><strong>The standards that Seastar supports</strong> were C++20 and
+C++23 from January 2024, when C++17 was dropped, and are C++23 and C++26
+since June 2026.</li>
+</ul>
+<p>So <code>do_with()</code> and <code>repeat()</code> were workarounds
+for what the language lacked: a coroutine keeps its variables in its
+frame, and loops with <code>while</code>. Knowing which idioms are
+workarounds makes old code easier to read, and to modernize.</p>
+<h2 class="unnumbered" id="errors-1">Errors</h2>
+<p>When a future fails, <code>then()</code> doesn’t call its
+continuation, but returns a future that fails with the same exception,
+so a failure skips the rest of the chain, until something handles it. A
+continuation may also throw: <code>then()</code> catches the exception,
+and returns it as a failed future. So a chain of continuations behaves
+like a sequence of statements, in which an exception skips the
+statements after it:</p>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="cf">return</span> step1<span class="op">().</span>then<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> step2<span class="op">();</span>       <span class="co">// fails</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="op">}).</span>then<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> step3<span class="op">();</span>       <span class="co">// skipped</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p><code>handle_exception()</code> calls its function with the
+exception, as a <code>std::exception_ptr</code>, and
+<code>handle_exception_type()</code> only with exceptions of the type
+that its function takes, letting others through. <code>finally()</code>
+runs its function either way, as the cleanup after a <code>try</code>
+block does. This function parses a number, after waiting a
+millisecond:</p>
+<div class="code-file">
+<code>examples/continuations/errors-then.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Waits a millisecond, and parses a number. std::stoi() throws</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co">// std::invalid_argument if s isn&#39;t one. But an empty string is rejected</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="co">// immediately, by throwing, before any future is returned.</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> parse<span class="op">(</span>sstring s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>s<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">throw</span> <span class="bu">std::</span>invalid_argument<span class="op">(</span><span class="st">&quot;empty&quot;</span><span class="op">);</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sleep<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">).</span>then<span class="op">([</span>s<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>stoi<span class="op">(</span>s<span class="op">);</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>and this one doubles it, and prints it, or the error, with
+<code>handle_exception_type()</code> and <code>finally()</code>:</p>
+<div class="code-file">
+<code>examples/continuations/errors-then.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Parses s, doubles the number, and prints it, or the error.</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> show<span class="op">(</span>sstring s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> parse<span class="op">(</span>s<span class="op">).</span>then<span class="op">([]</span> <span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> n <span class="op">*</span> <span class="dv">2</span><span class="op">;</span>                       <span class="co">// skipped if parse() failed</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}).</span>then<span class="op">([</span>s<span class="op">]</span> <span class="op">(</span><span class="dt">int</span> doubled<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">\&quot;{}\&quot;</span><span class="st">: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> s<span class="op">,</span> doubled<span class="op">);</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}).</span><span class="dt">handle_exception_type</span><span class="op">([</span>s<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>invalid_argument<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">\&quot;{}\&quot;</span><span class="st">: not a number (</span><span class="sc">{}</span><span class="st">)&quot;</span><span class="op">,</span> s<span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}).</span>finally<span class="op">([</span>s<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">\&quot;{}\&quot;</span><span class="st">: done&quot;</span><span class="op">,</span> s<span class="op">);</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Called with “21”, with “abc” and with an empty string:</p>
+<div class="code-file">
+<code>examples/continuations/errors-then.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> show<span class="op">(</span><span class="st">&quot;21&quot;</span><span class="op">);</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> show<span class="op">(</span><span class="st">&quot;abc&quot;</span><span class="op">);</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> show<span class="op">(</span><span class="st">&quot;&quot;</span><span class="op">);</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span><span class="bu">std::</span>exception<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;show(</span><span class="sc">\&quot;\&quot;</span><span class="st">) threw: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a><span class="co">// futurize_invoke() turns the exception into a failed future, so</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a><span class="co">// the chain after it sees it.</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> futurize_invoke<span class="op">(</span>parse<span class="op">,</span> <span class="st">&quot;&quot;</span><span class="op">).</span>then_wrapped<span class="op">([]</span> <span class="op">(</span>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>        f<span class="op">.</span>get<span class="op">();</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span><span class="bu">std::</span>exception<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;futurize_invoke: a failed future: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p>it prints:</p>
+<pre><code>&quot;21&quot;: 42
+&quot;21&quot;: done
+&quot;abc&quot;: not a number (stoi)
+&quot;abc&quot;: done
+show(&quot;&quot;) threw: empty
+futurize_invoke: a failed future: empty</code></pre>
+<p>The empty string shows the pitfall that <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+warned of. <code>parse()</code> doesn’t return a failed future; it
+throws, before it returns anything, so the chain that
+<code>show()</code> built on its future never existed: neither
+<code>handle_exception_type()</code> nor even <code>finally()</code>
+ran, and the exception went to <code>show()</code>’s caller, which a
+coroutine’s caller would never see. That’s why an asynchronous function
+should return failures as failed futures, with
+<code>make_exception_future()</code>, and why code that calls a function
+that might throw wraps the call in <code>futurize_invoke()</code>, which
+turns the exception into a failed future. In a coroutine, this pitfall
+doesn’t exist: an exception thrown anywhere in a coroutine becomes its
+failed future.</p>
+<p><code>then_wrapped()</code>, the most general of these methods, calls
+its function with the future itself, failed or not, as the last call
+above does; its function can ask <code>failed()</code>, or call
+<code>get()</code> and catch what it throws.</p>
+<h2 class="unnumbered" id="waiting-for-several-futures">Waiting for
+several futures</h2>
+<p><a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">Chapter 7</a>
+waited for several operations together with <code>coroutine::all</code>,
+and mentioned <code>when_all_succeed()</code>, which does the same with
+futures: its future holds a tuple of their values, which a coroutine
+gets with <code>co_await</code>. A continuation gets the tuple as its
+argument, or with <code>then_unpack()</code>, each value as an argument
+of its own. This waits for two calls of
+<code>slow_number(n, delay)</code>, which returns <code>n</code> after
+<code>delay</code>, as <code>slow_incr()</code> returned
+<code>i + 1</code>:</p>
+<div class="code-file">
+<code>examples/continuations/when-all.cc</code>
+</div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Waits for two numbers, and adds them.</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> add_two<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> when_all_succeed<span class="op">(</span>slow_number<span class="op">(</span><span class="dv">1</span><span class="op">,</span> <span class="dv">20</span><span class="bu">ms</span><span class="op">),</span> slow_number<span class="op">(</span><span class="dv">2</span><span class="op">,</span> <span class="dv">10</span><span class="bu">ms</span><span class="op">))</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>            <span class="op">.</span>then_unpack<span class="op">([]</span> <span class="op">(</span><span class="dt">int</span> a<span class="op">,</span> <span class="dt">int</span> b<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;when_all_succeed: </span><span class="sc">{}</span><span class="st"> + </span><span class="sc">{}</span><span class="st"> = </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> a<span class="op">,</span> b<span class="op">,</span> a <span class="op">+</span> b<span class="op">);</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>when_all()</code>, which never fails, gives a tuple of futures,
+each available and either succeeded or failed:</p>
+<div class="code-file">
+<code>examples/continuations/when-all.cc</code>
+</div>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Waits for a number and a failure, and looks at both.</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> one_fails<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> when_all<span class="op">(</span>slow_number<span class="op">(</span><span class="dv">3</span><span class="op">,</span> <span class="dv">10</span><span class="bu">ms</span><span class="op">),</span> slow_failure<span class="op">(</span><span class="dv">20</span><span class="bu">ms</span><span class="op">)).</span>then<span class="op">(</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>            <span class="op">[]</span> <span class="op">(</span><span class="bu">std::</span>tuple<span class="op">&lt;</span>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;,</span> future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;</span> results<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>number<span class="op">,</span> failure<span class="op">]</span> <span class="op">=</span> results<span class="op">;</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;when_all: </span><span class="sc">{}</span><span class="st">, and </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> number<span class="op">.</span>get<span class="op">(),</span></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>                     failure<span class="op">.</span>failed<span class="op">()</span> <span class="op">?</span> <span class="st">&quot;a failure&quot;</span> <span class="op">:</span> <span class="st">&quot;a number&quot;</span><span class="op">);</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>        failure<span class="op">.</span>ignore_ready_future<span class="op">();</span></span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This prints <code>when_all_succeed: 1 + 2 = 3</code> and
+<code>when_all: 3, and a failure</code>. The failed future must be dealt
+with, by <code>get()</code> or by <code>ignore_ready_future()</code>, or
+its destructor complains that its failure was ignored (<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>).</p>
+<h2 class="unnumbered" id="when-continuations-are-faster">When
+continuations are faster</h2>
+<p>In Seastar’s optimized builds, <code>then()</code> on a future that
+is already available doesn’t schedule anything: it calls the
+continuation immediately, and returns its result as a future, with no
+task and no allocation. A coroutine allocates its frame on every call,
+even if every future it awaits is available. So a small function that
+usually finds its result at hand, such as one that only transforms the
+result of another, is cheaper as a continuation. This program measures
+it:</p>
+<div class="code-file">
+<code>examples/continuations/cost-then.cc</code>
+</div>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="op">[[</span><span class="ex">gnu::noinline</span><span class="op">]]</span> future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> ready<span class="op">(</span><span class="dt">int</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> make_ready_future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;(</span>x <span class="op">+</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="co">// Doubles ready()&#39;s result, with a continuation...</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="op">[[</span><span class="ex">gnu::noinline</span><span class="op">]]</span> future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> doubled_then<span class="op">(</span><span class="dt">int</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> ready<span class="op">(</span>x<span class="op">).</span>then<span class="op">([]</span> <span class="op">(</span><span class="dt">int</span> y<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> y <span class="op">*</span> <span class="dv">2</span><span class="op">;</span></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a><span class="co">// ... and in a coroutine.</span></span>
+<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a><span class="op">[[</span><span class="ex">gnu::noinline</span><span class="op">]]</span> future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> doubled_coroutine<span class="op">(</span><span class="dt">int</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-14"><a href="#cb19-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="cf">co_await</span> ready<span class="op">(</span>x<span class="op">)</span> <span class="op">*</span> <span class="dv">2</span><span class="op">;</span></span>
+<span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each function was called a hundred million times, from a coroutine
+that awaits each future, as in <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>’s
+measurement, on one shard; the best of three runs:</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>GCC 16</th>
+<th>Clang 22</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ready()</code></td>
+<td>2.0 ns</td>
+<td>1.6 ns</td>
+</tr>
+<tr>
+<td>Doubled with <code>then()</code></td>
+<td>2.7 ns</td>
+<td>2.7 ns</td>
+</tr>
+<tr>
+<td>Doubled in a coroutine</td>
+<td>9.9 ns</td>
+<td>9.6 ns</td>
+</tr>
+</tbody>
+</table>
+<p>The continuation adds about a nanosecond to the available future; the
+coroutine adds about eight, for its frame. When the future isn’t
+available, the advantage is gone: a continuation that must wait needs a
+task, allocated like a coroutine’s frame, and exercise 4 finds the two
+equally fast then. For most code, the difference is too small to matter:
+a Shoal request takes hundreds of nanoseconds. But in a function called
+many times for each request, it adds up, and Seastar’s own hot paths,
+such as its streams, are written as plain functions that return
+available futures, falling back to a coroutine or a continuation only
+when they must wait.</p>
+<p>Three cautions come with the fast path. It doesn’t check for
+preemption: a chain of continuations that all find their futures
+available runs to the end in one task, however long it is, and can stall
+the shard (<a href="ch-stalls.html#ch-stalls">chapter 22</a>). Seastar’s
+loop functions, such as <code>repeat()</code>, check for preemption
+between turns, but a chain that a program builds itself, for example
+with recursion, doesn’t. Worse, such a recursion runs on the stack: a
+function that calls itself in the continuation of an available future,
+as exercise 3 does, calls itself immediately, and a million levels of it
+overflow the stack and crash the program. And in debug builds,
+<code>then()</code> schedules every continuation as a task, even on an
+available future, so that tests see continuations run later than they
+would in production, and code that wrongly depends on running
+immediately breaks there first. The other side of this is that a
+recursion like exercise 3’s works in a debug build, which turns it into
+a chain of tasks, and crashes only in an optimized build.</p>
+<h2 class="unnumbered"
+id="translating-continuations-into-coroutines">Translating continuations
+into coroutines</h2>
+<p>ScyllaDB has been translating its continuations into coroutines for
+years: in the year to November 2026, the number of <code>.then(</code>
+calls in its code fell from 1,506 to 1,152, while its
+<code>co_await</code>s grew from 7,126 to 9,771. The translation is
+mostly mechanical, and the two versions of <code>count_bytes()</code>
+and <code>report()</code> above, and in <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>, show its
+rules:</p>
+<ul>
+<li>A chain <code>f().then([] (T x) { ... })</code> becomes
+<code>T x = co_await f();</code> followed by the continuation’s body,
+and a continuation that returns a future becomes another
+<code>co_await</code>.</li>
+<li><code>do_with(x, [] (T&amp; x) { ... })</code> becomes a local
+variable: the coroutine’s frame keeps it alive for as long as the
+coroutine runs.</li>
+<li><code>repeat()</code>, <code>keep_doing()</code> and the other loops
+become <code>while</code> and <code>for</code> loops, with
+<code>co_await</code> inside.</li>
+<li><code>handle_exception()</code> becomes <code>try</code> and
+<code>catch</code>, <code>then_wrapped()</code> becomes
+<code>co_await coroutine::as_future(...)</code>, which gives the future
+itself, and <code>finally()</code> becomes cleanup that runs on both
+paths, as <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>
+showed.</li>
+<li>Captures by value become local variables, or parameters, which a
+coroutine keeps in its frame; captures by reference of objects that
+<code>do_with()</code> kept alive become references to those local
+variables.</li>
+</ul>
+<p>Two things need thought rather than rules. A function that returned a
+future without being a coroutine, and threw before returning it, now
+returns the exception as a failed future, so a caller that caught it
+must check the future instead. And a function on a hot path, which was a
+continuation for speed, may be better left alone, or split into a fast
+path that returns an available future and a coroutine for the slow
+path.</p>
+<h2 class="unnumbered" id="exercises-22">Exercises</h2>
+<ol type="1">
+<li><p>Translate <code>when-all.cc</code>’s <code>add_two()</code> and
+<code>one_fails()</code> into coroutines. How do you get each future of
+<code>when_all()</code>’s tuple?</p></li>
+<li><p>Fix <code>parse()</code> so that it never throws, and returns
+every failure as a failed future. Check that <code>show("")</code> now
+prints <code>done</code>, without
+<code>futurize_invoke()</code>.</p></li>
+<li><p>Write a function that counts down from a number with
+continuations, by calling itself in the continuation of a future that is
+already available, <code>make_ready_future&lt;&gt;()</code>, until it
+reaches zero. Call it with a hundred thousand, and with ten million.
+What happens, and why? Then write it with <code>repeat()</code>, and
+call it with ten million, while a timer that should fire every
+millisecond measures how late it gets.</p></li>
+<li><p>Measure what the functions of <code>cost-then.cc</code> cost when
+<code>ready()</code> waits, with <code>co_await yield()</code>, before
+it returns. Is the continuation still cheaper?</p></li>
+<li><p>Write <code>count_bytes()</code> with
+<code>repeat_until_value()</code> instead of <code>repeat()</code>, so
+that it needs no <code>do_with()</code>. Where does the count live from
+one turn of the loop to the next?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="part-more-seastar.html">Part VI: More Seastar</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-seastar-threads.html">Chapter 24: Seastar threads</a></span>
+</nav>
+</body>
+</html>

@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 6: Futures and promises – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-how-seastar-runs-your-code.html" />
+  <link rel="next" href="ch-concurrency-within-a-shard.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-how-seastar-runs-your-code.html" accesskey="p">Chapter 5: How Seastar runs your code</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-concurrency-within-a-shard.html" accesskey="n">Chapter 7: Concurrency within a shard</a></span>
+</nav>
+<main>
+<h1 data-number="6" id="ch-futures-and-promises"><span
+class="header-section-number">6</span> Futures and promises</h1>
+<p><a href="ch-coroutines.html#ch-coroutines">Chapter 4</a> introduced
+futures, and then used them only through <code>co_await</code>: a
+coroutine awaits a future, and gets its result, or its exception. That’s
+how Seastar code uses futures most of the time. But a future is also an
+object, which a program can keep, examine, pass around and create, and
+sometimes it needs to. This chapter looks at futures up close: what the
+future of a coroutine holds when the call returns, how to make a future
+without a coroutine, what makes a future available, how many coroutines
+can wait for the same result, what happens to a future that nobody waits
+for, and what all of this costs. Then Shoal uses what we learned to
+serve requests up to 10% faster, and we see how much that depends on the
+compiler’s optimizer.</p>
+<h2 class="unnumbered" id="a-future-up-close">A future, up close</h2>
+<h3 class="unnumbered" id="what-a-coroutine-returns">What a coroutine
+returns</h3>
+<p>What does a coroutine return, when we call it without
+<code>co_await</code>? As <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> explained, calling
+a coroutine runs its body right away, until the coroutine first suspends
+or ends, and only then returns its future. So when the call returns, the
+future may be in any of the three states that a future can be in. It is
+<em>unavailable</em> when the result isn’t there yet, and
+<em>available</em> when it holds the result. It is <em>failed</em> when
+it holds an exception instead of a result, because the operation failed.
+Each of the following three coroutines leaves it in a different one:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/states.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Returns its result without waiting.</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> answer<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="dv">42</span><span class="op">;</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="co">// Fails without waiting.</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> no_answer<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">throw</span> <span class="bu">std::</span>runtime_error<span class="op">(</span><span class="st">&quot;no answer&quot;</span><span class="op">);</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="dv">0</span><span class="op">;</span>    <span class="co">// never reached, but makes this function a coroutine</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="co">// Waits before returning its result.</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> answer_later<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;answer_later() starts&quot;</span><span class="op">);</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;answer_later() resumes&quot;</span><span class="op">);</span></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="dv">42</span><span class="op">;</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A future’s <code>available()</code> method says whether it holds its
+result or an exception, and <code>failed()</code> says whether it holds
+an exception:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/states.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> describe<span class="op">(</span><span class="bu">std::</span>string_view name<span class="op">,</span> <span class="at">const</span> future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>f<span class="op">.</span>available<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: not available&quot;</span><span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>f<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: failed&quot;</span><span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: available&quot;</span><span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program calls the three coroutines, describes their futures, and
+only then awaits them:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/states.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> f1 <span class="op">=</span> answer<span class="op">();</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> f2 <span class="op">=</span> no_answer<span class="op">();</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> f3 <span class="op">=</span> answer_later<span class="op">();</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>describe<span class="op">(</span><span class="st">&quot;answer()&quot;</span><span class="op">,</span> f1<span class="op">);</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>describe<span class="op">(</span><span class="st">&quot;no_answer()&quot;</span><span class="op">,</span> f2<span class="op">);</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>describe<span class="op">(</span><span class="st">&quot;answer_later()&quot;</span><span class="op">,</span> f3<span class="op">);</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;answer() gives </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f1<span class="op">));</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f2<span class="op">);</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span><span class="bu">std::</span>runtime_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;no_answer() throws: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;answer_later() gives </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f3<span class="op">));</span></span></code></pre></div>
+<p>(Why <code>co_await std::move(f1)</code>, and not
+<code>co_await f1</code>? We’ll see below, in “A future is used once”.)
+It prints:</p>
+<pre><code>answer_later() starts
+answer(): available
+no_answer(): failed
+answer_later(): not available
+answer() gives 42
+no_answer() throws: no answer
+answer_later() resumes
+answer_later() gives 42</code></pre>
+<p><code>answer_later()</code> printed its first line before the call
+returned, and then suspended in <code>sleep()</code>, so its future
+wasn’t available yet. The other two never suspended, so their futures
+were already available, or failed, when the calls returned, and awaiting
+them didn’t suspend <code>main()</code>’s coroutine. (Except, as <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+explained, when its task quota happens to be used up.)</p>
+<p>Note also that calling <code>no_answer()</code> didn’t throw, even
+though its body did. A coroutine catches every exception that escapes
+its body, and stores it in its future, so the exception appears only
+when someone awaits the future, and then it’s thrown in the coroutine
+that awaits it.</p>
+<p>This book calls a future that holds its result or its exception
+“available”, as Seastar’s <code>available()</code> method does. But
+Seastar’s function names often say <em>ready</em> instead, as in
+<code>make_ready_future()</code>, which we’ll meet below: a “ready”
+future is an available one. And when a future becomes available, with
+its result or its exception, we say that it <em>resolves</em>, as
+Seastar’s documentation does: a function returns, for example, “a future
+that resolves when” its work is done.</p>
+<p>A future also has a <code>get()</code> method, which returns the
+value of an available future, or throws its exception. Don’t call it on
+a future that isn’t available yet: a coroutine can’t wait for anything
+without suspending, so <code>get()</code> fails, and exercise 1 shows
+how badly. The one place where <code>get()</code> can wait is a Seastar
+thread (<a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>). In a
+coroutine, use <code>co_await</code>.</p>
+<h3 class="unnumbered" id="a-future-is-used-once">A future is used
+once</h3>
+<p>Note the <code>std::move()</code> in
+<code>co_await std::move(f1)</code>. A Seastar future can be awaited
+only once, and awaiting it takes the result out of it. A future can be
+moved, but not copied, and <code>co_await</code> accepts only a future
+that is moved into it. Writing <code>co_await f1</code> doesn’t compile,
+and the compiler’s complaint, about a member called
+<code>await_ready</code> that a future doesn’t have, isn’t much help.
+Adding <code>std::move()</code> makes it compile, and also makes it
+clear that <code>f1</code> is used up: after the <code>co_await</code>,
+it holds nothing, and must not be used again. For a result that many
+want to wait for, Seastar has a different kind of future,
+<code>shared_future</code>, which you will meet later in this
+chapter.</p>
+<p>A future moves its value too: out of the coroutine that produced it,
+into the future, and on to the coroutine that awaits it. An exception
+thrown on the way would have nowhere to go: the coroutine that produced
+the value has already finished, and the one waiting for it hasn’t
+resumed yet. So Seastar declares the functions that do these moves
+<code>noexcept</code> (for example, the future’s own move constructor),
+moving the value must not throw, and <code>future&lt;T&gt;</code>
+checks, with a <code>static_assert</code>, that the move constructor of
+<code>T</code> is <code>noexcept</code>. If it isn’t, the program
+doesn’t compile: “static assertion failed: Types must be no-throw move
+constructible”.</p>
+<div class="corner">
+<p><strong>C++ corner: <code>noexcept</code> move constructors.</strong>
+A move constructor that the compiler writes is <code>noexcept</code>
+when the move constructors of all the members are, so most types have
+one without any effort. But a class whose move constructor is written by
+hand, without <code>noexcept</code>, doesn’t:</p>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> name <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string value<span class="op">;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    name<span class="op">(</span><span class="bu">std::</span>string v<span class="op">)</span> <span class="op">:</span> value<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>v<span class="op">))</span> <span class="op">{}</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    name<span class="op">(</span><span class="at">const</span> name<span class="op">&amp;)</span> <span class="op">=</span> <span class="cf">default</span><span class="op">;</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    name<span class="op">(</span>name<span class="op">&amp;&amp;</span> other<span class="op">)</span> <span class="op">:</span> value<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>other<span class="op">.</span>value<span class="op">))</span> <span class="op">{}</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>Declare such a move constructor <code>noexcept</code>, or better,
+don’t write it, and let the compiler write it, either by not declaring
+it at all or by declaring it <code>= default</code>. The standard
+library cares about this too: when a <code>std::vector</code> grows, it
+moves its elements to their new place only if their move constructor is
+<code>noexcept</code>, and otherwise copies them (if they can be
+copied), which is slower.</p>
+</div>
+<p>The program also shows that an asynchronous function doesn’t wait for
+anyone to await its future before doing its work.
+<code>answer_later()</code> started when it was called, and its timer
+ran while the program was busy describing futures. A future is only the
+way to learn the result. A coroutine can start several operations, keep
+their futures, and only then await them, and the operations proceed at
+the same time: <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+builds on this.</p>
+<h2 class="unnumbered" id="futures-without-coroutines">Futures without
+coroutines</h2>
+<p>A function that returns a future doesn’t have to be a coroutine. If
+it has the result at hand, it can return an available future, made by
+<code>make_ready_future&lt;T&gt;(value)</code>;
+<code>make_ready_future&lt;&gt;()</code>, without a value, makes an
+available <code>future&lt;&gt;</code>. In the same way,
+<code>make_exception_future&lt;T&gt;(e)</code> makes a failed future,
+holding the exception <code>e</code>, which may be an exception object
+or a <code>std::exception_ptr</code>, and in a <code>catch</code> block,
+<code>current_exception_as_future&lt;T&gt;()</code> makes a failed
+future holding the exception being handled. A function can also return a
+future that it got from another asynchronous function, as Shoal’s
+<code>execute()</code> did in <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>,
+returning <code>write()</code>’s future.</p>
+<p>Why not just write a coroutine? Because this is cheaper: such a
+function doesn’t allocate a frame. Later in this chapter we measure how
+much cheaper, and Shoal puts it to use.</p>
+<p>Two more small tools convert futures. <code>f.discard_result()</code>
+turns a <code>future&lt;T&gt;</code> into a <code>future&lt;&gt;</code>
+that becomes available when <code>f</code> does, dropping the value but
+keeping the exception, for code that expects a
+<code>future&lt;&gt;</code>. And <code>as_ready_future(v)</code> is
+<code>make_ready_future()</code> with the type taken from its
+argument.</p>
+<h3 class="unnumbered"
+id="asynchronous-functions-and-exceptions">Asynchronous functions and
+exceptions</h3>
+<p>An asynchronous function can report an error in two ways: it can
+return a failed future, or it can throw, and return no future at all. A
+coroutine always does the first: every exception that escapes its body
+ends up in its future, so calling a coroutine never throws. An ordinary
+function that returns a future can do either. This one,
+<code>store()</code>, checks its argument and throws if it’s bad, and
+otherwise returns the future of a coroutine, <code>write_key()</code>,
+that does the work:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/throwing.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Not a coroutine: it checks the key, and returns write_key()&#39;s future.</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> store<span class="op">(</span><span class="bu">std::</span>string key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>key<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">throw</span> <span class="bu">std::</span>invalid_argument<span class="op">(</span><span class="st">&quot;empty key&quot;</span><span class="op">);</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> write_key<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>key<span class="op">));</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Whether the throw matters depends on the caller. A caller that awaits
+the call right away, as in <code>co_await store(key)</code>, can’t tell
+the difference: either way, the exception is thrown in the caller, where
+a <code>try</code> around the <code>co_await</code> can catch it. The
+trouble is with a caller that doesn’t await the call right away: one
+that keeps the future to await it later, or drops it, or checks it with
+<code>coroutine::as_future()</code> precisely to avoid exceptions. Such
+a caller expects the call to give it a future, and isn’t ready for an
+exception. Here is one, which stores several keys, and is meant to
+report the ones it can’t store, and go on:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/throwing.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Stores each key, reports the ones it can&#39;t store, and goes on.</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> store_all_bad<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="bu">std::</span>string key <span class="op">:</span> <span class="op">{</span><span class="st">&quot;a&quot;</span><span class="op">,</span> <span class="st">&quot;&quot;</span><span class="op">,</span> <span class="st">&quot;c&quot;</span><span class="op">})</span> <span class="op">{</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> f <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>as_future<span class="op">(</span>store<span class="op">(</span>key<span class="op">));</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>f<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;couldn&#39;t store </span><span class="sc">\&quot;{}\&quot;</span><span class="st">&quot;</span><span class="op">,</span> key<span class="op">);</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>            f<span class="op">.</span>ignore_ready_future<span class="op">();</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It doesn’t work. <code>store("")</code> throws before
+<code>as_future()</code> has a future to check, so the exception ends
+the loop, and “c”, the key after the empty one, is never stored. This
+can be fixed in the function, or in the caller.</p>
+<p>The fix in the function is to report errors in the future, and not
+throw them. Like <code>store()</code>, <code>store_carefully()</code>
+fails on an empty key, but it returns the error in a failed future,
+which it makes with <code>make_exception_future()</code>. With it,
+<code>store_all_bad()</code>’s loop would work:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/throwing.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> store_carefully<span class="op">(</span><span class="bu">std::</span>string key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>key<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> make_exception_future<span class="op">&lt;&gt;(</span><span class="bu">std::</span>invalid_argument<span class="op">(</span><span class="st">&quot;empty key&quot;</span><span class="op">));</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> write_key<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>key<span class="op">));</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A function that calls code which may throw should do the same with
+what that code throws: catch it, and return it with
+<code>current_exception_as_future()</code> in the <code>catch</code>
+block. Every function that returns a future should try to keep this.
+It’s good advice more than a rule, though, because it isn’t easy to keep
+fully: almost any code that allocates memory can throw
+<code>std::bad_alloc</code>, so keeping it means a <code>try</code>
+around most of the function. Seastar’s own asynchronous functions make
+the effort, and many of them are declared <code>noexcept</code> to say
+so. <code>semaphore::wait()</code>, for example, which <a
+href="ch-coordination.html#ch-coordination">chapter 10</a> introduces,
+puts its caller on a list of waiters, which allocates memory, inside a
+<code>try</code>, and returns a <code>std::bad_alloc</code> in a failed
+future.</p>
+<p>But not every function makes this effort, and a caller that can’t be
+sure of the function it calls, for example because it received the
+function as a parameter, can fix the problem on its side: it calls the
+function through <code>futurize_invoke(f, args...)</code>, which turns
+an exception that <code>f</code> throws into a failed future.
+<code>store_all_good()</code> calls <code>store()</code> this way:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/throwing.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> store_all_good<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="bu">std::</span>string key <span class="op">:</span> <span class="op">{</span><span class="st">&quot;a&quot;</span><span class="op">,</span> <span class="st">&quot;&quot;</span><span class="op">,</span> <span class="st">&quot;c&quot;</span><span class="op">})</span> <span class="op">{</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> f <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>as_future<span class="op">(</span>futurize_invoke<span class="op">(</span>store<span class="op">,</span> key<span class="op">));</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>f<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;couldn&#39;t store </span><span class="sc">\&quot;{}\&quot;</span><span class="st">&quot;</span><span class="op">,</span> key<span class="op">);</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>            f<span class="op">.</span>ignore_ready_future<span class="op">();</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program tries both callers:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/throwing.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;with store_all_bad():&quot;</span><span class="op">);</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> store_all_bad<span class="op">();</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span><span class="bu">std::</span>exception<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;store_all_bad() threw: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;with store_all_good():&quot;</span><span class="op">);</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> store_all_good<span class="op">();</span></span></code></pre></div>
+<p>and prints:</p>
+<pre><code>with store_all_bad():
+stored &quot;a&quot;
+store_all_bad() threw: empty key
+with store_all_good():
+stored &quot;a&quot;
+couldn&#39;t store &quot;&quot;
+stored &quot;c&quot;</code></pre>
+<p><code>futurize_invoke()</code> also turns a result that isn’t a
+future into an available future, so generic code can call functions that
+return either. For such code, <code>futurize_t&lt;T&gt;</code> names the
+type that <code>futurize_invoke()</code> returns, which is
+<code>future&lt;T&gt;</code> for a type <code>T</code> that isn’t a
+future, and <code>T</code> itself for a future, and
+<code>is_future&lt;T&gt;</code> is true only for future types.</p>
+<h2 class="unnumbered" id="promises">Promises</h2>
+<p>A future that isn’t available yet has a <em>promise</em> at its other
+end. The future is the end that reads the result, and the promise is the
+end that writes it (<a href="#fig:future-promise">Figure 6.1</a>). A
+<code>promise&lt;T&gt;</code> is an object that starts out unset. Later,
+<code>set_value()</code> sets it to a value of type <code>T</code>, or
+<code>set_exception()</code> sets it to an exception.
+<code>get_future()</code>, which may be called only once, returns the
+promise’s future, which resolves when the promise is set: it becomes
+available, with the promise’s value, or failed, with its exception.
+Every asynchronous function in Seastar works this way underneath. A
+coroutine has a promise too, hidden in its frame, which
+<code>co_return</code> sets. The network code keeps promises for the
+coroutines that wait for data, and the timers keep promises for the
+coroutines that sleep.</p>
+<figure id="fig:future-promise">
+<img src="figures/future-promise.svg"
+alt="A future and its promise. Whoever has the result, such as a timer, the network code or a coroutine’s co_return, writes it into the promise, and the coroutine that waits reads it from the future. A future starts out not available, and becomes either available, with a value, or failed, with an exception, once." />
+<figcaption>Figure 6.1: A future and its promise. Whoever has the
+result, such as a timer, the network code or a coroutine’s
+<code>co_return</code>, writes it into the promise, and the coroutine
+that waits reads it from the future. A future starts out not available,
+and becomes either available, with a value, or failed, with an
+exception, once.</figcaption>
+</figure>
+<p>You need a promise of your own when the result comes from code that
+doesn’t return futures, such as a callback. Here is a
+<code>sleep()</code> of our own, built on Seastar’s <code>timer</code>,
+which calls a function when it expires (<a
+href="ch-time.html#ch-time">chapter 9</a>):</p>
+<div class="code-file">
+<code>examples/futures-and-promises/promise.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Like seastar::sleep(): returns a future that becomes available when the</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="co">// time is up.</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> my_sleep<span class="op">(</span><span class="bu">std::</span>chrono::milliseconds duration<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    promise<span class="op">&lt;&gt;</span> done<span class="op">;</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;&gt;</span> t<span class="op">([&amp;</span>done<span class="op">]</span> <span class="op">{</span> done<span class="op">.</span>set_value<span class="op">();</span> <span class="op">});</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    t<span class="op">.</span>arm<span class="op">(</span>duration<span class="op">);</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> done<span class="op">.</span>get_future<span class="op">();</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The promise and the timer are local variables of the coroutine, so
+they live in its frame for as long as it waits. <code>co_await</code>
+finds the promise’s future unavailable, and suspends the coroutine. When
+the time is up, the timer calls its function, which calls
+<code>set_value()</code>. That makes the future available, and, as <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+described, puts the coroutine that waits for it in the reactor’s queue
+of tasks. When the reactor gets to it, <code>my_sleep()</code> resumes,
+and ends, which fulfills its own promise, and puts the coroutine that
+awaits <code>my_sleep()</code> in the queue, and so on, up the chain of
+coroutines that wait for each other.</p>
+<p>Why <code>co_await done.get_future()</code>, and not
+<code>return done.get_future()</code>? Because the <code>co_await</code>
+is what keeps the promise and the timer alive. Without it,
+<code>my_sleep()</code> wouldn’t be a coroutine, and its local variables
+would be destroyed when it returns: the timer would be canceled, and the
+promise destroyed without being set, so the caller would get an error
+right away instead of sleeping (“Broken promises”, below, shows this
+error). A function that returns the future without being a coroutine
+must keep the promise and the timer somewhere that outlives the call.
+Seastar’s own <code>sleep()</code> does that: it allocates them on the
+heap, and frees them when the future resolves, with a continuation (<a
+href="ch-continuations.html#ch-continuations">chapter 23</a>).</p>
+<p>This is how Seastar waits without blocking, and without threads.
+Nothing actually waits, in the sense that a thread waits. A suspended
+coroutine is just a frame in memory, which the future it awaits
+remembers, and the code that fulfills the promise, a timer here, a
+network event elsewhere, is what puts the coroutine back to work.</p>
+<p>A promise and its future are cheap. Unlike <code>std::promise</code>
+and <code>std::future</code>, they don’t share a state allocated on the
+heap. Each of them points to the other, and when either one moves, it
+updates the other’s pointer. A value set before anyone waits is stored
+in the future itself, and when a coroutine awaits a future that isn’t
+available yet, the promise learns which coroutine to put in the queue
+later. Like everything else on a shard, futures and promises are used by
+one thread only, so none of this needs locks or atomic operations.</p>
+<h3 class="unnumbered" id="broken-promises">Broken promises</h3>
+<p>A promise should be kept: eventually, something must call its
+<code>set_value()</code> or <code>set_exception()</code>. A promise
+destroyed without either is <em>broken</em>, and then its future doesn’t
+wait forever, but fails, with the exception <code>broken_promise</code>.
+This function breaks its promise:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/promise.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Returns the future of a promise that it then destroys, unkept.</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> broken<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    promise<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> p<span class="op">;</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> p<span class="op">.</span>get_future<span class="op">();</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>and awaiting its future</p>
+<div class="code-file">
+<code>examples/futures-and-promises/promise.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> broken<span class="op">();</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>broken_promise<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;broken() fails: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>prints “broken() fails: broken promise”. A broken promise is always a
+bug, usually an object that held a promise and was destroyed while
+someone still waited for it, and the exception at least makes the bug
+visible.</p>
+<p>To pass the result of a future to a promise,
+<code>f.forward_to(std::move(p))</code> gives <code>p</code> the value
+or the exception of <code>f</code>, when <code>f</code> has one. It is
+useful when an object keeps a promise that someone waits for, and the
+result comes from another asynchronous function.</p>
+<h2 class="unnumbered" id="many-waiters">Many waiters</h2>
+<p>A future has only one reader. When many coroutines need the same
+result, Seastar has <code>shared_future&lt;T&gt;</code>, from
+<code>&lt;seastar/core/shared_future.hh&gt;</code>, made from an
+ordinary future. Any number of coroutines can call its
+<code>get_future()</code>, and each gets a future of its own. When the
+original future becomes available, all of them become available, each
+with a copy of its value, or fail with its exception. A
+<code>shared_future</code> can itself be copied, and all copies share
+the same result. Since every waiter gets a copy of the result, its type
+must be copyable.</p>
+<p>A common use is to load something only once. Suppose that loading the
+value of a key is slow, and that many clients may ask for the same key
+at the same time. Each of them would start loading it, unless the loader
+remembers the loads it has started. This loader remembers the
+<code>shared_future</code> of every key it has started to load, so a
+request for a key that is being loaded waits for the same load, and a
+request for a key that was loaded already gets an available future
+immediately:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/shared.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Gives the value of a key. Loading a value is slow, so the loader loads</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="co">// each key only once, however many coroutines ask for it, and when they ask.</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> loader <span class="op">{</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unordered_map<span class="op">&lt;</span>sstring<span class="op">,</span> shared_future<span class="op">&lt;</span>sstring<span class="op">&gt;&gt;</span> _values<span class="op">;</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> _loads <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span>sstring<span class="op">&gt;</span> load<span class="op">(</span>sstring key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">++</span>_loads<span class="op">;</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">);</span>    <span class="co">// reading it from a disk, say</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;the value of </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> key<span class="op">);</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span>sstring<span class="op">&gt;</span> get<span class="op">(</span><span class="at">const</span> sstring<span class="op">&amp;</span> key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> it <span class="op">=</span> _values<span class="op">.</span>find<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> _values<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a>            it <span class="op">=</span> _values<span class="op">.</span>emplace<span class="op">(</span>key<span class="op">,</span> load<span class="op">(</span>key<span class="op">)).</span>first<span class="op">;</span></span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> it<span class="op">-&gt;</span>second<span class="op">.</span>get_future<span class="op">();</span></span>
+<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-20"><a href="#cb15-20" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> loads<span class="op">()</span> <span class="at">const</span> <span class="op">{</span></span>
+<span id="cb15-21"><a href="#cb15-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> _loads<span class="op">;</span></span>
+<span id="cb15-22"><a href="#cb15-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-23"><a href="#cb15-23" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The future of <code>load()</code> becomes a
+<code>shared_future</code> when it’s stored in the map. Four coroutines
+ask for two keys at the same time, and when they’re done, a fifth asks
+for one of the keys again:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/shared.cc</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> ask<span class="op">(</span>loader<span class="op">&amp;</span> l<span class="op">,</span> <span class="dt">int</span> who<span class="op">,</span> sstring key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> value <span class="op">=</span> <span class="cf">co_await</span> l<span class="op">.</span>get<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> got </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> who<span class="op">,</span> value<span class="op">);</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>examples/futures-and-promises/shared.cc</code>
+</div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>loader l<span class="op">;</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> start <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">();</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span>future<span class="op">&lt;&gt;&gt;</span> asks<span class="op">;</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> who <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> who <span class="op">&lt;=</span> <span class="dv">4</span><span class="op">;</span> who<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    asks<span class="op">.</span>push_back<span class="op">(</span>ask<span class="op">(</span>l<span class="op">,</span> who<span class="op">,</span> who <span class="op">%</span> <span class="dv">2</span> <span class="op">?</span> <span class="st">&quot;x&quot;</span> <span class="op">:</span> <span class="st">&quot;y&quot;</span><span class="op">));</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> f <span class="op">:</span> asks<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f<span class="op">);</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> ask<span class="op">(</span>l<span class="op">,</span> <span class="dv">5</span><span class="op">,</span> <span class="st">&quot;x&quot;</span><span class="op">);</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> loads in </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> l<span class="op">.</span>loads<span class="op">(),</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>chrono::duration_cast<span class="op">&lt;</span><span class="bu">std::</span>chrono::milliseconds<span class="op">&gt;(</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>chrono::steady_clock::now<span class="op">()</span> <span class="op">-</span> start<span class="op">));</span></span></code></pre></div>
+<p>The output:</p>
+<pre><code>1 got the value of x
+3 got the value of x
+2 got the value of y
+4 got the value of y
+5 got the value of x
+2 loads in 100ms</code></pre>
+<p>There were two loads, not five, and since they ran at the same time,
+all five requests together took as long as one load (<a
+href="#fig:shared-future">Figure 6.2</a>). Exercise 2 shows a weakness
+of this loader: what happens when a load fails?</p>
+<figure id="fig:shared-future">
+<img src="figures/shared-future.svg"
+alt="The loader while its first four requests wait. Each request waits for a future of its own, which get_future() gave it, and the futures of the requests for the same key all wait for the same shared_future, which waits for a single load." />
+<figcaption>Figure 6.2: The loader while its first four requests wait.
+Each request waits for a future of its own, which
+<code>get_future()</code> gave it, and the futures of the requests for
+the same key all wait for the same <code>shared_future</code>, which
+waits for a single load.</figcaption>
+</figure>
+<p>When the result comes not from a future, but from an event, use
+<code>shared_promise&lt;T&gt;</code>, a promise with any number of
+futures, which its <code>get_shared_future()</code> gives. For example,
+coroutines that must wait until the program finishes starting up can
+wait for a <code>shared_promise&lt;&gt;</code>:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/shared.cc</code>
+</div>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> wait_until_ready<span class="op">(</span>shared_promise<span class="op">&lt;&gt;&amp;</span> ready<span class="op">,</span> <span class="dt">int</span> who<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> ready<span class="op">.</span>get_shared_future<span class="op">();</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> is running&quot;</span><span class="op">,</span> who<span class="op">);</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>and the code that starts up fulfills it when it’s done:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/shared.cc</code>
+</div>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a>shared_promise<span class="op">&lt;&gt;</span> ready<span class="op">;</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span>future<span class="op">&lt;&gt;&gt;</span> waiters<span class="op">;</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> who <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> who <span class="op">&lt;=</span> <span class="dv">3</span><span class="op">;</span> who<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>    waiters<span class="op">.</span>push_back<span class="op">(</span>wait_until_ready<span class="op">(</span>ready<span class="op">,</span> who<span class="op">));</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;starting up&quot;</span><span class="op">);</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>ready<span class="op">.</span>set_value<span class="op">();</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> f <span class="op">:</span> waiters<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f<span class="op">);</span></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This prints “starting up”, and 100 ms later, “1 is running”, “2 is
+running” and “3 is running”. A <code>shared_promise</code> keeps its
+value, so a coroutine that calls <code>get_shared_future()</code> after
+<code>set_value()</code> gets the value too, without waiting for
+anything. Exercise 3 builds something that wakes up its waiters more
+than once.</p>
+<p>The futures that <code>get_future()</code> and
+<code>get_shared_future()</code> give are independent of each other, so
+one waiter can stop waiting without affecting the others. Both functions
+accept a timeout, after which that waiter’s future fails with
+<code>timed_out_error</code>, or an <code>abort_source</code>, with
+which other code can cancel that waiter’s wait. <a
+href="ch-time.html#ch-time">Chapter 9</a> explains both.</p>
+<h2 class="unnumbered" id="futures-that-nobody-waits-for">Futures that
+nobody waits for</h2>
+<h3 class="unnumbered" id="dropping-a-future">Dropping a future</h3>
+<p>What happens if a program calls an asynchronous function, and ignores
+the future it returns? For example, if a coroutine calls
+<code>answer()</code>, from the beginning of this chapter, like
+this:</p>
+<div class="sourceCode" id="cb21"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a>answer<span class="op">();</span></span></code></pre></div>
+<p>The compiler warns, because <code>future</code> is declared
+<code>[[nodiscard]]</code>. GCC says:</p>
+<pre><code>warning: ignoring returned value of type &#39;seastar::future&lt;int&gt;&#39;, declared with attribute &#39;nodiscard&#39; [-Wunused-result]</code></pre>
+<p>and Clang says something similar. Usually, ignoring a future is a
+mistake: the code forgot to <code>co_await</code> it, and goes on before
+the operation has finished. When it’s deliberate, as in the echo server
+of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>,
+which served each connection in the background, writing
+<code>(void)</code> before the call tells the compiler so:</p>
+<div class="sourceCode" id="cb23"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="op">(</span><span class="dt">void</span><span class="op">)</span>answer<span class="op">();</span></span></code></pre></div>
+<p>Dropping the future doesn’t stop the operation. The operation goes on
+without it, and there is just nobody to learn its result.</p>
+<p>If dropping a future doesn’t stop an operation, what does? Nothing
+does by force: Seastar can’t interrupt a coroutine. An operation that
+should be possible to cancel must be written to check, at the points
+where it waits, whether someone asked it to stop, which is what the
+abort sources of <a href="ch-time.html#ch-time">chapter 9</a> are for.
+And an operation that runs in the background must be waited for before
+the objects it uses are destroyed, and before the program exits, as
+exercise 4 shows; that’s the subject of <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a> and <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>.</p>
+<h3 class="unnumbered" id="exceptional-future-ignored">“Exceptional
+future ignored”</h3>
+<p>What happens, then, when an operation whose future was dropped fails?
+This program drops the future of a coroutine that sleeps and then
+fails:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/ignored.cc</code>
+</div>
+<div class="sourceCode" id="cb24"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> fail_later<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;fail_later() is still running&quot;</span><span class="op">);</span></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">throw</span> <span class="bu">std::</span>runtime_error<span class="op">(</span><span class="st">&quot;nobody is listening&quot;</span><span class="op">);</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>examples/futures-and-promises/ignored.cc</code>
+</div>
+<div class="sourceCode" id="cb25"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="op">(</span><span class="dt">void</span><span class="op">)</span>fail_later<span class="op">();</span></span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;dropped the future&quot;</span><span class="op">);</span></span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">50</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;done&quot;</span><span class="op">);</span></span></code></pre></div>
+<p>It prints (with the warning shortened):</p>
+<pre><code>dropped the future
+fail_later() is still running
+WARN  [shard 0:main] seastar - Exceptional future ignored: std::runtime_error (nobody is listening), backtrace: 0x5851e8 ...
+done</code></pre>
+<p><code>fail_later()</code> went on after its future was dropped, and
+when it failed, its exception had nowhere to go. Seastar doesn’t let
+such an exception disappear silently. It logs this warning, with the
+exception and a backtrace, in two cases: when an exception is stored in
+a promise whose future no longer exists, and when a failed future is
+destroyed before anyone took its exception. Here it was the first case:
+the warning came 10 milliseconds after the future was dropped, when
+<code>fail_later()</code> failed, and its exception was stored in the
+coroutine’s promise, whose future was gone.</p>
+<p>This warning always means a bug, even when the bug is harmless: an
+error happened, and nobody handled it. It has two usual causes:</p>
+<ul>
+<li><strong>A background operation that failed,</strong> as above. There
+is no caller to handle its errors, so they must be handled in the
+operation itself. The echo server did that with
+<code>handle_exception()</code>, and <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+explains how this works, and the other ways to do it.</li>
+<li><strong>A failed future that the program examined, but didn’t
+consume.</strong> <a
+href="ch-coroutines.html#ch-coroutines">Chapter 4</a> checked futures
+with <code>coroutine::as_future()</code>, and on those that failed,
+called <code>ignore_ready_future()</code>. Without it, destroying them
+would have logged this warning. <code>ignore_ready_future()</code> says
+“I know this future may have failed, and I chose to ignore it”. To
+handle the exception rather than ignore it, take it out of the future
+with <code>get_exception()</code>, which returns it as a
+<code>std::exception_ptr</code>.</li>
+</ul>
+<p>The backtrace shows the code that was running when Seastar logged the
+warning. Its numbers are addresses in the program, which <a
+href="ch-debugging-and-profiling.html#ch-debugging-and-profiling">chapter 31</a>
+shows how to turn into function names and source lines. For the program
+above, built as usual, the backtrace begins (with the paths
+shortened):</p>
+<pre><code>seastar::internal::report_failed_future(std::__exception_ptr::exception_ptr const&amp;) at src/core/future.cc:206
+seastar::internal::coroutine_traits_base&lt;void&gt;::promise_type::unhandled_exception() at ??:0
+fail_later(_Z10fail_laterv.Frame*) (.actor.cold) at ignored.cc:0
+seastar::internal::coroutine_traits_base&lt;void&gt;::promise_type::run_and_dispose() at ??:0
+seastar::reactor::task_queue::run_tasks() at src/core/reactor.cc:2784</code></pre>
+<p>Every function is named, but only Seastar’s own code, which was built
+with debugging information, has line numbers; compiling the program with
+<code>-g</code> adds them for its code too. When the warning is about an
+exception stored in a promise whose future is gone, as here, the
+backtrace leads to the code that failed: <code>fail_later()</code>,
+whose exception the coroutine machinery stored in its promise. When the
+warning is about a failed future destroyed before anyone took its
+exception, the backtrace shows where that future was destroyed, which is
+often far from where the error happened.</p>
+<p>The exception in such a warning can be of any type, but one of
+Seastar’s types is worth recognizing here:
+<code>nested_exception</code>, which holds two exceptions. Seastar uses
+it when code that runs after a failed operation, to clean up, fails too.
+<code>finally()</code>, a function of the continuation style (<a
+href="ch-continuations.html#ch-continuations">chapter 23</a>), reports
+such double failures this way. <a
+href="ch-errors.html#ch-errors">Chapter 11</a> describes Seastar’s other
+exception types.</p>
+<h2 class="unnumbered" id="what-futures-cost">What futures cost</h2>
+<p>How much do futures and coroutines cost? This program calls four
+functions a hundred million times each: an ordinary function for
+comparison, a function that returns an available future without being a
+coroutine, a coroutine that returns without waiting, and a coroutine
+that waits once, with <code>yield()</code>:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/cost.cc</code>
+</div>
+<div class="sourceCode" id="cb28"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a><span class="op">[[</span><span class="ex">gnu::noinline</span><span class="op">]]</span> <span class="dt">int</span> plain<span class="op">(</span><span class="dt">int</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> x <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-5"><a href="#cb28-5" aria-hidden="true" tabindex="-1"></a><span class="op">[[</span><span class="ex">gnu::noinline</span><span class="op">]]</span> future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> ready<span class="op">(</span><span class="dt">int</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-6"><a href="#cb28-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> make_ready_future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;(</span>x <span class="op">+</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb28-7"><a href="#cb28-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-8"><a href="#cb28-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-9"><a href="#cb28-9" aria-hidden="true" tabindex="-1"></a><span class="op">[[</span><span class="ex">gnu::noinline</span><span class="op">]]</span> future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> coroutine_ready<span class="op">(</span><span class="dt">int</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-10"><a href="#cb28-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> x <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb28-11"><a href="#cb28-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-12"><a href="#cb28-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-13"><a href="#cb28-13" aria-hidden="true" tabindex="-1"></a><span class="op">[[</span><span class="ex">gnu::noinline</span><span class="op">]]</span> future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> coroutine_waits<span class="op">(</span><span class="dt">int</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-14"><a href="#cb28-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb28-15"><a href="#cb28-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> x <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb28-16"><a href="#cb28-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It calls them from a coroutine, which awaits each future:</p>
+<div class="code-file">
+<code>examples/futures-and-promises/cost.cc</code>
+</div>
+<div class="sourceCode" id="cb29"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int64_t</span><span class="op">&gt;</span> call<span class="op">(</span><span class="kw">auto</span> f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb29-2"><a href="#cb29-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> sum <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb29-3"><a href="#cb29-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> times<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb29-4"><a href="#cb29-4" aria-hidden="true" tabindex="-1"></a>        sum <span class="op">+=</span> <span class="cf">co_await</span> f<span class="op">(</span>i<span class="op">);</span></span>
+<span id="cb29-5"><a href="#cb29-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb29-6"><a href="#cb29-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> sum<span class="op">;</span></span>
+<span id="cb29-7"><a href="#cb29-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>[[gnu::noinline]]</code> keeps the compiler from copying the
+functions into the loop, as it couldn’t if they were in another source
+file. Built with <code>-O2</code>, on the laptop, each call took:</p>
+<table>
+<thead>
+<tr>
+<th>The function</th>
+<th>GCC 16</th>
+<th>Clang 22</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An ordinary function</td>
+<td>0.4 ns</td>
+<td>0.4 ns</td>
+</tr>
+<tr>
+<td>Returns <code>make_ready_future()</code></td>
+<td>2.0 ns</td>
+<td>1.6 ns</td>
+</tr>
+<tr>
+<td>A coroutine that doesn’t wait</td>
+<td>8.0 ns</td>
+<td>3.3 ns</td>
+</tr>
+<tr>
+<td>A coroutine that waits once</td>
+<td>25 ns</td>
+<td>27 ns</td>
+</tr>
+</tbody>
+</table>
+<p>(Each number is the best of at least three runs, which agreed within
+4%, except for Clang’s coroutine that doesn’t wait, whose runs took 3.3
+to 3.8 ns.)</p>
+<p>Why does GCC’s coroutine cost more than twice as much as Clang’s? At
+<code>-O2</code>, GCC doesn’t inline the coroutine’s body into the
+function that the caller calls, so each call to the coroutine makes a
+second call. At <code>-O3</code>, or at <code>-O2</code> with four of
+its inlining limits raised to their <code>-O3</code> values (the
+parameters <code>max-inline-insns-auto</code>,
+<code>early-inlining-insns</code>,
+<code>inline-heuristics-hint-percent</code> and
+<code>inline-min-speedup</code>), GCC does inline it, and the coroutine
+that doesn’t wait costs 4.6 ns instead of 8.0. “Why optimization
+matters”, below, explains inlining and its limits.</p>
+<p>Creating and awaiting an available future costs less than two
+nanoseconds more than an ordinary call. A coroutine adds its frame,
+which must be allocated and freed, and set up. Seastar’s memory
+allocator makes that fast, but the coroutine still costs two to four
+times as much as an available future, depending on the compiler. And a
+coroutine that waits, even for a moment, costs much more:
+<code>yield()</code> suspends it, and then the caller suspends too,
+because the future it awaits isn’t available. The reactor resumes the
+callee from its queue of tasks, and when the callee ends, it puts the
+caller in the queue, and resumes it too. These two trips through the
+queue add about 20 nanoseconds more.</p>
+<p>All of these are small numbers. A Shoal request takes about 250
+nanoseconds, so a coroutine call adds a few percent to it, and only code
+that makes many calls per request needs to care. So write coroutines by
+default, and make an exception only for code that is called very often,
+and that usually has its result at hand. For such code, the usual
+technique is to split a function in two: a <em>fast path</em>, an
+ordinary function that handles the common case and returns an available
+future, and a <em>slow path</em>, a coroutine that it calls only when it
+must wait. Seastar’s own <code>output_stream::write()</code> is written
+this way: when the data fits in the stream’s buffer, which is almost
+always, it copies the data and returns
+<code>make_ready_future&lt;&gt;()</code>, and only otherwise calls a
+function that waits.</p>
+<p>(Newer compilers can sometimes avoid allocating a coroutine’s frame,
+when the coroutine is awaited right after the call, by putting the frame
+inside the caller’s frame. Seastar’s <code>future</code> is marked to
+allow Clang to do that, from Clang 23 on. We used Clang 22, which
+doesn’t.)</p>
+<h3 class="unnumbered" id="why-optimization-matters">Why optimization
+matters</h3>
+<p><a href="ch-case-for-seastar.html#ch-case-for-seastar">Chapter 1</a>
+said that Seastar’s templates are cheap only when the compiler optimizes
+them. Here is how much that matters. This is <code>cost.cc</code> again,
+compiled at each optimization level. Seastar’s library was compiled at
+<code>-O2</code> every time, so only the optimization of the program’s
+own code changed. The columns are the four functions of the first table,
+in the same order, and four runs of each agreed within 7%:</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th></th>
+<th>Ordinary function</th>
+<th>Available future</th>
+<th>Coroutine, no wait</th>
+<th>Coroutine that waits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GCC <code>-O0</code></td>
+<td>1.1 ns</td>
+<td>42 ns</td>
+<td>85 ns</td>
+<td>164 ns</td>
+</tr>
+<tr>
+<td>GCC <code>-O1</code></td>
+<td>0.4 ns</td>
+<td>2.2 ns</td>
+<td>8.1 ns</td>
+<td>27 ns</td>
+</tr>
+<tr>
+<td>GCC <code>-O2</code></td>
+<td>0.4 ns</td>
+<td>2.0 ns</td>
+<td>7.9 ns</td>
+<td>25 ns</td>
+</tr>
+<tr>
+<td>GCC <code>-O3</code></td>
+<td>0.4 ns</td>
+<td>2.0 ns</td>
+<td>4.6 ns</td>
+<td>26 ns</td>
+</tr>
+<tr>
+<td>Clang <code>-O0</code></td>
+<td>0.8 ns</td>
+<td>38 ns</td>
+<td>83 ns</td>
+<td>180 ns</td>
+</tr>
+<tr>
+<td>Clang <code>-O1</code></td>
+<td>0.4 ns</td>
+<td>1.7 ns</td>
+<td>3.7 ns</td>
+<td>28 ns</td>
+</tr>
+<tr>
+<td>Clang <code>-O2</code></td>
+<td>0.4 ns</td>
+<td>1.6 ns</td>
+<td>3.3 ns</td>
+<td>27 ns</td>
+</tr>
+<tr>
+<td>Clang <code>-O3</code></td>
+<td>0.4 ns</td>
+<td>1.6 ns</td>
+<td>3.3 ns</td>
+<td>27 ns</td>
+</tr>
+</tbody>
+</table>
+<p>Without optimization, awaiting an available future costs about twenty
+times as much, a coroutine that doesn’t wait ten to twenty-five times as
+much, and one that waits six or seven times as much. Any optimization at
+all brings the costs down to nearly those of <code>-O2</code>. (GCC
+makes the coroutine that doesn’t wait cheaper still at
+<code>-O3</code>.)</p>
+<p>Why such a difference? Most of what a future does isn’t in Seastar’s
+compiled library, but in its headers, as templates and inline functions,
+which are compiled as part of your program, with your program’s options.
+And it’s built in layers of small functions. A <code>co_await</code> on
+an available future creates an <em>awaiter</em>, which asks the future
+whether it’s available, which asks the future’s state. Then the awaiter
+takes the value out of the future, through its state and the wrapper
+that holds the value, and the empty future, its state and the wrapper
+are destroyed. Each of these functions is only a few instructions.
+Without optimization, each is compiled separately, and called with its
+arguments in memory: exercise 5 shows them in a profile. With
+optimization, the compiler <em>inlines</em> them: it copies each small
+function into its caller, until the whole <code>co_await</code> is one
+piece of code, and then it simplifies that piece as a whole. A check
+whose answer is now known disappears: right after
+<code>make_ready_future()</code>, the future is known to be available. A
+value moved from one object to another goes through a register instead
+of memory. A stack of small function calls becomes a handful of
+instructions.</p>
+<p>But compilers don’t inline everything. They inline a function only if
+it’s small enough, and stop when the function they inline it into grows
+too large, so that the program, and the time to compile it, don’t grow
+too much. Seastar code, made of so many layers, often reaches these
+limits. ScyllaDB’s developers found this out twice. In 2018, they found
+that GCC was too conservative in large source files, and raised one of
+its limits, the parameter <code>inline-unit-growth</code>, to 300. In
+2020, they did the same for Clang, raising its <em>inline
+threshold</em>, its main limit, to 2500. Avi Kivity, who created
+Seastar, explained in the message of the commit that made the
+change:</p>
+<blockquote>
+<p>With this adjustment, clang lags gcc by 3% in throughput
+(<code>perf_simple_query --smp 1</code>) compared to 20% without it.</p>
+<p>The value 2500 was derived by binary search. At 5000 compilation of
+storage_proxy never completes, at 1250 throughput is down by 10%.</p>
+</blockquote>
+<p><code>perf_simple_query</code> is ScyllaDB’s benchmark of simple
+queries, here on one shard, and <code>storage_proxy</code> is one of its
+larger source files. ScyllaDB’s release build still uses
+<code>-mllvm -inline-threshold=2500</code>, and the next section shows
+what it does to Shoal.</p>
+<p>Inlining also stops at the edge of Seastar’s compiled library. Its
+memory allocator, for example, and the reactor’s queue of tasks, are
+compiled into the library, and can’t be inlined into your code, unless
+the program is built with <em>link-time optimization</em> (LTO), which
+optimizes the library and the program together. <em>Profile-guided
+optimization</em> (PGO) goes further: it tells the compiler which code
+is hot, from a profile of the program at work. ScyllaDB’s release build
+uses both, and <a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>
+explains them.</p>
+<h2 class="unnumbered" id="shoal-version-3">Shoal, version 3</h2>
+<p>“What futures cost” suggested a fast path for code that is called
+very often, and that usually has its result at hand. The request reader
+of Shoal version 2 is such code. It reads every line of a request with
+<code>read_line()</code>, and every string with
+<code>read_exactly()</code>, so a <code>SET</code> request makes seven
+of these calls, and each is a coroutine. But with clients that pipeline
+their requests, as the benchmarks do, a request has usually arrived
+whole, so the data that each call needs is already in the reader’s
+buffer, and none of the coroutines waits.</p>
+<p>Version 3<a href="#fn1" class="footnote-ref" id="fnref1"
+role="doc-noteref"><sup>1</sup></a> gives both functions a fast path: an
+ordinary function that handles the common case and returns an available
+future, and calls a slow path, a coroutine, only when it must wait.
+<code>read_line()</code> looks for the line in the buffer, and if it’s
+there, returns it in an available future; otherwise, it calls
+<code>read_line_slow()</code>, the coroutine that used to be
+<code>read_line()</code>:</p>
+<div class="code-file">
+<code>shoal/v3/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb30"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb30-1"><a href="#cb30-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads a line, without its line ending. Returns nothing if the client</span></span>
+<span id="cb30-2"><a href="#cb30-2" aria-hidden="true" tabindex="-1"></a><span class="co">// closed the connection before a line began. Usually the line is already</span></span>
+<span id="cb30-3"><a href="#cb30-3" aria-hidden="true" tabindex="-1"></a><span class="co">// in _buf, so this isn&#39;t a coroutine: it returns an available future, and</span></span>
+<span id="cb30-4"><a href="#cb30-4" aria-hidden="true" tabindex="-1"></a><span class="co">// leaves the waiting to the coroutine read_line_slow().</span></span>
+<span id="cb30-5"><a href="#cb30-5" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="bu">std::</span>optional<span class="op">&lt;</span>sstring<span class="op">&gt;&gt;</span> request_reader<span class="op">::</span>read_line<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb30-6"><a href="#cb30-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> newline <span class="op">=</span> <span class="bu">std::</span>ranges::find<span class="op">(</span>_buf<span class="op">,</span> <span class="ch">&#39;</span><span class="sc">\n</span><span class="ch">&#39;</span><span class="op">);</span></span>
+<span id="cb30-7"><a href="#cb30-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>newline <span class="op">==</span> _buf<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb30-8"><a href="#cb30-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> read_line_slow<span class="op">();</span></span>
+<span id="cb30-9"><a href="#cb30-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb30-10"><a href="#cb30-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> make_ready_future<span class="op">&lt;</span><span class="bu">std::</span>optional<span class="op">&lt;</span>sstring<span class="op">&gt;&gt;(</span></span>
+<span id="cb30-11"><a href="#cb30-11" aria-hidden="true" tabindex="-1"></a>        take_line<span class="op">(</span>newline <span class="op">-</span> _buf<span class="op">.</span>begin<span class="op">()));</span></span>
+<span id="cb30-12"><a href="#cb30-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Taking the line out of the buffer moved to a small function of its
+own, which both paths use:</p>
+<div class="code-file">
+<code>shoal/v3/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb31"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb31-1"><a href="#cb31-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Removes from _buf a line that ends with &#39;\n&#39; at _buf[length], and returns</span></span>
+<span id="cb31-2"><a href="#cb31-2" aria-hidden="true" tabindex="-1"></a><span class="co">// it without its line ending.</span></span>
+<span id="cb31-3"><a href="#cb31-3" aria-hidden="true" tabindex="-1"></a>sstring request_reader<span class="op">::</span>take_line<span class="op">(</span><span class="dt">size_t</span> length<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb31-4"><a href="#cb31-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">bool</span> has_cr <span class="op">=</span> length <span class="op">&gt;</span> <span class="dv">0</span> <span class="op">&amp;&amp;</span> _buf<span class="op">[</span>length <span class="op">-</span> <span class="dv">1</span><span class="op">]</span> <span class="op">==</span> <span class="ch">&#39;</span><span class="sc">\r</span><span class="ch">&#39;</span><span class="op">;</span></span>
+<span id="cb31-5"><a href="#cb31-5" aria-hidden="true" tabindex="-1"></a>    sstring line<span class="op">(</span>_buf<span class="op">.</span>get<span class="op">(),</span> has_cr <span class="op">?</span> length <span class="op">-</span> <span class="dv">1</span> <span class="op">:</span> length<span class="op">);</span></span>
+<span id="cb31-6"><a href="#cb31-6" aria-hidden="true" tabindex="-1"></a>    _buf<span class="op">.</span>trim_front<span class="op">(</span>length <span class="op">+</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb31-7"><a href="#cb31-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> line<span class="op">;</span></span>
+<span id="cb31-8"><a href="#cb31-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>shoal/v3/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb32"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb32-1"><a href="#cb32-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="bu">std::</span>optional<span class="op">&lt;</span>sstring<span class="op">&gt;&gt;</span> request_reader<span class="op">::</span>read_line_slow<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb32-2"><a href="#cb32-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb32-3"><a href="#cb32-3" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> newline <span class="op">=</span> <span class="bu">std::</span>ranges::find<span class="op">(</span>_buf<span class="op">,</span> <span class="ch">&#39;</span><span class="sc">\n</span><span class="ch">&#39;</span><span class="op">);</span></span>
+<span id="cb32-4"><a href="#cb32-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>newline <span class="op">!=</span> _buf<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb32-5"><a href="#cb32-5" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span> take_line<span class="op">(</span>newline <span class="op">-</span> _buf<span class="op">.</span>begin<span class="op">());</span></span>
+<span id="cb32-6"><a href="#cb32-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb32-7"><a href="#cb32-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>_buf<span class="op">.</span>size<span class="op">()</span> <span class="op">&gt;</span> max_line<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb32-8"><a href="#cb32-8" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb32-9"><a href="#cb32-9" aria-hidden="true" tabindex="-1"></a>                protocol_error<span class="op">(</span><span class="st">&quot;line too long&quot;</span><span class="op">));</span></span>
+<span id="cb32-10"><a href="#cb32-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb32-11"><a href="#cb32-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span><span class="cf">co_await</span> read_more<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb32-12"><a href="#cb32-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>_buf<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb32-13"><a href="#cb32-13" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_return</span> <span class="bu">std::</span>nullopt<span class="op">;</span></span>
+<span id="cb32-14"><a href="#cb32-14" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb32-15"><a href="#cb32-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb32-16"><a href="#cb32-16" aria-hidden="true" tabindex="-1"></a>                protocol_error<span class="op">(</span><span class="st">&quot;unexpected end of input&quot;</span><span class="op">));</span></span>
+<span id="cb32-17"><a href="#cb32-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb32-18"><a href="#cb32-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb32-19"><a href="#cb32-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>read_exactly()</code> does the same: when the buffer has all
+the bytes it needs, it doesn’t wait, and otherwise it calls
+<code>read_exactly_slow()</code>, the coroutine that used to be
+<code>read_exactly()</code>:</p>
+<div class="code-file">
+<code>shoal/v3/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb33"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb33-1"><a href="#cb33-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads exactly n bytes, without a coroutine if _buf has them.</span></span>
+<span id="cb33-2"><a href="#cb33-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>sstring<span class="op">&gt;</span> request_reader<span class="op">::</span>read_exactly<span class="op">(</span><span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb33-3"><a href="#cb33-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>_buf<span class="op">.</span>size<span class="op">()</span> <span class="op">&lt;</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb33-4"><a href="#cb33-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> read_exactly_slow<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb33-5"><a href="#cb33-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb33-6"><a href="#cb33-6" aria-hidden="true" tabindex="-1"></a>    sstring s<span class="op">(</span>_buf<span class="op">.</span>get<span class="op">(),</span> n<span class="op">);</span></span>
+<span id="cb33-7"><a href="#cb33-7" aria-hidden="true" tabindex="-1"></a>    _buf<span class="op">.</span>trim_front<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb33-8"><a href="#cb33-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> make_ready_future<span class="op">&lt;</span>sstring<span class="op">&gt;(</span><span class="bu">std::</span>move<span class="op">(</span>s<span class="op">));</span></span>
+<span id="cb33-9"><a href="#cb33-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Nothing else changed. In particular, <code>read()</code>, which calls
+these functions, is still a coroutine, so there is still a frame for
+each request, and it <code>co_await</code>s their futures just as
+before.</p>
+<p>What about the advice, from “Asynchronous functions and exceptions”
+earlier in this chapter, that a function that returns a future should
+report its errors in that future, and not throw them? Both fast paths
+create an <code>sstring</code>, which may allocate memory, and could
+throw <code>std::bad_alloc</code> if there were none. That’s acceptable
+here, because <code>read()</code>, their only caller, is a coroutine
+that awaits each call right away, so an exception thrown by the call
+lands in <code>read()</code>’s future, just as a failed future would. A
+function for other callers would have to be more careful.</p>
+<p>The fast paths serve requests that arrived whole, and the slow paths
+those that didn’t. The tests of versions 1 and 2 send most requests
+whole, so version 3 adds a test that sends the same two requests in two
+pieces, split at every possible point, so that the reader must wait in
+the middle of every line and every string. It passes against Shoal and
+against <code>valkey-server</code>, and fails against a copy of Shoal
+that we broke on purpose, by not copying the beginning of a string from
+the buffer in <code>read_exactly_slow()</code>.</p>
+<p>Measured as in <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>, with the same
+pipelines of 128 requests, and with Shoal built by GCC, the best of
+three runs:</p>
+<table>
+<thead>
+<tr>
+<th>Server, on one core</th>
+<th><code>SET</code> per second</th>
+<th><code>GET</code> per second</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Shoal version 2</td>
+<td>3,660,000</td>
+<td>4,360,000</td>
+</tr>
+<tr>
+<td>Shoal version 3</td>
+<td>4,050,000</td>
+<td>4,800,000</td>
+</tr>
+</tbody>
+</table>
+<p>Version 3 serves about 10% more <code>SET</code>s per second, and
+about as many more <code>GET</code>s. <code>perf stat</code>, a Linux
+tool that counts what the processor does, showed that for each
+<code>SET</code>, version 3 executed about 2,850 instructions in user
+space, against about 3,780 in version 2: a quarter fewer. But it used
+only 11% fewer processor cycles. The instructions that the fast paths
+saved were cheap ones, so counting instructions would have overestimated
+the gain. To know how much faster code is, measure its time.</p>
+<p>With Clang, the result depends on its inlining limit. Built by Clang
+22 the same way, at <code>-O2</code>, version 3 was hardly faster than
+version 2: 3,730,000 <code>SET</code>s per second against 3,650,000.
+Built with Clang’s inline threshold raised to 2500, as in ScyllaDB,
+version 3 served 3,990,000 <code>SET</code>s per second, almost as many
+as with GCC. ScyllaDB’s other compiler options, <code>-O3</code> and
+<code>-march=x86-64-v3</code> (which lets the compiler use the
+instructions of newer processors), did nothing on their own: 3,730,000
+again. Whether a fast path pays off can depend on the compiler’s
+inlining decisions as much as on the code.</p>
+<p>Is 10% worth the extra code? For a function on the path of every
+request, yes. But this kind of optimization is worth making only where a
+profile, or a measurement like this one, shows that the time goes. Most
+of Shoal, and of any Seastar program, is better written as plain
+coroutines.</p>
+<p>Finally, does optimization matter as much for a whole server as it
+did for the small functions of <code>cost.cc</code>? We built version 3
+again with GCC, with Shoal’s own code compiled at each optimization
+level, always with the same <code>release</code>-mode Seastar, and then
+once more with a Seastar built in <code>debug</code> mode. The best of
+three runs:</p>
+<table>
+<thead>
+<tr>
+<th>Shoal built</th>
+<th><code>SET</code> per second</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>at <code>-O0</code> (<code>Debug</code>)</td>
+<td>395,000</td>
+</tr>
+<tr>
+<td>at <code>-O1</code></td>
+<td>3,910,000</td>
+</tr>
+<tr>
+<td>at <code>-O2</code> (<code>RelWithDebInfo</code>)</td>
+<td>4,050,000</td>
+</tr>
+<tr>
+<td>at <code>-O3</code> (<code>Release</code>)</td>
+<td>3,960,000</td>
+</tr>
+<tr>
+<td>with <code>debug</code>-mode Seastar</td>
+<td>26,300</td>
+</tr>
+</tbody>
+</table>
+<p>Without optimization, Shoal served a tenth as many requests, although
+only its own code, and the parts of Seastar in the headers it includes,
+were compiled without optimization. Any optimization at all brought
+nearly all of the speed back, and <code>-O3</code> was no faster than
+<code>-O2</code>. The <code>debug</code> mode was about 150 times slower
+than <code>release</code>: it isn’t meant to be fast, but to find bugs,
+as <a href="ch-testing.html#ch-testing">chapter 29</a> explains.</p>
+<blockquote>
+<p><strong>Draft note, for the editors:</strong> the <code>Debug</code>
+row assumes that Seastar pull request <a
+href="https://github.com/scylladb/seastar/pull/3817"
+class="uri">https://github.com/scylladb/seastar/pull/3817</a> is merged.
+Until it is, a <code>Debug</code> build against a
+<code>release</code>-mode Seastar fails at run time; we measured that
+row with <code>RelWithDebInfo</code> and
+<code>-DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O0 -g"</code>, the same
+compiler options. Remove this note when the pull request is merged.</p>
+</blockquote>
+<h2 class="unnumbered" id="exercises-5">Exercises</h2>
+<ol type="1">
+<li><p>In <code>states.cc</code>, call <code>f3.get()</code> right after
+describing the futures, before awaiting any of them. What happens when
+you run the program? Why can’t <code>get()</code> wait for the future,
+as <code>co_await</code> does?</p></li>
+<li><p>Make the loader of <code>shared.cc</code> fail: let
+<code>load()</code> throw an exception the first time it’s called, and
+succeed afterward. Ask for the same key three times, one after the
+other. How many loads are there, and what do the three requests get? Fix
+the loader so that it forgets a load that failed, and the next request
+for the key tries again. (Hint:
+<code>coroutine::as_future()</code>.)</p></li>
+<li><p>Write a class <code>event</code>, with a method
+<code>wait()</code>, which returns a future, and a method
+<code>signal()</code>, which wakes up every coroutine that is waiting at
+that moment. A coroutine that calls <code>wait()</code> after a
+<code>signal()</code> waits for the next one. Build it on a
+<code>shared_promise&lt;&gt;</code>. (Hint: what happens if
+<code>signal()</code> replaces the <code>shared_promise</code> with a
+new one?)</p></li>
+<li><p>In <code>ignored.cc</code>, make the program sleep only 5
+milliseconds before printing “done”, instead of 50. What does it print
+now? What happened to <code>fail_later()</code> and its exception? What
+does this mean for a program that leaves operations running in the
+background when it exits?</p></li>
+<li><p>Build <code>cost.cc</code> with <code>-O0</code> and with
+<code>-O2</code>, run each under <code>perf record</code>, and look at
+<code>perf report</code>. Which functions take the time at
+<code>-O0</code>, but don’t appear at all at <code>-O2</code>? Where did
+they go? (On a processor with two kinds of cores, as in many recent
+laptops, <code>perf report</code> shows a separate profile for each
+kind. Look at the one with the most samples: the other one shows little
+more than the program’s start.)</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>The source of this version is in
+<code>shoal/v3/</code>.<a href="#fnref1" class="footnote-back"
+role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-how-seastar-runs-your-code.html">Chapter 5: How Seastar runs your code</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-concurrency-within-a-shard.html">Chapter 7: Concurrency within a shard</a></span>
+</nav>
+</body>
+</html>

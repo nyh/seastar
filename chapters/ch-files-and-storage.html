@@ -1,0 +1,1340 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 17: Files and storage – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-networking.html" />
+  <link rel="next" href="ch-io-scheduler.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-networking.html" accesskey="p">Chapter 16: Networking in depth</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-io-scheduler.html" accesskey="n">Chapter 18: The I/O scheduler</a></span>
+</nav>
+<main>
+<h1 data-number="17" id="ch-files-and-storage"><span
+class="header-section-number">17</span> Files and storage</h1>
+<p>So far Shoal has kept all its data only in memory, so the data was
+lost when Shoal stopped. Redis keeps its data in memory too, but it can
+also keep it on disk, so that the data survives a restart or a crash.
+Its <em>append-only file</em> records every command that changed the
+data, and when Redis starts, it executes them all again.</p>
+<p>This chapter explains how a Seastar program works with files:</p>
+<ul>
+<li>why it bypasses the kernel’s page cache, with direct I/O;</li>
+<li>how to open a file, and read from any position in it;</li>
+<li>how to write to it, and make sure that what was written is really on
+the disk;</li>
+<li>which file systems Seastar works well with;</li>
+<li>which file operations have no asynchronous form, and how Seastar
+runs them without stopping the shard;</li>
+<li>how to read and write a file as a stream;</li>
+<li>and how to wrap a file in a class of one’s own, for example to
+encrypt it.</li>
+</ul>
+<p>Shoal version 10 then uses these to keep an append-only log of its
+own on every shard, and replays the logs when it starts.<a href="#fn1"
+class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a></p>
+<h2 class="unnumbered" id="direct-io">Direct I/O</h2>
+<p>An ordinary program reads a file with <code>read()</code>, and Linux
+answers from its <em>page cache</em>, the copies of files’ contents that
+it keeps in memory, or, if the data isn’t there, reads it from the disk
+first. The program doesn’t notice the difference, except that the call
+takes longer. A Seastar shard would notice: as <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+explained, a system call that waits for the disk stops the whole thread,
+and with it every task of the shard.</p>
+<p>So Seastar never reads or writes a file through the page cache. It
+opens every file for <em>direct I/O</em>, with the flag
+<code>O_DIRECT</code>, and sends its requests to the kernel
+asynchronously, through <code>io_uring</code> or Linux AIO: the shard
+goes on with other work, and collects the results when they come. (With
+Linux AIO, only direct I/O is truly asynchronous: an ordinary read may
+block inside the call that was supposed to start it in the
+background.)</p>
+<p>Direct I/O makes the disk transfer the data straight to and from the
+program’s memory, by DMA: the disk’s controller writes the data into the
+program’s own buffer, or reads it from there, with no copy in between.
+This is why Seastar’s file functions have “dma” in their names, from
+<code>open_file_dma()</code> to <code>dma_read()</code> and
+<code>dma_write()</code>, and why their buffers must follow the rules
+described below. (Ordinary I/O uses DMA too, but into the kernel’s page
+cache, from which <code>read()</code> then copies the data with the
+CPU.)</p>
+<p>Direct I/O has a second benefit: the program decides what to keep in
+memory, which it knows better than the kernel does. ScyllaDB keeps its
+own cache of rows, and never lets the kernel cache its files.</p>
+<p>Direct I/O comes with rules. The disk transfers whole blocks, so the
+position and the size of every read and write must be multiples of the
+disk’s block size, and the address of the memory they use must be
+aligned too. A Seastar <code>file</code> says what those multiples are,
+with <code>disk_read_dma_alignment()</code>,
+<code>disk_write_dma_alignment()</code> and
+<code>memory_dma_alignment()</code>: 4,096 bytes for all three, on the
+laptop, and 512 on some disks. Seastar works them out when it opens the
+file, by asking the file system and the device, and they needn’t be the
+same: a write’s may be larger than a read’s, and the disk’s properties
+(<a href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>) can make
+it larger still, while a kernel since Linux 6.1 may report that the
+memory needs less alignment than the disk’s blocks. Reads have helpers
+that hide the rules, as the next section shows. Writes don’t, and
+Shoal’s log, later in this chapter, is shaped by them.</p>
+<h2 class="unnumbered" id="random-access-reads">Random-access reads</h2>
+<p>A file is opened with <code>open_file_dma()</code>, from
+<code>&lt;seastar/core/seastar.hh&gt;</code>, which returns a future of
+a <code>file</code> object, from
+<code>&lt;seastar/core/file.hh&gt;</code>:</p>
+<div class="code-file">
+<code>examples/files-and-storage/random-reads.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>file f <span class="op">=</span> <span class="cf">co_await</span> open_file_dma<span class="op">(</span>name<span class="op">,</span> open_flags<span class="op">::</span>rw <span class="op">|</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    open_flags<span class="op">::</span>create <span class="op">|</span> open_flags<span class="op">::</span>truncate<span class="op">);</span></span></code></pre></div>
+<p>The flags are those of the system call <code>open()</code>, as an
+<code>open_flags</code>, from
+<code>&lt;seastar/core/file-types.hh&gt;</code>: <code>ro</code>,
+<code>wo</code> or <code>rw</code>, and <code>create</code>,
+<code>exclusive</code> and <code>truncate</code>. A <code>file</code>
+object is a handle: copies of it refer to the same open file, which
+stays open until the program calls <code>close()</code>, and waits for
+it, as with a stream. <code>with_file()</code>, from
+<code>&lt;seastar/core/file.hh&gt;</code>, does that for a function that
+uses a file: it takes the future that <code>open_file_dma()</code>
+returned and the function, calls the function with the file, and closes
+the file when the function’s future is available, with a value or
+failed. <code>with_file_close_on_failure()</code> closes it only if the
+function fails, for a function that keeps the file, for example in an
+object of its own. A <code>file</code> object also belongs to the shard
+that opened it. To use the same file on another shard, <a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a> mentioned
+<code>file::dup()</code>, which makes a <code>file_handle</code> that
+the other shard turns into a <code>file</code> object of its own with
+<code>to_file()</code>.</p>
+<p>This program, <code>random-reads.cc</code>, writes a file of a
+gigabyte of random bytes, and then reads 4 KB blocks of it, at random
+offsets, first one at a time, then with more and more reads in
+flight:</p>
+<div class="code-file">
+<code>examples/files-and-storage/random-reads.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads n blocks of block_size bytes, at random offsets that are multiples</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="co">// of the block&#39;s size, with at most in_flight concurrent reads.</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> read_randomly<span class="op">(</span>file<span class="op">&amp;</span> f<span class="op">,</span> <span class="dt">uint64_t</span> size<span class="op">,</span> <span class="dt">size_t</span> block_size<span class="op">,</span> <span class="dt">int</span> n<span class="op">,</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>                       <span class="dt">int</span> in_flight<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>mt19937_64 random<span class="op">(</span>in_flight<span class="op">);</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>uniform_int_distribution<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;</span> block<span class="op">(</span><span class="dv">0</span><span class="op">,</span> size <span class="op">/</span> block_size <span class="op">-</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> ms<span class="op">;</span>     <span class="co">// how long each read took</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> max_concurrent_for_each<span class="op">(</span><span class="bu">std::</span>views::iota<span class="op">(</span><span class="dv">0</span><span class="op">,</span> n<span class="op">),</span> in_flight<span class="op">,</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>            <span class="op">[&amp;]</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> read_start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> buf <span class="op">=</span> <span class="cf">co_await</span> f<span class="op">.</span>dma_read<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;(</span>block<span class="op">(</span>random<span class="op">)</span> <span class="op">*</span> block_size<span class="op">,</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>                                             block_size<span class="op">);</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>        ms<span class="op">.</span>push_back<span class="op">(</span><span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> <span class="bu">std::</span>milli<span class="op">&gt;(</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>            clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> read_start<span class="op">).</span>count<span class="op">());</span></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> seconds <span class="op">=</span> <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">).</span>count<span class="op">();</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>ranges::sort<span class="op">(</span>ms<span class="op">);</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;</span><span class="sc">{:3}</span><span class="st"> in flight: </span><span class="sc">{:7.0f}</span><span class="st"> reads a second, each </span><span class="sc">{:.3f}</span><span class="st"> ms on &quot;</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>               <span class="st">&quot;average, </span><span class="sc">{:.3f}</span><span class="st"> ms for the slowest 1%</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> in_flight<span class="op">,</span></span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>               n <span class="op">/</span> seconds<span class="op">,</span> <span class="bu">std::</span>ranges::fold_left<span class="op">(</span>ms<span class="op">,</span> <span class="fl">0.0</span><span class="op">,</span> <span class="bu">std::</span>plus<span class="op">&lt;&gt;())</span> <span class="op">/</span> n<span class="op">,</span></span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>               ms<span class="op">[</span>ms<span class="op">.</span>size<span class="op">()</span> <span class="op">*</span> <span class="dv">99</span> <span class="op">/</span> <span class="dv">100</span><span class="op">]);</span></span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>dma_read&lt;char&gt;(pos, len)</code> returns a future of a
+<code>temporary_buffer&lt;char&gt;</code> with the data. It’s one of the
+helpers that hide direct I/O’s rules: it accepts any position and
+length, reads the aligned blocks around them, and returns only the bytes
+asked for, as a part of the aligned buffer, which costs no copy. It may
+return fewer bytes, at the end of the file;
+<code>dma_read_exactly()</code> fails instead.</p>
+<p><code>max_concurrent_for_each()</code>, which <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+used to connect a few clients at a time, keeps <code>in_flight</code>
+reads in flight. Its output, on the laptop’s NVMe SSD (under the disk
+encryption that Fedora sets up, and the btrfs file system):</p>
+<pre><code>  1 in flight:   20679 reads a second, each 0.048 ms on average, 0.055 ms for the slowest 1%
+  4 in flight:   79317 reads a second, each 0.050 ms on average, 0.070 ms for the slowest 1%
+ 16 in flight:  201014 reads a second, each 0.079 ms on average, 0.124 ms for the slowest 1%
+ 64 in flight:  275096 reads a second, each 0.227 ms on average, 0.335 ms for the slowest 1%</code></pre>
+<p>One read at a time, this disk answers in about 0.05 ms, which isn’t
+much for one read, but limits the program to about 20,000 reads a
+second. With more reads in flight, the disk works on several
+simultaneously: four are almost four times as many reads a second, with
+hardly any more waiting, and sixteen almost ten times. But 64 give only
+37% more than sixteen, and each read waits almost five times as long as
+alone. That’s the trade-off of every disk: more concurrent requests buy
+throughput with latency, and beyond some point, nothing but latency.
+Deciding how many requests to send concurrently, so that the disk is
+busy but no request waits too long, is the job of Seastar’s I/O
+scheduler, the subject of <a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>.</p>
+<p>Besides <code>dma_read&lt;char&gt;(pos, len)</code> and
+<code>dma_read_exactly()</code>, a <code>file</code> object has three
+more read methods:</p>
+<ul>
+<li><code>dma_read_bulk&lt;char&gt;(pos, len)</code> is
+<code>dma_read&lt;char&gt;(pos, len)</code> without the last step: it
+doesn’t trim the buffer to <code>len</code> bytes, but returns
+everything from <code>pos</code> to the end of the aligned blocks that
+it read, for a reader that can use the bytes after the ones it asked
+for. Seastar’s file input stream, later in this chapter, reads with
+it.</li>
+<li><code>dma_read(pos, buffer, len)</code> reads into the program’s own
+buffer.</li>
+<li><code>dma_read(pos, iov)</code> reads into several buffers, given as
+a <code>std::vector&lt;iovec&gt;</code>. An <code>iovec</code>, from
+<code>&lt;sys/uio.h&gt;</code>, is the POSIX structure that the system
+calls <code>readv()</code> and <code>writev()</code> take: a buffer’s
+address, <code>iov_base</code>, and its length,
+<code>iov_len</code>.</li>
+</ul>
+<p>The last two don’t hide direct I/O’s rules: like the writes of the
+next section, they need the position, the lengths and the buffers’
+addresses all aligned, and they return the number of bytes read, which
+may be fewer at the end of the file.</p>
+<h2 class="unnumbered" id="writing-and-making-it-last">Writing, and
+making it last</h2>
+<p>Writes have no helpers that hide the rules.
+<code>dma_write(pos, buffer, len)</code> writes <code>len</code> bytes
+from <code>buffer</code> at position <code>pos</code>, and all three
+must be aligned; <code>dma_write(pos, iov)</code>, like the read, writes
+several buffers. The buffer comes from
+<code>temporary_buffer&lt;char&gt;::aligned()</code>, which allocates
+memory at the alignment given, as <code>random-reads.cc</code>’s
+<code>fill()</code> does:</p>
+<div class="code-file">
+<code>examples/files-and-storage/random-reads.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Fills the file with size random bytes, a megabyte at a time, from a buffer</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="co">// aligned as the file needs. size must be a multiple of the file&#39;s write</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="co">// alignment, as every write must be.</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> fill<span class="op">(</span>file<span class="op">&amp;</span> f<span class="op">,</span> <span class="dt">uint64_t</span> size<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">constexpr</span> <span class="dt">size_t</span> chunk <span class="op">=</span> <span class="dv">1</span> <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">;</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> buf <span class="op">=</span> temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;::</span>aligned<span class="op">(</span>f<span class="op">.</span>memory_dma_alignment<span class="op">(),</span> chunk<span class="op">);</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>mt19937_64 random<span class="op">(</span><span class="dv">0</span><span class="op">);</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> chunk<span class="op">;</span> i <span class="op">+=</span> <span class="dv">8</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> r <span class="op">=</span> random<span class="op">();</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>memcpy<span class="op">(</span>buf<span class="op">.</span>get_write<span class="op">()</span> <span class="op">+</span> i<span class="op">,</span> <span class="op">&amp;</span>r<span class="op">,</span> <span class="dv">8</span><span class="op">);</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">uint64_t</span> pos <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> pos <span class="op">&lt;</span> size<span class="op">;</span> pos <span class="op">+=</span> chunk<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> f<span class="op">.</span>dma_write<span class="op">(</span>pos<span class="op">,</span> buf<span class="op">.</span>get<span class="op">(),</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>                             <span class="bu">std::</span>min<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;(</span>chunk<span class="op">,</span> size <span class="op">-</span> pos<span class="op">));</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> f<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>dma_write()</code> doesn’t take ownership of the buffer, and
+has no overload that takes a <code>temporary_buffer</code>: the disk
+reads the buffer while the write is in flight, so the program must keep
+it alive until the future resolves. <code>fill()</code> does, because
+<code>buf</code> lives in the coroutine’s frame, and each write is
+awaited before the next.</p>
+<p>When <code>dma_write()</code>’s future resolves, the data is in the
+disk’s hands, but not necessarily on its storage: the disk may keep it
+in a cache of its own, and lose it if the power goes out. Only
+<code>flush()</code> promises that everything written to the file so far
+is <em>durable</em>, that it will survive a crash: it calls
+<code>fdatasync()</code>, which waits until the disk confirms that the
+data is stored. That takes time, about 3 ms on the laptop, for a write
+of 4 KB, and not much more for a megabyte, and it’s a cost that every
+database designs around, as Shoal’s log will.</p>
+<div class="sidebar">
+<p><strong>Options for tests.</strong> Direct I/O pays off in a server
+that runs for long, with a cache of its own that is full. A test runs
+briefly, and its cache is empty, so with direct I/O, every read would go
+to the disk. Seastar’s option <code>--kernel-page-cache</code> turns
+direct I/O off, so that files are read and written through the page
+cache, and a test reads the files that it wrote moments ago from memory.
+A test that doesn’t care about crashes can add
+<code>--unsafe-bypass-fsync</code>, which makes <code>flush()</code>
+return immediately. With both, a file that a test writes and soon
+deletes may never reach the disk at all, potentially making the test
+significantly faster. ScyllaDB’s test framework runs its servers with
+both options.</p>
+</div>
+<p>There is one more thing to make durable: the file’s name. A file’s
+contents and its entry in a directory are stored separately, and
+<code>fdatasync()</code> on the file makes only the contents durable. A
+file created just before a crash may be gone after it, contents and all,
+however carefully they were flushed. So after creating, renaming or
+deleting a file, a program that cares calls
+<code>sync_directory()</code>, from
+<code>&lt;seastar/core/seastar.hh&gt;</code>, on its directory.</p>
+<p>Together, these make the classic way to replace a file so that a
+crash leaves either the old file or the new one, never half of each:
+write the new contents under a temporary name, flush them, rename the
+file over the old one with <code>rename_file()</code>, which Linux does
+atomically, and flush the directory. Shoal version 10 does it once, for
+a small file that records the number of shards. Each shard keeps an
+append-only log of its own, and which shard’s log holds a key depends on
+the number of shards, so replaying the logs needs that number:</p>
+<div class="code-file">
+<code>shoal/v10/log.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> check_shard_count<span class="op">(</span>sstring dir<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> path <span class="op">=</span> dir <span class="op">+</span> <span class="st">&quot;/shards&quot;</span><span class="op">;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> shards <span class="op">=</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}\n</span><span class="st">&quot;</span><span class="op">,</span> this_smp_shard_count<span class="op">());</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span><span class="cf">co_await</span> file_exists<span class="op">(</span>path<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> recorded <span class="op">=</span> <span class="cf">co_await</span> util<span class="op">::</span>read_entire_file_contiguous<span class="op">(</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>string<span class="op">(</span>path<span class="op">));</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>recorded <span class="op">!=</span> shards<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span><span class="bu">std::</span>runtime_error<span class="op">(</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>                fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> was written by Shoal on </span><span class="sc">{}</span><span class="st"> shards; run it on &quot;</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>                            <span class="st">&quot;as many&quot;</span><span class="op">,</span> dir<span class="op">,</span> <span class="bu">std::</span>string_view<span class="op">(</span>recorded<span class="op">).</span>substr<span class="op">(</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>                                <span class="dv">0</span><span class="op">,</span> recorded<span class="op">.</span>size<span class="op">()</span> <span class="op">-</span> <span class="dv">1</span><span class="op">))));</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span><span class="op">;</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>    <span class="co">// To create the file without risking a partial file after a crash,</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>    <span class="co">// write it under a temporary name, make its contents durable, rename it</span></span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>    <span class="co">// to its final name, and make the rename durable by flushing the</span></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>    <span class="co">// directory.</span></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> tmp <span class="op">=</span> path <span class="op">+</span> <span class="st">&quot;.tmp&quot;</span><span class="op">;</span></span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> f <span class="op">=</span> <span class="cf">co_await</span> open_file_dma<span class="op">(</span>tmp<span class="op">,</span> open_flags<span class="op">::</span>wo <span class="op">|</span> open_flags<span class="op">::</span>create <span class="op">|</span></span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a>                                         open_flags<span class="op">::</span>truncate<span class="op">);</span></span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> out <span class="op">=</span> <span class="cf">co_await</span> make_file_output_stream<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>f<span class="op">));</span></span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>shards<span class="op">);</span></span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> rename_file<span class="op">(</span>tmp<span class="op">,</span> path<span class="op">);</span></span>
+<span id="cb5-27"><a href="#cb5-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sync_directory<span class="op">(</span>dir<span class="op">);</span></span>
+<span id="cb5-28"><a href="#cb5-28" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>file_exists()</code> and <code>rename_file()</code> come from
+<code>&lt;seastar/core/seastar.hh&gt;</code>, with the other functions
+on files and directories: <code>remove_file()</code>,
+<code>link_file()</code>, <code>file_size()</code>,
+<code>file_stat()</code>, <code>make_directory()</code>,
+<code>recursive_touch_directory()</code>, which makes a directory and
+any parents it lacks, and <code>open_directory()</code>, whose
+<code>file</code> lists the directory’s entries with
+<code>list_directory()</code>.
+<code>util::read_entire_file_contiguous()</code>, from
+<code>&lt;seastar/util/file.hh&gt;</code>, reads a small file into an
+<code>sstring</code>.</p>
+<h2 class="unnumbered" id="file-systems">File systems</h2>
+<p>The example program <code>random-reads.cc</code> wrote random bytes
+to its file. Its first version filled the file with the letter
+<code>x</code>, and found single reads three times slower, and large
+reads faster than the disk can deliver them. The laptop mounts its btrfs
+file system with compression, as Fedora does by default, and btrfs reads
+compressed data through its own cache, and decompresses it, direct I/O
+or not: the program was measuring the file system, not the disk. Random
+bytes don’t compress. (Shoal’s log, which is text, compresses well, so
+this chapter’s measurements of Shoal put its directory where btrfs
+doesn’t compress, with <code>chattr +m</code>.)</p>
+<p>Seastar works on any Linux file system that supports direct I/O, but
+it doesn’t get the same from all of them. What matters is whether a read
+or a write is really asynchronous: whether the call that should only
+start it returns immediately, or waits, for a lock or for the disk, and
+stops the shard. That depends on how each file system is implemented in
+Linux, not on its format on the disk, and it changes from one kernel
+version to the next. Seastar recognizes the common file systems, XFS,
+ext4, btrfs, NFS and <code>tmpfs</code>, and works around what it knows
+makes each of them wait:</p>
+<ul>
+<li>A write that makes a file longer must also change the file’s size,
+and that’s where file systems wait. In XFS, starting such a write waits
+for every other request to the same file in flight, with the shard
+stopped. In ext4, it waits even when it’s alone. So Seastar sends a
+write that makes a file longer only when no other request to the file is
+in flight. And it avoids such writes where it can: it first makes the
+file long enough, with <code>ftruncate()</code>, so that the writes no
+longer change its size, and can be sent together. On ext4, it does this
+before every write that would make the file longer; on XFS, which can
+take one such write at a time, only when several of them wait.</li>
+<li>In XFS, a flush holds a lock of the file until the disk confirms,
+and starting another request to the same file meanwhile waits for it,
+sometimes for hundreds of milliseconds, with the shard stopped. So on
+XFS, Seastar sends a file’s flush only when none of the file’s other
+requests is in flight, and holds new ones until the flush ends.</li>
+</ul>
+<p>On btrfs, and on any file system that it doesn’t know, Seastar plays
+safe, and assumes both problems: it handles writes that make a file
+longer as on ext4, and flushes as on XFS.</p>
+<p>These workarounds keep the shard from stopping, but they make
+requests to a file that grows wait for each other.</p>
+<p>A program that knows how its file will grow can help, with a
+<code>file_open_options</code>, from
+<code>&lt;seastar/core/file.hh&gt;</code>, which
+<code>open_file_dma()</code> takes as a third argument. With its
+<code>sloppy_size</code> set, the file’s size runs ahead of its data:
+the first write past the end makes the file
+<code>sloppy_size_hint</code> bytes long (a megabyte, by default), and
+the next one that needs more makes it twice as long, so few writes make
+the file longer, and the rest can be sent together. A flush, and
+<code>close()</code>, cut the file back to the end of its data. And
+<code>extent_allocation_size_hint</code>, also a megabyte by default,
+asks XFS to reserve disk space for the file in pieces of that size, so
+that a file written a little at a time, such as a log, isn’t scattered
+over the disk. ScyllaDB opens the files it writes its data to with
+<code>sloppy_size</code> and a hint of 32 MB, and its commit log’s files
+with a hint of their full size.</p>
+<p>btrfs has a problem that no workaround removes: it does direct writes
+synchronously. The call that should only submit a write waits until the
+write is done: on the laptop, about 80 µs for a write of 4 KB, and
+sometimes a few milliseconds, with compression or without. Seastar keeps
+that wait away from the shard. With its default reactor backend,
+io_uring, the kernel finishes such a write in a worker thread of its
+own. The <code>linux-aio</code> backend submits writes with the flag
+<code>RWF_NOWAIT</code>, which makes the kernel refuse a write that
+would wait, and Seastar makes the refused write again in a helper
+thread. (On Linux 6.x, Seastar uses <code>RWF_NOWAIT</code> only for
+reads, so there, with <code>linux-aio</code>, a write on btrfs does stop
+the shard.) So a Seastar program runs on btrfs without stalls:
+<code>random-reads.cc</code>, which writes a gigabyte, had none of a
+millisecond or more, with either backend. But every write takes a detour
+through another thread, which costs time and CPU. Seastar’s tool
+<code>iotune</code>, which <a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a> will use to
+measure the disk, checks for this before it measures, and refuses btrfs;
+XFS, ext4 and <code>tmpfs</code> pass its check.</p>
+<p>A file system that compresses, or that otherwise changes what it
+writes, also takes the I/O out of the control of Seastar’s I/O scheduler
+(<a href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>), which
+assumes that a request goes to the disk as it is.</p>
+<p>So which file system? Seastar’s own documentation says that XFS is
+known to work, that ext4 may work well too, and that a program should be
+tested with the file system and kernel that it will run on. ScyllaDB’s
+setup script formats its data disks with XFS, and its documentation
+recommends XFS as the file system that it’s tested with most. Until
+2017, ScyllaDB refused to start on any other file system, outside its
+developer mode; it stopped checking after Seastar learned to work with
+ext4. Redpanda’s documentation requires XFS or ext4 for its data, and
+recommends XFS, and its tool <code>rpk</code> warns when the data
+directory isn’t on XFS. Both, then, recommend XFS; ext4 works too, while
+btrfs is best kept for the rest of the machine. For development, any
+file system will do, but what a program measures there includes the file
+system, as <code>random-reads.cc</code> found.</p>
+<h2 class="unnumbered" id="the-system-call-thread">The system-call
+thread</h2>
+<p>Reads, writes and <code>flush()</code> reach the disk through the
+reactor backend, which, as <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+described, lets the shard hand a request to the kernel, and go on
+running. Most other file operations have no such form, at least none
+that Seastar uses, and their system calls may wait: to read a directory
+or a file’s metadata from the disk, to free the blocks of a large file,
+or for the server of a network file system. So Seastar doesn’t make
+these calls in the shard’s thread, but in a helper thread, the shard’s
+<em>system-call thread</em>. These functions, with the system calls that
+they make, are:</p>
+<ul>
+<li><code>open_file_dma()</code> and <code>open_directory()</code>,
+which call <code>open()</code></li>
+<li><code>file_stat()</code>, <code>file_size()</code> and
+<code>file_type()</code>, which call <code>stat()</code>, and
+<code>file::stat()</code>, which calls <code>fstat()</code></li>
+<li><code>file_accessible()</code> and <code>file_exists()</code>, which
+call <code>access()</code></li>
+<li><code>file_system_space()</code>, which calls
+<code>statvfs()</code></li>
+<li><code>chmod()</code> and <code>chown()</code>, which call the system
+calls of the same names</li>
+<li><code>rename_file()</code>, which calls
+<code>renameat2()</code></li>
+<li><code>remove_file()</code>, which calls the C library’s
+<code>remove()</code>, which calls <code>unlink()</code>, or
+<code>rmdir()</code> for an empty directory</li>
+<li><code>link_file()</code>, which calls <code>link()</code></li>
+<li><code>make_directory()</code>, <code>touch_directory()</code> and
+<code>recursive_touch_directory()</code>, which call
+<code>mkdir()</code></li>
+<li><code>file::list_directory()</code>, which calls
+<code>getdents64()</code></li>
+<li><code>file::truncate()</code>, which sets the file’s size, with
+<code>ftruncate()</code></li>
+<li><code>file::allocate()</code>, which asks the file system to reserve
+disk blocks for a range of the file, perhaps past its end, without
+changing its size, and <code>file::discard()</code>, which frees the
+blocks of a range, both with <code>fallocate()</code></li>
+<li><code>file::ioctl()</code> and <code>file::fcntl()</code>, which
+call <code>ioctl()</code> and <code>fcntl()</code> on the file’s
+descriptor, with any command</li>
+<li><code>file::close()</code>, for a file that was open for writing,
+which calls <code>close()</code></li>
+</ul>
+<p>Starting another program, with <code>spawn_process()</code> (<a
+href="ch-outside-world.html#ch-outside-world">chapter 21</a>), uses the
+system-call thread too.</p>
+<p>Linux’s io_uring can open, rename and remove files asynchronously,
+but Seastar doesn’t use it for these.</p>
+<p>Each shard has a system-call thread of its own, named
+<code>syscall-0</code>, <code>syscall-1</code> and so on, after the
+shard. A call becomes a request in a queue, which the shard shares with
+the thread, and a future. The thread, which sleeps until the shard wakes
+it, makes the requests’ system calls one after the other, and puts each
+result in a second queue. The shard picks the results up when it polls,
+as it picks up finished reads, and resolves the futures, and if the
+shard is asleep, the thread wakes it. That’s why
+<code>open_file_dma()</code> and <code>remove_file()</code> return
+futures, although each is a single system call. The queue holds up to
+128 requests, and more wait for room.</p>
+<p><code>syscall-thread.cc</code> measures what this costs. First, a
+call that the thread makes quickly:</p>
+<div class="code-file">
+<code>examples/files-and-storage/syscall-thread.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// How long file_size(), which makes the stat() system call in the syscall</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co">// thread, takes, and how long stat() takes when the shard makes it itself.</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> measure_cost<span class="op">(</span><span class="bu">std::</span>string name<span class="op">,</span> <span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> file_size<span class="op">(</span>name<span class="op">);</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> in_thread <span class="op">=</span> us_since<span class="op">(</span>start<span class="op">)</span> <span class="op">/</span> n<span class="op">;</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>        <span class="kw">struct</span> stat st<span class="op">;</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">::</span>stat<span class="op">(</span>name<span class="op">.</span>c_str<span class="op">(),</span> <span class="op">&amp;</span>st<span class="op">);</span>  <span class="co">// blocks the shard, only briefly here</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> in_shard <span class="op">=</span> us_since<span class="op">(</span>start<span class="op">)</span> <span class="op">/</span> n<span class="op">;</span></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;file_size(): </span><span class="sc">{:.1f}</span><span class="st"> us, stat() in the shard: </span><span class="sc">{:.1f}</span><span class="st"> us</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>               in_thread<span class="op">,</span> in_shard<span class="op">);</span></span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Then a slow one. The program writes a file of 200,000 blocks of 4 KB,
+with a hole after each, which the file system stores as 200,000 separate
+pieces, removes it, and meanwhile asks for another file’s size, on the
+same shard and on another one:</p>
+<div class="code-file">
+<code>examples/files-and-storage/syscall-thread.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Calls file_size() again and again, until another shard sets done, and</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="co">// returns the longest that one call took, in microseconds.</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> slowest_file_size<span class="op">(</span><span class="bu">std::</span>string name<span class="op">,</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>                                 <span class="at">const</span> <span class="bu">std::</span>atomic<span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;&amp;</span> done<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> slowest <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>done<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> file_size<span class="op">(</span>name<span class="op">);</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>        slowest <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>slowest<span class="op">,</span> us_since<span class="op">(</span>start<span class="op">));</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> slowest<span class="op">;</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a><span class="co">// Removes a file of many pieces, which takes the file system a while, and</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a><span class="co">// meanwhile times a file_size() on this shard and file_size() on shard 1,</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a><span class="co">// and counts the sleeps of 1 ms that this shard finishes.</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> remove_slowly<span class="op">(</span><span class="bu">std::</span>string pieces<span class="op">,</span> <span class="bu">std::</span>string small<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> removed <span class="op">=</span> remove_file<span class="op">(</span>pieces<span class="op">).</span>then<span class="op">([</span>start<span class="op">]</span> <span class="op">{</span> <span class="cf">return</span> us_since<span class="op">(</span>start<span class="op">);</span> <span class="op">});</span></span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> here <span class="op">=</span> file_size<span class="op">(</span>small<span class="op">).</span>then<span class="op">([</span>start<span class="op">]</span> <span class="op">(</span><span class="dt">uint64_t</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> us_since<span class="op">(</span>start<span class="op">);</span></span>
+<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>atomic<span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;</span> done <span class="op">=</span> <span class="kw">false</span><span class="op">;</span>     <span class="co">// set when the removal ends</span></span>
+<span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> there <span class="op">=</span> smp<span class="op">::</span>submit_to<span class="op">(</span><span class="dv">1</span><span class="op">,</span> <span class="op">[</span>small<span class="op">,</span> <span class="op">&amp;</span>done<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb7-25"><a href="#cb7-25" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> slowest_file_size<span class="op">(</span>small<span class="op">,</span> done<span class="op">);</span></span>
+<span id="cb7-26"><a href="#cb7-26" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb7-27"><a href="#cb7-27" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> sleeps <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb7-28"><a href="#cb7-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>removed<span class="op">.</span>available<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb7-29"><a href="#cb7-29" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb7-30"><a href="#cb7-30" aria-hidden="true" tabindex="-1"></a>        <span class="op">++</span>sleeps<span class="op">;</span></span>
+<span id="cb7-31"><a href="#cb7-31" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-32"><a href="#cb7-32" aria-hidden="true" tabindex="-1"></a>    done <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb7-33"><a href="#cb7-33" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;remove_file(): </span><span class="sc">{:.0f}</span><span class="st"> ms</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>removed<span class="op">)</span> <span class="op">/</span> <span class="dv">1000</span><span class="op">);</span></span>
+<span id="cb7-34"><a href="#cb7-34" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;file_size() on this shard, started with it: </span><span class="sc">{:.0f}</span><span class="st"> ms</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb7-35"><a href="#cb7-35" aria-hidden="true" tabindex="-1"></a>               <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>here<span class="op">)</span> <span class="op">/</span> <span class="dv">1000</span><span class="op">);</span></span>
+<span id="cb7-36"><a href="#cb7-36" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;slowest file_size() on shard 1, meanwhile: </span><span class="sc">{:.2f}</span><span class="st"> ms</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb7-37"><a href="#cb7-37" aria-hidden="true" tabindex="-1"></a>               <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>there<span class="op">)</span> <span class="op">/</span> <span class="dv">1000</span><span class="op">);</span></span>
+<span id="cb7-38"><a href="#cb7-38" aria-hidden="true" tabindex="-1"></a>    fmt<span class="op">::</span>print<span class="op">(</span><span class="st">&quot;sleeps of 1 ms on this shard, meanwhile: </span><span class="sc">{}\n</span><span class="st">&quot;</span><span class="op">,</span> sleeps<span class="op">);</span></span>
+<span id="cb7-39"><a href="#cb7-39" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Its output, on two shards:</p>
+<pre><code>file_size(): 3.3 us, stat() in the shard: 0.3 us
+remove_file(): 195 ms
+file_size() on this shard, started with it: 195 ms
+slowest file_size() on shard 1, meanwhile: 0.39 ms
+sleeps of 1 ms on this shard, meanwhile: 100</code></pre>
+<p>Each line shows something:</p>
+<ul>
+<li>A call through the system-call thread costs about 3 microseconds,
+more than ten times as much as the <code>stat()</code> system call that
+it makes: the rest is the trip between the two threads. That’s nothing
+next to opening a file, but it’s a reason not to make calls that a
+program can avoid, such as opening the same file again and again.
+Shoal’s log, later in this chapter, opens its files once, and keeps them
+open.</li>
+<li>The system-call thread makes one call at a time. Removing the file
+of many pieces took 195 ms, and the <code>file_size()</code> sent right
+after it took as long, although <code>stat()</code> takes a fraction of
+a microsecond: it waited for its turn. One slow file operation delays
+all of its shard’s later file operations, opening files included.</li>
+<li>Another shard has a system-call thread of its own, and its
+<code>file_size()</code> didn’t wait.</li>
+<li>The shard itself went on running, but more slowly. In those 195 ms,
+it finished only 100 sleeps of 1 ms, although on an idle shard, a sleep
+of 1 ms typically ends only 0.02 ms late. A system-call thread is pinned
+to its shard’s CPU core, as the <code>Cpus_allowed_list</code> line of
+the thread’s <code>/proc/PID/task/TID/status</code> shows, so the
+kernel’s work for the call, freeing the file’s pieces, took half of the
+shard’s CPU time.</li>
+</ul>
+<p>With the functions listed at the beginning of this section, a Seastar
+program rarely needs to make a blocking system call of its own. ScyllaDB
+and Redpanda make blocking system calls themselves only in a few places,
+and for a reason:</p>
+<ul>
+<li>At startup, when a short wait harms no one: ScyllaDB locks each of
+its directories with <code>lockf()</code>, for which Seastar has no
+function, so that a second ScyllaDB can’t use them, and Redpanda writes
+its PID file with <code>stat()</code>, <code>unlink()</code> and
+<code>open()</code>.</li>
+<li>Where Seastar can’t be used at all: in a signal handler, where only
+the simplest system calls are safe. Redpanda’s crash recorder writes the
+description of a crash from one, so it opens its file with the system
+call <code>open()</code>, and makes it durable with the system call
+<code>fsync()</code>.</li>
+</ul>
+<p>Seastar has no mechanism for adding other system calls to the
+system-call thread. A program can do the same with a thread of its own,
+as <a href="ch-outside-world.html#ch-outside-world">chapter 21</a>
+shows. Such a thread is also the right place for long work, which would
+hold up the system-call thread, since it makes one call at a time.
+Redpanda starts one for its Kerberos authentication, which uses a
+library that blocks, and ScyllaDB for training the dictionaries that
+compress its RPC messages, which takes long.</p>
+<p>The metric <code>reactor_io_threaded_fallbacks</code> counts the
+system-call thread’s requests, with a label, <code>reason</code>, that
+tells file operations from process operations.</p>
+<h2 class="unnumbered" id="file-streams">File streams</h2>
+<p><code>make_file_output_stream()</code>, from
+<code>&lt;seastar/core/fstream.hh&gt;</code>, makes an output stream
+that writes a file, as the file of the shard count, above, is written.
+It’s the same <code>output_stream&lt;char&gt;</code> class as a
+socket’s. Here, the stream collects the writes in aligned buffers of its
+own, and writes them to the file with <code>dma_write()</code>.</p>
+<p>Its counterpart, <code>make_file_input_stream()</code>, returns an
+<code>input_stream&lt;char&gt;</code> that reads a file from beginning
+to end, and with a <code>file_input_stream_options</code>, reads ahead:
+<code>buffer_size</code> sets the size of each read, and
+<code>read_ahead</code> how many more reads to keep in flight beyond the
+one the program waits for, so that the disk is never idle while the
+program works on the data it has. Shoal reads its log back this way,
+below, with the same parser that reads its clients’ requests from their
+sockets.</p>
+<p>A file output stream has one limitation that matters for a log. It
+can write only aligned blocks, so <code>flush()</code> pads the last,
+partial block with zeros, writes it, and cuts the file back to its true
+size; then the stream’s next write would have to begin in the middle of
+a block, which <code>dma_write()</code> can’t do. So Seastar’s
+documentation warns that “<code>flush()</code> should be the last thing
+to be called on a file output stream”. That’s fine for writing a file in
+one go, but a log must make its data durable again and again, as it
+grows. Shoal’s log does its own buffering, below.</p>
+<h2 class="unnumbered" id="shoal-version-10">Shoal, version 10</h2>
+<p>Redis’s append-only file is a list of the commands that changed the
+data, in the same protocol, RESP, in which clients send them. When Redis
+starts, it reads the file, and executes every command again, in order,
+which rebuilds the data. When does a command reach the disk? Redis’s
+option <code>appendfsync</code> decides. With
+<code>appendfsync always</code>, Redis flushes the file before it
+replies to a command that changed something, so an acknowledged change
+is never lost. With <code>appendfsync everysec</code>, the default, it
+flushes once a second, and a crash of the computer loses up to a second
+of acknowledged changes. With <code>appendfsync no</code>, it leaves the
+decision to the kernel.</p>
+<p>Shoal version 10 keeps such a log, one for each shard, in the
+directory that its option <code>--dir</code> names, with Redis’s
+<code>--appendfsync</code>, <code>always</code> or
+<code>everysec</code>. Each shard records its own changes there, and
+when Shoal starts, each shard replays its own log, in parallel. The
+store holds the shard’s log:</p>
+<div class="code-file">
+<code>shoal/v10/commands.hh</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The shard&#39;s append-only log, and whether every change waits until</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="co">// the disk has it (--appendfsync always), or only the next commit,</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="co">// once a second (everysec).</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>append_only_log<span class="op">&gt;</span> log<span class="op">;</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="dt">bool</span> sync_always <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span></code></pre></div>
+<p>And this is the log:</p>
+<div class="code-file">
+<code>shoal/v10/log.hh</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> append_only_log <span class="op">{</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    file _file<span class="op">;</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The records that aren&#39;t in the file yet, in aligned chunks; the first</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// chunk begins at file offset _tail_start.</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>deque<span class="op">&lt;</span>temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&gt;</span> _tail<span class="op">;</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _tail_start <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _size <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>             <span class="co">// the log&#39;s bytes, in all</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _written <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>          <span class="co">// of them, those in the file</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _appends <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>          <span class="co">// requests appended since it was opened</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>    semaphore _committing<span class="op">{</span><span class="dv">1</span><span class="op">};</span>       <span class="co">// one commit at a time</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Opens the log in the file path, creating it if it&#39;s new, and calls</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">// replay() with each of the requests it holds, in order.</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>    <span class="at">static</span> future<span class="op">&lt;</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>append_only_log<span class="op">&gt;&gt;</span> open<span class="op">(</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>        sstring path<span class="op">,</span> <span class="bu">std::</span>function<span class="op">&lt;</span><span class="dt">void</span><span class="op">(</span><span class="at">const</span> request<span class="op">&amp;)&gt;</span> replay<span class="op">);</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Appends a request, made of these words, in RESP. It isn&#39;t on the</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>    <span class="co">// disk until a commit.</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Words<span class="op">&gt;</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> append<span class="op">(</span><span class="at">const</span> Words<span class="op">&amp;</span> words<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>        copy_line<span class="op">(</span><span class="ch">&#39;*&#39;</span><span class="op">,</span> <span class="bu">std::</span>size<span class="op">(</span>words<span class="op">));</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="bu">std::</span>string_view word <span class="op">:</span> words<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>            copy_line<span class="op">(</span><span class="ch">&#39;$&#39;</span><span class="op">,</span> word<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>            copy<span class="op">(</span>word<span class="op">);</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a>            copy<span class="op">(</span><span class="st">&quot;</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a>        _appends<span class="op">++;</span></span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Writes the requests appended so far to the disk, and waits until the</span></span>
+<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a>    <span class="co">// disk has them. Commits that overlap share one write.</span></span>
+<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> commit<span class="op">();</span></span>
+<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> uncommitted<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> _size <span class="op">-</span> _written<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> appends<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> _appends<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb10-33"><a href="#cb10-33" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Commits what&#39;s left, and closes the file.</span></span>
+<span id="cb10-34"><a href="#cb10-34" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> close<span class="op">();</span></span>
+<span id="cb10-35"><a href="#cb10-35" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
+<span id="cb10-36"><a href="#cb10-36" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> copy<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">);</span></span>
+<span id="cb10-37"><a href="#cb10-37" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Copies a line such as &quot;*3\r\n&quot;, formatted on the stack, without</span></span>
+<span id="cb10-38"><a href="#cb10-38" aria-hidden="true" tabindex="-1"></a>    <span class="co">// allocating a string, which would cost more than the copying.</span></span>
+<span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> copy_line<span class="op">(</span><span class="dt">char</span> c<span class="op">,</span> <span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>        <span class="dt">char</span> line<span class="op">[</span><span class="dv">24</span><span class="op">];</span></span>
+<span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> end <span class="op">=</span> fmt<span class="op">::</span>format_to<span class="op">(</span>line<span class="op">,</span> <span class="st">&quot;</span><span class="sc">{}{}\r\n</span><span class="st">&quot;</span><span class="op">,</span> c<span class="op">,</span> n<span class="op">);</span></span>
+<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>        copy<span class="op">(</span><span class="bu">std::</span>string_view<span class="op">(</span>line<span class="op">,</span> end<span class="op">));</span></span>
+<span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> write_tail<span class="op">();</span></span>
+<span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<h3 class="unnumbered" id="recording-the-changes">Recording the
+changes</h3>
+<p>The command that changed the data isn’t always the request to record.
+Some requests are recorded as they are: <code>LPUSH</code> and
+<code>RPUSH</code>, <code>PERSIST</code>, an <code>LPOP</code> or
+<code>RPOP</code> that popped something. Others are recorded as what
+they did: each key that a <code>DEL</code> deleted, as a
+<code>DEL</code> of its own, and each key that an <code>MSET</code> set,
+as a <code>SET</code>, so that every shard records only its own keys.
+And expiration times are recorded as times on the computer’s clock, in
+milliseconds since 1970, as Redis records them, since a duration such as
+<code>EXPIRE</code>’s would start again when the log is replayed. So an
+<code>EXPIRE</code> is recorded as a <code>PEXPIREAT</code>, and a
+<code>SET</code> with <code>EX</code> or <code>PX</code> as a
+<code>SET</code> with <code>PXAT</code>: Redis’s command
+<code>PEXPIREAT</code> and <code>SET</code>’s option <code>PXAT</code>,
+which version 10 adds, for its log and for its clients. (A
+<code>SET</code> and a separate <code>PEXPIREAT</code> wouldn’t do: a
+crash between them would leave the key without its expiration time.) A
+<code>BLPOP</code> that gets an element records an <code>LPOP</code>.
+Each of these commands calls <code>record()</code>:</p>
+<div class="code-file">
+<code>shoal/v10/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Records a change in the shard&#39;s log: the request that, executed again</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="co">// when Shoal starts, makes the same change. While Shoal replays the log,</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="co">// the store has no log yet, so replaying records nothing.</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Words<span class="op">&gt;</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> record<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> Words<span class="op">&amp;</span> words<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>db<span class="op">.</span>log<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>log<span class="op">-&gt;</span>append<span class="op">(</span>words<span class="op">);</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> record<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="bu">std::</span>initializer_list<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">&gt;</span> words<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>    record<span class="op">&lt;</span><span class="bu">std::</span>initializer_list<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">&gt;&gt;(</span>db<span class="op">,</span> words<span class="op">);</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a><span class="co">// The time on the computer&#39;s clock, in milliseconds since 1970, which is</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a><span class="co">// how the log records expiration times, as Redis&#39;s does: a duration would</span></span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a><span class="co">// start again when the log is replayed.</span></span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a><span class="dt">int64_t</span> unix_ms<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">std::</span>chrono::duration_cast<span class="op">&lt;</span><span class="bu">std::</span>chrono::milliseconds<span class="op">&gt;(</span></span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>chrono::system_clock::now<span class="op">().</span>time_since_epoch<span class="op">()).</span>count<span class="op">();</span></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>append()</code> turns the words into RESP, and copies them into
+the log’s <em>tail</em>: the requests that aren’t in the file yet, which
+wait in chunks of 128 KB, allocated with the alignment that
+<code>dma_write()</code> needs:</p>
+<div class="code-file">
+<code>shoal/v10/log.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Copies s into the chunks, adding a chunk whenever the last one is full.</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> append_only_log<span class="op">::</span>copy<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>s<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> used <span class="op">=</span> _size <span class="op">-</span> _tail_start<span class="op">;</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>used <span class="op">==</span> _tail<span class="op">.</span>size<span class="op">()</span> <span class="op">*</span> chunk_size<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>            _tail<span class="op">.</span>push_back<span class="op">(</span>temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;::</span>aligned<span class="op">(</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>                _file<span class="op">.</span>memory_dma_alignment<span class="op">(),</span> chunk_size<span class="op">));</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> n <span class="op">=</span> <span class="bu">std::</span>min<span class="op">(</span>s<span class="op">.</span>size<span class="op">(),</span> chunk_size <span class="op">-</span> used <span class="op">%</span> chunk_size<span class="op">);</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>memcpy<span class="op">(</span>_tail<span class="op">.</span>back<span class="op">().</span>get_write<span class="op">()</span> <span class="op">+</span> used <span class="op">%</span> chunk_size<span class="op">,</span> s<span class="op">.</span>data<span class="op">(),</span> n<span class="op">);</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>        s<span class="op">.</span>remove_prefix<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>        _size <span class="op">+=</span> n<span class="op">;</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Appending only copies bytes, without waiting for anything, so a
+command that changes the data still runs to its end immediately. Only
+its reply may wait.</p>
+<h3 class="unnumbered" id="group-commit">Group commit</h3>
+<p>A <em>commit</em> writes the tail to the file, and flushes it. A
+flush takes milliseconds, and with <code>--appendfsync always</code>,
+every change must wait for one, so a commit made for each change would
+limit Shoal to a few hundred changes a second. The answer, which every
+database uses, is <em>group commit</em>: requests that wait for the disk
+at the same time share one write and one flush.</p>
+<div class="code-file">
+<code>shoal/v10/log.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> append_only_log<span class="op">::</span>commit<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// This commit is for the requests appended so far. But first let the</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// requests being executed now, such as the rest of a pipeline, or of a</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// batch from another shard, append theirs, so that they share its</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// write. And a commit that waits for an earlier one may find that it</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// wrote this one&#39;s requests too.</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Note where this commit&#39;s requests end now, before the yield.</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Requests appended during the yield are written too, if this commit</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// writes at all, but they don&#39;t make it write: if an earlier commit</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">// has already written everything up to end, this one has nothing to</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    <span class="co">// do, and its caller needn&#39;t wait for another write and flush.</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> end <span class="op">=</span> _size<span class="op">;</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> units <span class="op">=</span> <span class="cf">co_await</span> get_units<span class="op">(</span>_committing<span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>_written <span class="op">&lt;</span> end<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> write_tail<span class="op">();</span></span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a><span class="co">// Writes the requests that aren&#39;t in the file yet, and flushes. The last</span></span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a><span class="co">// block is padded with zeros to the disk&#39;s alignment, and the requests</span></span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a><span class="co">// appended later begin after it, so that each block is written only once,</span></span>
+<span id="cb13-23"><a href="#cb13-23" aria-hidden="true" tabindex="-1"></a><span class="co">// and a crash in the middle of a write can&#39;t damage an earlier one.</span></span>
+<span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> append_only_log<span class="op">::</span>write_tail<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> from <span class="op">=</span> _written<span class="op">;</span></span>
+<span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> to <span class="op">=</span> align_up<span class="op">(</span>_size<span class="op">,</span> <span class="dt">uint64_t</span><span class="op">(</span>_file<span class="op">.</span>disk_write_dma_alignment<span class="op">()));</span></span>
+<span id="cb13-27"><a href="#cb13-27" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> used <span class="op">=</span> _size <span class="op">-</span> _tail_start<span class="op">;</span></span>
+<span id="cb13-28"><a href="#cb13-28" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>memset<span class="op">(</span>_tail<span class="op">.</span>back<span class="op">().</span>get_write<span class="op">()</span> <span class="op">+</span> used <span class="op">%</span> chunk_size<span class="op">,</span> <span class="dv">0</span><span class="op">,</span> to <span class="op">-</span> _size<span class="op">);</span></span>
+<span id="cb13-29"><a href="#cb13-29" aria-hidden="true" tabindex="-1"></a>    _size <span class="op">=</span> to<span class="op">;</span></span>
+<span id="cb13-30"><a href="#cb13-30" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Requests appended during the writes go after `to`, into memory that</span></span>
+<span id="cb13-31"><a href="#cb13-31" aria-hidden="true" tabindex="-1"></a>    <span class="co">// the writes don&#39;t read.</span></span>
+<span id="cb13-32"><a href="#cb13-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span> pos <span class="op">=</span> from<span class="op">;</span> pos <span class="op">&lt;</span> to<span class="op">;</span> <span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-33"><a href="#cb13-33" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> chunk <span class="op">=</span> _tail<span class="op">[(</span>pos <span class="op">-</span> _tail_start<span class="op">)</span> <span class="op">/</span> chunk_size<span class="op">];</span></span>
+<span id="cb13-34"><a href="#cb13-34" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> in_chunk <span class="op">=</span> <span class="op">(</span>pos <span class="op">-</span> _tail_start<span class="op">)</span> <span class="op">%</span> chunk_size<span class="op">;</span></span>
+<span id="cb13-35"><a href="#cb13-35" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> n <span class="op">=</span> <span class="bu">std::</span>min<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;(</span>to <span class="op">-</span> pos<span class="op">,</span> chunk_size <span class="op">-</span> in_chunk<span class="op">);</span></span>
+<span id="cb13-36"><a href="#cb13-36" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> written <span class="op">=</span> <span class="cf">co_await</span> _file<span class="op">.</span>dma_write<span class="op">(</span>pos<span class="op">,</span> chunk<span class="op">.</span>get<span class="op">()</span> <span class="op">+</span> in_chunk<span class="op">,</span> n<span class="op">);</span></span>
+<span id="cb13-37"><a href="#cb13-37" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>written <span class="op">!=</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-38"><a href="#cb13-38" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb13-39"><a href="#cb13-39" aria-hidden="true" tabindex="-1"></a>                <span class="bu">std::</span>runtime_error<span class="op">(</span><span class="st">&quot;short write to the log&quot;</span><span class="op">));</span></span>
+<span id="cb13-40"><a href="#cb13-40" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb13-41"><a href="#cb13-41" aria-hidden="true" tabindex="-1"></a>        pos <span class="op">+=</span> n<span class="op">;</span></span>
+<span id="cb13-42"><a href="#cb13-42" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-43"><a href="#cb13-43" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> _file<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb13-44"><a href="#cb13-44" aria-hidden="true" tabindex="-1"></a>    _written <span class="op">=</span> to<span class="op">;</span></span>
+<span id="cb13-45"><a href="#cb13-45" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>_tail<span class="op">.</span>empty<span class="op">()</span> <span class="op">&amp;&amp;</span> _tail_start <span class="op">+</span> chunk_size <span class="op">&lt;=</span> _written<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-46"><a href="#cb13-46" aria-hidden="true" tabindex="-1"></a>        _tail<span class="op">.</span>pop_front<span class="op">();</span></span>
+<span id="cb13-47"><a href="#cb13-47" aria-hidden="true" tabindex="-1"></a>        _tail_start <span class="op">+=</span> chunk_size<span class="op">;</span></span>
+<span id="cb13-48"><a href="#cb13-48" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-49"><a href="#cb13-49" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The semaphore of one unit lets one commit write at a time. A commit
+remembers how much it must write, <code>end</code>, before it does
+anything else; when it gets the semaphore, a commit that came before it
+may have written that much already, and then it has nothing left to do.
+Before it even asks for the semaphore, it yields, as
+<code>shard_queue</code> did in <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>,
+so that the requests that are being executed in the same turn of the
+reactor’s loop, the rest of a pipeline, or of a batch from another
+shard, append theirs, and share its write.</p>
+<p><code>write_tail()</code> pads the last block with zeros, to the
+disk’s alignment, writes the chunks, and flushes. The requests appended
+later begin after the padding, in the next block. So every block of the
+file is written only once, and a crash in the middle of a write can
+damage only the blocks of that write, never the requests of an earlier
+commit, which a client may already have been told are safe. The price is
+up to a block of zeros per commit. ScyllaDB’s commit log makes the same
+choice, and counts the bytes it wastes so, in a metric it calls “slack”.
+When the file is read back, the parser skips the zeros.</p>
+<p>With <code>--appendfsync everysec</code>, the changes don’t wait: a
+fiber in the background commits once a second, until Shoal stops. A
+command waits for a commit only if the tail has grown beyond a megabyte,
+so that a client that changes data faster than the disk can take it is
+slowed down to the disk’s pace, rather than filling the memory. Both
+cases are in one function, <code>must_commit()</code>, which
+<code>committed()</code> consults after a command executes, to decide
+whether its reply waits for a commit:</p>
+<div class="code-file">
+<code>shoal/v10/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> store<span class="op">::</span>open<span class="op">(</span>sstring dir<span class="op">,</span> <span class="dt">bool</span> always<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    sync_always <span class="op">=</span> always<span class="op">;</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>    log <span class="op">=</span> <span class="cf">co_await</span> append_only_log<span class="op">::</span>open<span class="op">(</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>        fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">/shard-</span><span class="sc">{}</span><span class="st">.aof&quot;</span><span class="op">,</span> dir<span class="op">,</span> this_shard_id<span class="op">()),</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">[</span><span class="kw">this</span><span class="op">]</span> <span class="op">(</span><span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span> replay<span class="op">(*</span><span class="kw">this</span><span class="op">,</span> req<span class="op">);</span> <span class="op">});</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>sync_always<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>commit_periodically<span class="op">();</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a><span class="co">// The bytes that may wait in memory to be committed, before the requests</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a><span class="co">// that append more must wait for a commit.</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">uint64_t</span> max_uncommitted <span class="op">=</span> <span class="dv">1</span> <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">;</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a><span class="dt">bool</span> store<span class="op">::</span>must_commit<span class="op">(</span><span class="dt">uint64_t</span> appends_before<span class="op">)</span> <span class="at">const</span> <span class="op">{</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> log <span class="op">&amp;&amp;</span> log<span class="op">-&gt;</span>appends<span class="op">()</span> <span class="op">!=</span> appends_before <span class="op">&amp;&amp;</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>           <span class="op">(</span>sync_always <span class="op">||</span> log<span class="op">-&gt;</span>uncommitted<span class="op">()</span> <span class="op">&gt;=</span> max_uncommitted<span class="op">);</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a><span class="co">// With --appendfsync everysec: commits once a second, until Shoal stops.</span></span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> store<span class="op">::</span>commit_periodically<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> holder <span class="op">=</span> background<span class="op">.</span>hold<span class="op">();</span></span>
+<span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb14-25"><a href="#cb14-25" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> sleep_abortable<span class="op">(</span><span class="bu">std::</span>chrono::seconds<span class="op">(</span><span class="dv">1</span><span class="op">),</span> stopping<span class="op">);</span></span>
+<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>sleep_aborted<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb14-27"><a href="#cb14-27" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span><span class="op">;</span></span>
+<span id="cb14-28"><a href="#cb14-28" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-29"><a href="#cb14-29" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb14-30"><a href="#cb14-30" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> log<span class="op">-&gt;</span>commit<span class="op">();</span></span>
+<span id="cb14-31"><a href="#cb14-31" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb14-32"><a href="#cb14-32" aria-hidden="true" tabindex="-1"></a>            shoal_log<span class="op">.</span>error<span class="op">(</span><span class="st">&quot;can&#39;t commit the log: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb14-33"><a href="#cb14-33" aria-hidden="true" tabindex="-1"></a>                            formattable<span class="op">(</span><span class="bu">std::</span>current_exception<span class="op">()));</span></span>
+<span id="cb14-34"><a href="#cb14-34" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-35"><a href="#cb14-35" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-36"><a href="#cb14-36" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-37"><a href="#cb14-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-38"><a href="#cb14-38" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> store<span class="op">::</span>stop<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb14-39"><a href="#cb14-39" aria-hidden="true" tabindex="-1"></a>    expiry_timer<span class="op">.</span>cancel<span class="op">();</span></span>
+<span id="cb14-40"><a href="#cb14-40" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Stopping ends the periodic commits (which, if Shoal failed to start,</span></span>
+<span id="cb14-41"><a href="#cb14-41" aria-hidden="true" tabindex="-1"></a>    <span class="co">// weren&#39;t told to stop), and the log is committed and closed last.</span></span>
+<span id="cb14-42"><a href="#cb14-42" aria-hidden="true" tabindex="-1"></a>    stopping<span class="op">.</span>request_abort<span class="op">();</span></span>
+<span id="cb14-43"><a href="#cb14-43" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> background<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb14-44"><a href="#cb14-44" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>log<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-45"><a href="#cb14-45" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> log<span class="op">-&gt;</span>close<span class="op">();</span></span>
+<span id="cb14-46"><a href="#cb14-46" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-47"><a href="#cb14-47" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>shoal/v10/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Returns value, once the requests appended to the log since it had</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="co">// appends_before are committed, if they must be.</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> T<span class="op">&gt;</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>T<span class="op">&gt;</span> committed<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="dt">uint64_t</span> appends_before<span class="op">,</span> T value<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>db<span class="op">.</span>must_commit<span class="op">(</span>appends_before<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> make_ready_future<span class="op">&lt;</span>T<span class="op">&gt;(</span><span class="bu">std::</span>move<span class="op">(</span>value<span class="op">));</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> db<span class="op">.</span>log<span class="op">-&gt;</span>commit<span class="op">().</span>then<span class="op">([</span>value <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>value<span class="op">)]</span> <span class="op">()</span> <span class="at">mutable</span> <span class="op">{</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>move<span class="op">(</span>value<span class="op">);</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a><span class="co">// The number of requests appended to the log so far.</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a><span class="dt">uint64_t</span> appends<span class="op">(</span><span class="at">const</span> store<span class="op">&amp;</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> db<span class="op">.</span>log <span class="op">?</span> db<span class="op">.</span>log<span class="op">-&gt;</span>appends<span class="op">()</span> <span class="op">:</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>execute_here()</code> now returns a future: usually a ready
+one, but with the <code>always</code> option, a changing command’s reply
+is ready only after the commit. Every caller of
+<code>execute_here()</code> copes. The batch from another shard executes
+all its requests, and then waits for their replies with
+<code>when_all_succeed()</code>, so that its changes share a commit. And
+the fast path of the connection’s own shard writes a reply immediately
+if it’s ready, and otherwise puts it in the queue of replies, which
+writes it when it’s ready, and the requests behind it go on being read
+and executed meanwhile.</p>
+<h3 class="unnumbered" id="replaying-the-log">Replaying the log</h3>
+<p>When Shoal starts, it opens the logs, after making sure that the
+directory exists and that it was written by as many shards as Shoal has
+now:</p>
+<div class="code-file">
+<code>shoal/v10/main.cc</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> recursive_touch_directory<span class="op">(</span>opts<span class="op">.</span>dir<span class="op">);</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> check_shard_count<span class="op">(</span>opts<span class="op">.</span>dir<span class="op">);</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> start <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">();</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> db<span class="op">.</span>invoke_on_all<span class="op">([&amp;</span>opts<span class="op">]</span> <span class="op">(</span>store<span class="op">&amp;</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> s<span class="op">.</span>open<span class="op">(</span>opts<span class="op">.</span>dir<span class="op">,</span> opts<span class="op">.</span>sync_always<span class="op">);</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>shoal_log<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;replayed the logs in </span><span class="sc">{}</span><span class="st"> in </span><span class="sc">{:.3f}</span><span class="st"> s&quot;</span><span class="op">,</span> opts<span class="op">.</span>dir<span class="op">,</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>               <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>                   <span class="bu">std::</span>chrono::steady_clock::now<span class="op">()</span> <span class="op">-</span> start<span class="op">).</span>count<span class="op">());</span></span></code></pre></div>
+<p>Each shard opens its log, and reads it back through a file input
+stream, with the same <code>request_reader</code> that parses the
+requests of a client:</p>
+<div class="code-file">
+<code>shoal/v10/log.cc</code>
+</div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>append_only_log<span class="op">&gt;&gt;</span> append_only_log<span class="op">::</span>open<span class="op">(</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>        sstring path<span class="op">,</span> <span class="bu">std::</span>function<span class="op">&lt;</span><span class="dt">void</span><span class="op">(</span><span class="at">const</span> request<span class="op">&amp;)&gt;</span> replay<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> log <span class="op">=</span> <span class="bu">std::</span>make_unique<span class="op">&lt;</span>append_only_log<span class="op">&gt;();</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    log<span class="op">-&gt;</span>_file <span class="op">=</span> <span class="cf">co_await</span> open_file_dma<span class="op">(</span>path<span class="op">,</span> open_flags<span class="op">::</span>rw <span class="op">|</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>                                        open_flags<span class="op">::</span>create<span class="op">);</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Read the requests back with Shoal&#39;s own parser, from a stream that</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// reads the file ahead of it, in large pieces.</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> make_file_input_stream<span class="op">(</span>log<span class="op">-&gt;</span>_file<span class="op">,</span> file_input_stream_options<span class="op">{</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">.</span>buffer_size <span class="op">=</span> <span class="dv">128</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">,</span> <span class="op">.</span>read_ahead <span class="op">=</span> <span class="dv">4</span><span class="op">});</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>    semaphore memory<span class="op">(</span><span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">int32_t</span><span class="op">&gt;::</span>max<span class="op">());</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>    request_reader reader<span class="op">(</span>in<span class="op">,</span> memory<span class="op">,</span> memory<span class="op">.</span>available_units<span class="op">());</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>exception_ptr error<span class="op">;</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(</span><span class="kw">auto</span> req <span class="op">=</span> <span class="cf">co_await</span> reader<span class="op">.</span>read<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a>            replay<span class="op">(*</span>req<span class="op">);</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a>        error <span class="op">=</span> <span class="bu">std::</span>current_exception<span class="op">();</span></span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb17-20"><a href="#cb17-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> in<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb17-21"><a href="#cb17-21" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> size <span class="op">=</span> <span class="cf">co_await</span> log<span class="op">-&gt;</span>_file<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb17-22"><a href="#cb17-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>error<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-23"><a href="#cb17-23" aria-hidden="true" tabindex="-1"></a>        <span class="co">// A crash in the middle of a commit leaves its last request cut</span></span>
+<span id="cb17-24"><a href="#cb17-24" aria-hidden="true" tabindex="-1"></a>        <span class="co">// short, or, after a power failure, may leave a later block on the</span></span>
+<span id="cb17-25"><a href="#cb17-25" aria-hidden="true" tabindex="-1"></a>        <span class="co">// disk without an earlier one, which reads as zeros. Either way,</span></span>
+<span id="cb17-26"><a href="#cb17-26" aria-hidden="true" tabindex="-1"></a>        <span class="co">// cut the file after the last whole request.</span></span>
+<span id="cb17-27"><a href="#cb17-27" aria-hidden="true" tabindex="-1"></a>        shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: </span><span class="sc">{}</span><span class="st">; cutting off its last </span><span class="sc">{}</span><span class="st"> bytes&quot;</span><span class="op">,</span> path<span class="op">,</span></span>
+<span id="cb17-28"><a href="#cb17-28" aria-hidden="true" tabindex="-1"></a>                       formattable<span class="op">(</span>error<span class="op">),</span> size <span class="op">-</span> reader<span class="op">.</span>parsed_end<span class="op">());</span></span>
+<span id="cb17-29"><a href="#cb17-29" aria-hidden="true" tabindex="-1"></a>        size <span class="op">=</span> reader<span class="op">.</span>parsed_end<span class="op">();</span></span>
+<span id="cb17-30"><a href="#cb17-30" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> log<span class="op">-&gt;</span>_file<span class="op">.</span>truncate<span class="op">(</span>size<span class="op">);</span></span>
+<span id="cb17-31"><a href="#cb17-31" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> log<span class="op">-&gt;</span>_file<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb17-32"><a href="#cb17-32" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb17-33"><a href="#cb17-33" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Go on appending after the last block. If the file ends in the middle</span></span>
+<span id="cb17-34"><a href="#cb17-34" aria-hidden="true" tabindex="-1"></a>    <span class="co">// of one, start at the next: the bytes in between read as zeros, which</span></span>
+<span id="cb17-35"><a href="#cb17-35" aria-hidden="true" tabindex="-1"></a>    <span class="co">// the parser skips, as it skips the padding of every commit.</span></span>
+<span id="cb17-36"><a href="#cb17-36" aria-hidden="true" tabindex="-1"></a>    log<span class="op">-&gt;</span>_size <span class="op">=</span> log<span class="op">-&gt;</span>_written <span class="op">=</span> log<span class="op">-&gt;</span>_tail_start <span class="op">=</span></span>
+<span id="cb17-37"><a href="#cb17-37" aria-hidden="true" tabindex="-1"></a>        align_up<span class="op">(</span>size<span class="op">,</span> <span class="dt">uint64_t</span><span class="op">(</span>log<span class="op">-&gt;</span>_file<span class="op">.</span>disk_write_dma_alignment<span class="op">()));</span></span>
+<span id="cb17-38"><a href="#cb17-38" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> log<span class="op">;</span></span>
+<span id="cb17-39"><a href="#cb17-39" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each request goes to <code>replay()</code>, which executes it, as if
+a client had sent it, except <code>FLUSHALL</code>: a client’s
+<code>FLUSHALL</code> runs on every shard, and has no function for a
+single shard, so <code>replay()</code> clears the shard’s data
+itself:</p>
+<div class="code-file">
+<code>shoal/v10/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Executes a request from the log, as Shoal starts. The log holds only</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="co">// requests that Shoal itself recorded; one that failed then, such as an</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="co">// LPUSH to a key that held a string, fails again, and changes nothing.</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> replay<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">0</span><span class="op">])</span> <span class="op">==</span> <span class="st">&quot;flushall&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>expirations<span class="op">.</span>clear<span class="op">();</span></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>data<span class="op">.</span>clear<span class="op">();</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span><span class="op">;</span></span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>    execute_here<span class="op">(</span>db<span class="op">,</span> find_command<span class="op">(</span>req<span class="op">),</span> req<span class="op">).</span>ignore_ready_future<span class="op">();</span></span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>replay()</code> doesn’t wait for the future that
+<code>execute_here()</code> returns. It assumes that the future is
+already ready, since nothing waits for a commit to a log that the store
+doesn’t have yet, and drops it with <code>ignore_ready_future()</code>.
+That assumption is a bug, which a <code>release</code> build hides: <a
+href="ch-testing.html#ch-testing">chapter 29</a> finds it, with the
+<code>debug</code> build, and version 16 fixes it.</p>
+<p>The store gets its log only after the replay is over, so the requests
+being replayed record nothing: <code>record()</code> checks for the log.
+The parser learned two things for this, in version 10. It skips zeros
+between requests, the padding of the log’s commits. And it no longer
+loses the requests that come before a protocol error in the same buffer:
+it keeps the error until they have been read, and reports it only then,
+which matters to a client too, whose requests before the error are now
+executed, as they were before version 9’s reader, which parses a whole
+buffer at a time (<a
+href="ch-networking.html#ch-networking">chapter 16</a>).</p>
+<p>A crash in the middle of a commit can leave the end of the file
+damaged, in two ways. If Shoal is killed with <code>kill -9</code>
+between two of the commit’s writes, the commit’s last request is cut
+short. A power failure can do worse: until the flush, the disk may store
+the commit’s blocks in any order, so it may keep a later block without
+an earlier one. The missing block reads as zeros, which the replay
+skips, so it goes on in the middle of a request.</p>
+<p>Either way, the replay comes to bytes that it can’t parse, and it
+must stop there, since in the middle of a request, it can’t tell where
+the next one begins. Shoal then cuts the file after the last whole
+request, and logs how many bytes it cut. It must cut them: otherwise its
+new commits would follow the damaged bytes, and the next replay would
+stop at them again, and lose the new commits too.</p>
+<p>Redis does the same for a request cut short at the end of its file,
+but refuses to start if its file is damaged anywhere else, and offers a
+tool to repair it. Shoal can’t tell the two apart: it cuts whatever
+follows the first damage, so damage in the middle of the file would lose
+the good requests after it too. Exercise 3 gives the log what it needs
+to tell them apart.</p>
+<h3 class="unnumbered" id="stopping-and-crashing">Stopping, and
+crashing</h3>
+<p>Shoal has stopped cleanly since version 7, in <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>, which
+said that this would matter more once Shoal writes to disk. Now it does.
+With <code>everysec</code>, acknowledged changes may wait in the tail
+for up to a second, and the clean shutdown saves them: version 10’s
+<code>store::stop()</code>, which
+<code>sharded&lt;store&gt;::stop()</code> calls on every shard as Shoal
+stops, ends the periodic commits, and closes the log, which commits
+what’s left. A <code>kill -9</code>, or a crash, gets no such chance,
+and loses the changes made since the last commit. Redis with
+<code>everysec</code> loses less to a <code>kill -9</code>: before it
+replies, it writes its log with <code>write()</code>, which leaves the
+data in the kernel’s memory, safe from a crash of Redis itself, and only
+a crash of the whole computer loses the last second. Shoal’s uncommitted
+tail is in Shoal’s own memory, and a write that would put it in the
+kernel’s would be a trip to the disk, since the log bypasses the
+kernel’s cache. Exercise 5 measures what each loses.</p>
+<p>With the <code>always</code> option, nothing acknowledged is lost:
+version 10’s tests kill Shoal with <code>SIGKILL</code> after a hundred
+<code>SET</code>s, and find all of them after the restart.</p>
+<h3 class="unnumbered" id="what-it-costs">What it costs</h3>
+<p>The benchmark of the earlier chapters, on one shard, measured
+<code>SET</code>s of random keys, in pipelines of 64 requests, on 64
+connections, with Shoal and Valkey each keeping a log, in a directory
+that btrfs doesn’t compress. The last two rows have no pipelines: each
+client waits for each reply before it sends the next request.</p>
+<table>
+<thead>
+<tr>
+<th><code>SET</code>s a second</th>
+<th style="text-align: right;">Shoal</th>
+<th style="text-align: right;">Valkey</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>no log (Shoal version 9)</td>
+<td style="text-align: right;">1,508,000</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr>
+<td><code>everysec</code></td>
+<td style="text-align: right;">1,011,000</td>
+<td style="text-align: right;">1,037,000</td>
+</tr>
+<tr>
+<td><code>always</code></td>
+<td style="text-align: right;">438,000</td>
+<td style="text-align: right;">459,000</td>
+</tr>
+<tr>
+<td><code>always</code>, 1 client, no pipeline</td>
+<td style="text-align: right;">337</td>
+<td style="text-align: right;">483</td>
+</tr>
+<tr>
+<td><code>always</code>, 50 clients, no pipeline</td>
+<td style="text-align: right;">8,200</td>
+<td style="text-align: right;">15,100</td>
+</tr>
+</tbody>
+</table>
+<p>With pipelines, the log costs Shoal a third of its speed with
+<code>everysec</code>, and more than two thirds with the
+<code>always</code> option, and Shoal ends up a little slower than
+Valkey with either. Group commit is what keeps the <code>always</code>
+option usable: one client without a pipeline gets 337 <code>SET</code>s
+a second, a flush’s worth, about 3 ms each; with pipelines, more than a
+thousand requests share each flush. With <code>everysec</code>, the
+flushes are a small part of the cost: with
+<code>--unsafe-bypass-fsync</code>, Shoal did 1,110,000
+<code>SET</code>s a second, only a tenth more. The rest of the cost is
+in recording the requests, spread thin in a profile; the largest part,
+about 7% of the time, is formatting the log’s lines, since
+<code>fmt::format_to()</code> reads its format string as it runs.</p>
+<p>One client without a pipeline is slower with Shoal than with Valkey:
+3.0 ms for each request, rather than 2.1. Part of the difference is that
+Shoal’s commit makes two trips to the disk, <code>dma_write()</code> and
+then the flush, while Valkey’s <code>write()</code> only copies the data
+into the kernel’s memory, and its <code>fdatasync()</code> makes one
+trip. Opening the log with <code>open_flags::dsync</code>, which makes
+every write durable by itself, makes Shoal’s commit one trip too, and
+the one client got 372 <code>SET</code>s a second, still fewer than
+Valkey’s 483; the rest of the difference is in how the file system
+handles each kind of write, which this chapter leaves alone. And
+<code>dsync</code> lost much more than it gained: a commit with many
+chunks paid for a trip per chunk, and with pipelines, Shoal did 591,000
+<code>SET</code>s a second with <code>everysec</code>, and 359,000 with
+the <code>always</code> option. So version 10 doesn’t use it.</p>
+<p>The 50 clients without pipelines get half of Valkey’s speed for
+another reason. Valkey’s <code>fdatasync()</code> blocks its whole event
+loop, so while it waits, all 50 clients’ next requests arrive, and the
+next flush carries all of them. Shoal doesn’t block: while a commit
+writes, the clients whose replies are already out send their next
+requests, which wait for the next commit, and the clients fall into two
+groups whose commits take turns. Each request waits for the end of the
+commit being written, and then for its own. The log shows it: 500,000
+<code>SET</code>s of 45 bytes took 20,000 blocks, one for each commit,
+25 requests each, half of the 50 clients. A commit that could start
+before the previous one ends, with each reply still waiting for every
+earlier commit, would let each request wait for one commit only; it’s a
+change this chapter leaves out.</p>
+<p>The log is bigger than the data: 20 million <code>SET</code>s made
+900 MB of log, 45 bytes each, for 10 million keys, since every
+<code>SET</code> of a key that was already set is recorded again.
+Valkey’s file was about 430 MB at the end, since Valkey
+<em>rewrites</em> its file, in the background, when it has doubled: it
+writes the data as it is now, compactly, and switches to the new file.
+Shoal’s log, for now, grows forever. A rewrite must go on in the
+background, while the commits go on in the foreground, and must not slow
+them down; Shoal version 11 adds one, in <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>,
+with the tool that Seastar has for exactly that, scheduling groups.</p>
+<p>Replaying is fast: those 900 MB took 11.3 seconds, 1.8 million
+requests a second, on one shard.</p>
+<h2 class="unnumbered" id="your-own-file">Your own file</h2>
+<p>Like a stream, a <code>file</code> object is a handle to an
+implementation, a class that derives from <code>file_impl</code>, from
+<code>&lt;seastar/core/file.hh&gt;</code>, and a program can put its own
+there: a file that compresses, that encrypts, that counts, or that
+checks. Seastar’s <code>layered_file_impl</code>, from
+<code>&lt;seastar/core/layered_file.hh&gt;</code>, is a convenient base,
+which holds the file it wraps, and copies its alignments; it forwards
+nothing, so the wrapper implements every operation of
+<code>file_impl</code>, most of them as a line that calls the same
+operation on the wrapped file. To use one, make a <code>file</code>
+object from it, with <code>file(make_shared&lt;my_file&gt;(...))</code>,
+and pass that <code>file</code> to anything that takes one, a file
+stream for example. ScyllaDB wraps the files of its data and of its
+commit log in a <code>checked_file_impl</code>, whose every operation
+passes its errors to a handler: an I/O error on a data file, which
+usually means a failing disk, makes ScyllaDB stop serving, rather than
+go on with data it can’t trust. Exercise 4 does the same for Shoal.</p>
+<h2 class="unnumbered" id="exercises-16">Exercises</h2>
+<ol type="1">
+<li><p>Run <code>random-reads.cc</code> with blocks of 64 KB and of 1
+MB, instead of 4 KB (its option <code>--block</code>). How do the reads
+a second change, and the bytes a second? What does that say about what
+limits a disk: the number of requests, or the bytes?</p></li>
+<li><p>With <code>--appendfsync always</code>, send version 10 a
+pipeline of 100,000 <code>SET</code>s on one connection, and count its
+commits (the log grows by at least a block for each). How many requests
+share a commit, and what limits that number? Change Shoal so that a
+request whose reply waits only for the log doesn’t count against the
+connection’s limit of requests in flight, but its reply’s memory still
+counts against <code>--max-reply-memory</code>, and measure
+again.</p></li>
+<li><p>Make the log tell a damaged end, which a crash leaves, from
+damage in the middle, which a failing disk does: give every commit a
+small record of its own that holds a checksum of the commit’s bytes,
+and, when replaying, treat a commit without a valid checksum as the end
+of the log only if nothing valid follows it.</p></li>
+<li><p>Wrap the log’s file in a <code>layered_file_impl</code> of your
+own whose <code>write_dma()</code> fails, as a failing disk would, after
+the first hundred writes. What do Shoal’s clients see, with the
+<code>everysec</code> and the <code>always</code> options? Then make
+Shoal stop accepting changes after its log fails, with an error reply to
+each, as ScyllaDB stops serving after a disk error.</p></li>
+<li><p>With <code>--appendfsync everysec</code>, write a client that
+sends <code>SET</code>s as fast as it can, counting those acknowledged,
+and kill Shoal with <code>SIGKILL</code> in the middle. After a restart,
+how many of the acknowledged <code>SET</code>s are missing, and how much
+time’s worth is that? Do the same to Valkey, started with
+<code>--appendonly yes</code>. What would Shoal lose if, instead of
+Shoal, the computer crashed?</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>The source of this version is in
+<code>shoal/v10/</code>.<a href="#fnref1" class="footnote-back"
+role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-networking.html">Chapter 16: Networking in depth</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-io-scheduler.html">Chapter 18: The I/O scheduler</a></span>
+</nav>
+</body>
+</html>

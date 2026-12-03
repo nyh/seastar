@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 25: How coroutines work – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-seastar-threads.html" />
+  <link rel="next" href="ch-http.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-seastar-threads.html" accesskey="p">Chapter 24: Seastar threads</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-http.html" accesskey="n">Chapter 26: HTTP</a></span>
+</nav>
+<main>
+<h1 data-number="25" id="ch-how-coroutines-work"><span
+class="header-section-number">25</span> How coroutines work</h1>
+<p>The earlier chapters gave rules for coroutines, without showing where
+the rules come from. Every <code>co_await</code> is a preemption point
+(<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>).
+A reference parameter may die while the coroutine waits, and a coroutine
+lambda’s captures die at its first <code>co_await</code>, which is the
+Lambda Coroutine Fiasco (<a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>). A
+coroutine costs more than a continuation that finds its future available
+(<a href="ch-continuations.html#ch-continuations">chapter 23</a>). This
+chapter shows why, from the inside: what C++20 provides, how Seastar
+builds its coroutines on it, which turns out to be a few dozen lines,
+and how to use the same machinery to write awaitables and generators of
+your own.</p>
+<h2 class="unnumbered" id="what-c20-provides">What C++20 provides</h2>
+<p>C++20 doesn’t define what a coroutine <em>does</em>; it defines a
+protocol, and leaves the rest to a library, here Seastar. A function is
+a coroutine if its body uses <code>co_await</code>,
+<code>co_yield</code> or <code>co_return</code>. For a coroutine, the
+compiler does three things:</p>
+<ol type="1">
+<li><p>It moves the function’s state off the stack, into a
+<em>frame</em> that it allocates. The frame holds the parameters, the
+local variables that live across a suspension, and which
+<code>co_await</code> the coroutine stopped at, so that it can resume
+from there. The function can then return to its caller in the middle,
+and continue later, when something else resumes it, such as the reactor,
+which runs it as a task. A resumed coroutine runs on the stack of
+whatever resumed it, which holds the functions it calls and the values
+that don’t live across a suspension; everything that must survive a
+suspension is in the frame.</p></li>
+<li><p>It asks the coroutine’s return type what to do, through a
+<em>promise type</em>, which
+<code>std::coroutine_traits&lt;R, Args...&gt;::promise_type</code>
+names, and which is usually the return type’s own nested
+<code>promise_type</code>. Despite its name, a promise type isn’t a
+<code>seastar::promise</code> (<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>),
+though Seastar’s, as we’ll see, contains one. The frame holds an object
+of the promise type, the <em>promise object</em>, and the compiler turns
+the body, roughly, into this:</p>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="dt">promise_type</span> promise<span class="op">;</span>                       <span class="co">// in the frame</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>R result <span class="op">=</span> promise<span class="op">.</span>get_return_object<span class="op">();</span>     <span class="co">// what the caller gets</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> promise<span class="op">.</span>initial_suspend<span class="op">();</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">...</span> the body<span class="op">;</span> <span class="cf">co_return</span> x calls promise<span class="op">.</span>return_value<span class="op">(</span>x<span class="op">)</span> <span class="op">...</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    promise<span class="op">.</span>unhandled_exception<span class="op">();</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> promise<span class="op">.</span>final_suspend<span class="op">();</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a><span class="co">// and then the frame is freed</span></span></code></pre></div></li>
+<li><p>It turns each <code>co_await expr</code> into a call of three
+methods of an <em>awaiter</em>, which <code>expr</code> either is or
+provides. <code>await_ready()</code> says whether the result is already
+there; if it is, the coroutine doesn’t suspend at all. Otherwise the
+compiler saves the coroutine’s state in its frame, and calls
+<code>await_suspend()</code>, with a <code>std::coroutine_handle</code>,
+a pointer to the frame through which anyone can later
+<code>resume()</code> the coroutine; then the coroutine returns to
+whoever called or resumed it last. When it’s resumed,
+<code>await_resume()</code>’s result is the value of the
+<code>co_await</code> expression.</p></li>
+</ol>
+<p>That’s all: when and how a coroutine is resumed is the awaiter’s
+business, and so Seastar’s.</p>
+<h2 class="unnumbered" id="how-seastar-builds-on-it">How Seastar builds
+on it</h2>
+<p><code>&lt;seastar/core/coroutine.hh&gt;</code> makes
+<code>seastar::future&lt;T&gt;</code> a coroutine return type, by
+specializing <code>std::coroutine_traits</code> for it, with a promise
+type of its own. Here it is, simplified from <code>coroutine.hh</code>
+(the version for <code>future&lt;&gt;</code> has
+<code>return_void()</code> instead of <code>return_value()</code>):</p>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> T<span class="op">&gt;</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> <span class="dt">promise_type</span> <span class="kw">final</span> <span class="op">:</span> <span class="kw">public</span> seastar<span class="op">::</span>task <span class="op">{</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    seastar<span class="op">::</span>promise<span class="op">&lt;</span>T<span class="op">&gt;</span> _promise<span class="op">;</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    seastar<span class="op">::</span>future<span class="op">&lt;</span>T<span class="op">&gt;</span> get_return_object<span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> _promise<span class="op">.</span>get_future<span class="op">();</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>suspend_never initial_suspend<span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span> <span class="cf">return</span> <span class="op">{};</span> <span class="op">}</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>suspend_never final_suspend<span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span> <span class="cf">return</span> <span class="op">{};</span> <span class="op">}</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> U<span class="op">&gt;</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> return_value<span class="op">(</span>U<span class="op">&amp;&amp;</span> value<span class="op">)</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>        _promise<span class="op">.</span>set_value<span class="op">(</span><span class="bu">std::</span>forward<span class="op">&lt;</span>U<span class="op">&gt;(</span>value<span class="op">));</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> unhandled_exception<span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>        _promise<span class="op">.</span>set_exception<span class="op">(</span><span class="bu">std::</span>current_exception<span class="op">());</span></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> run_and_dispose<span class="op">()</span> <span class="kw">noexcept</span> <span class="kw">override</span> <span class="op">{</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>coroutine_handle<span class="op">&lt;</span><span class="dt">promise_type</span><span class="op">&gt;::</span>from_promise<span class="op">(*</span><span class="kw">this</span><span class="op">).</span>resume<span class="op">();</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>Its whole design is in a few facts, each of which explains one of the
+earlier chapters’ rules.</p>
+<p><strong>The promise type is a task.</strong> It derives from
+<code>seastar::task</code>, from
+<code>&lt;seastar/core/task.hh&gt;</code>, the type of everything in the
+reactor’s queues, and its <code>run_and_dispose()</code>, which the
+reactor calls to run a task, calls <code>resume()</code> on the
+coroutine’s handle. So a suspended coroutine is resumed exactly as a
+continuation is run: as a task, in its scheduling group (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>),
+when something puts it in the queue.</p>
+<p><strong>It starts immediately, and ends immediately.</strong> Its
+<code>initial_suspend()</code> and <code>final_suspend()</code> both
+return <code>std::suspend_never</code>: a coroutine starts running
+inside its caller, without a task of its own, until it first suspends,
+and when it finishes, its frame is freed right away. This program shows
+the order:</p>
+<div class="code-file">
+<code>examples/coroutines-inside/run-order.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> callee<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;  callee: starts, inside its caller&quot;</span><span class="op">);</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;  callee: resumes, as a task of its own&quot;</span><span class="op">);</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> caller<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;caller: calls the callee&quot;</span><span class="op">);</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> f <span class="op">=</span> callee<span class="op">();</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;caller: got its future, available: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> f<span class="op">.</span>available<span class="op">());</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f<span class="op">);</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;caller: the callee is done&quot;</span><span class="op">);</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<pre><code>caller: calls the callee
+  callee: starts, inside its caller
+caller: got its future, available: false
+  callee: resumes, as a task of its own
+caller: the callee is done</code></pre>
+<p>The callee’s first lines ran before the call returned. That’s why the
+Lambda Coroutine Fiasco happens at the <em>first</em>
+<code>co_await</code>: until then, the coroutine runs inside the call to
+the lambda, whose object is still alive. The frame holds the lambda’s
+<code>this</code>, a pointer to the lambda object, and the captures are
+reached through it; when the call returns, at the first suspension, the
+caller is free to destroy the object, and the pointer in the frame
+dangles.</p>
+<p><strong>The promise type contains a
+<code>seastar::promise</code>.</strong> <code>get_return_object()</code>
+returns this promise’s future, <code>co_return</code> sets its value,
+and <code>unhandled_exception()</code> sets its exception. So any
+exception thrown in a coroutine, even before its first suspension,
+becomes its failed future, which is why the throwing pitfall of <a
+href="ch-continuations.html#ch-continuations">chapter 23</a> can’t
+happen in a coroutine.</p>
+<p><strong><code>co_await</code> on a future</strong> calls Seastar’s
+<code>operator co_await</code>, which moves the future into an awaiter,
+simplified here from <code>coroutine.hh</code>:</p>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> T<span class="op">&gt;</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> <span class="kw">operator</span> <span class="cf">co_await</span><span class="op">(</span>future<span class="op">&lt;</span>T<span class="op">&gt;&amp;&amp;</span> f<span class="op">)</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> awaiter<span class="op">&lt;</span>T<span class="op">&gt;(</span><span class="bu">std::</span>move<span class="op">(</span>f<span class="op">));</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> T<span class="op">&gt;</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> awaiter <span class="op">{</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span>T<span class="op">&gt;</span> _future<span class="op">;</span>                        <span class="co">// the future awaited</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">explicit</span> awaiter<span class="op">(</span>future<span class="op">&lt;</span>T<span class="op">&gt;&amp;&amp;</span> f<span class="op">)</span> <span class="kw">noexcept</span> <span class="op">:</span> _future<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>f<span class="op">))</span> <span class="op">{}</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">bool</span> await_ready<span class="op">()</span> <span class="at">const</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> _future<span class="op">.</span>available<span class="op">()</span> <span class="op">&amp;&amp;</span> <span class="op">!</span>need_preempt<span class="op">();</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> await_suspend<span class="op">(</span><span class="bu">std::</span>coroutine_handle<span class="op">&lt;</span><span class="dt">promise_type</span><span class="op">&gt;</span> h<span class="op">)</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>_future<span class="op">.</span>available<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>            _future<span class="op">.</span>set_coroutine<span class="op">(</span>h<span class="op">.</span>promise<span class="op">());</span> <span class="co">// resume me when resolved</span></span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>            schedule<span class="op">(&amp;</span>h<span class="op">.</span>promise<span class="op">());</span>             <span class="co">// available: just yield</span></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a>    T await_resume<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> _future<span class="op">.</span>get_available_state_ref<span class="op">().</span>take<span class="op">();</span></span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The <code>need_preempt()</code> in <code>await_ready()</code> is why
+every <code>co_await</code> is a preemption point. If the future is
+available and the task quota isn’t used up, the coroutine goes on
+without suspending, at the cost of a check. If the quota is used up, it
+suspends even though the future is available, and puts itself at the end
+of the queue, which lets other tasks run. A loop of
+<code>co_await</code>s on available futures therefore never stalls the
+shard. But the same loop with
+<code>coroutine::without_preemption_check()</code>, whose awaiter leaves
+the check out, does stall it. This program has both loops:</p>
+<div class="code-file">
+<code>examples/coroutines-inside/preempt.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Awaits n available futures. Each co_await checks need_preempt(), and</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co">// yields if the task quota is used up.</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;</span> await_all<span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> sum <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>        sum <span class="op">+=</span> <span class="cf">co_await</span> ready<span class="op">(</span>i<span class="op">);</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> sum<span class="op">;</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a><span class="co">// The same, without the check: it never yields.</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;</span> await_all_without_check<span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> sum <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>        sum <span class="op">+=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>without_preemption_check<span class="op">(</span>ready<span class="op">(</span>i<span class="op">));</span></span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> sum<span class="op">;</span></span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Fifty million awaits each, while a timer that should fire every
+millisecond notes how late it came:</p>
+<pre><code>co_await: sum 25000000 in 107 ms; the heartbeat was up to 0.1 ms late
+without_preemption_check: sum 25000000 in 100 ms; the heartbeat was up to 99.4 ms late</code></pre>
+<p>The check costs almost nothing. Leaving it out is for a loop that is
+known to be short, and needs the last nanosecond.</p>
+<p><strong>The frame is allocated from the shard’s memory</strong>, with
+<code>malloc()</code>, which is Seastar’s allocator on a shard. Seastar
+treats the frame like the task that <code>then()</code> allocates, as
+glue that mustn’t fail: a coroutine that cleans up, for example, and
+fails to start, would leave the program in an inconsistent state. So the
+frame is allocated in a critical allocation section (<a
+href="ch-memory.html#ch-memory">chapter 20</a>), which the failure
+injector leaves alone, and if it can’t be allocated, the program
+crashes. How large is a frame? This program measures the bytes that a
+call allocates before it first waits:</p>
+<div class="code-file">
+<code>examples/coroutines-inside/run-order.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Coroutines whose frames hold different local variables. Each waits for</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co">// a future that it&#39;s given, which allocates nothing.</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> small<span class="op">(</span><span class="dt">int</span> n<span class="op">,</span> future<span class="op">&lt;&gt;</span> wait<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> x <span class="op">=</span> n<span class="op">;</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>wait<span class="op">);</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> x<span class="op">;</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> large<span class="op">(</span><span class="dt">int</span> n<span class="op">,</span> future<span class="op">&lt;&gt;</span> wait<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>array<span class="op">&lt;</span><span class="dt">int</span><span class="op">,</span> <span class="dv">250</span><span class="op">&gt;</span> numbers<span class="op">;</span>           <span class="co">// 1,000 bytes</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">250</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>        numbers<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> n <span class="op">+</span> i<span class="op">;</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>wait<span class="op">);</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="bu">std::</span>accumulate<span class="op">(</span>numbers<span class="op">.</span>begin<span class="op">(),</span> numbers<span class="op">.</span>end<span class="op">(),</span> <span class="dv">0</span><span class="op">);</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a><span class="co">// The memory that a call to f allocates until it first waits: its frame.</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Func<span class="op">&gt;</span></span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;</span> frame_size<span class="op">(</span>Func f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>    promise<span class="op">&lt;&gt;</span> p<span class="op">;</span></span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> before <span class="op">=</span> memory<span class="op">::</span>stats<span class="op">().</span>total_bytes_allocated<span class="op">();</span></span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> fut <span class="op">=</span> f<span class="op">(</span><span class="dv">1</span><span class="op">,</span> p<span class="op">.</span>get_future<span class="op">());</span></span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> after <span class="op">=</span> memory<span class="op">::</span>stats<span class="op">().</span>total_bytes_allocated<span class="op">();</span></span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>    p<span class="op">.</span>set_value<span class="op">();</span></span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>fut<span class="op">);</span></span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> after <span class="op">-</span> before<span class="op">;</span></span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>With GCC, <code>small()</code>’s frame took 144 bytes, and
+<code>large()</code>’s 1,144; with Clang, 128 and 1,128. The promise
+object alone takes most of the small frame: it’s a task, with a
+<code>seastar::promise</code> inside. A local variable that lives across
+a suspension takes its place in the frame, so a coroutine with a large
+local array allocates it on the heap on every call, which a function
+that keeps it on its stack doesn’t. This allocation is what a coroutine
+costs over a continuation on an available future, about eight
+nanoseconds in <a
+href="ch-continuations.html#ch-continuations">chapter 23</a>’s
+measurement.</p>
+<h2 class="unnumbered"
+id="seastars-awaitables-from-the-inside">Seastar’s awaitables, from the
+inside</h2>
+<p>Each of the awaitables that earlier chapters used is a small awaiter,
+which these facts explain:</p>
+<ul>
+<li><code>coroutine::maybe_yield()</code>’s awaiter is ready unless
+<code>need_preempt()</code> is true, and otherwise schedules the
+coroutine, which is the whole of “yield if the task quota is used
+up”.</li>
+<li><code>coroutine::as_future()</code> returns, from
+<code>await_resume()</code>, the future itself, failed or not, instead
+of its value, so the coroutine can look at the failure without a
+<code>try</code> block.</li>
+<li><code>coroutine::try_future()</code> resumes the coroutine only if
+the future succeeded. If it failed, the awaiter never resumes the
+coroutine: it passes the exception straight to the coroutine’s own
+future, and destroys the frame, so the exception is never thrown, which
+is the expensive part, about 0.8 microseconds (<a
+href="ch-errors.html#ch-errors">chapter 11</a>).</li>
+<li><code>coroutine::exception</code> is the type that both
+<code>return_exception()</code> and <code>return_exception_ptr()</code>,
+from <a href="ch-coroutines.html#ch-coroutines">chapter 4</a>, return.
+So a coroutine can also write
+<code>co_return coroutine::exception(e)</code>, instead of that
+chapter’s <code>co_await</code>. The <code>co_return</code> calls an
+overload of the promise object’s <code>return_value()</code> that sets
+the exception without throwing it. Prefer <code>co_await</code>, which
+works in every coroutine; <code>co_return</code> doesn’t compile in one
+that returns <code>future&lt;&gt;</code>, since its promise type has
+<code>return_void()</code>, and a promise type can’t have both.</li>
+<li><code>coroutine::switch_to(group)</code> changes the scheduling
+group of the coroutine’s task, schedules it, and returns the old group
+from <code>await_resume()</code>, as <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>
+showed.</li>
+<li><code>coroutine::all</code> waits for several futures without
+allocating anything: for each one that isn’t available, it builds a task
+in storage inside the awaiter itself, which the frame holds.</li>
+</ul>
+<h3 class="unnumbered" id="writing-your-own">Writing your own</h3>
+<p>An awaitable of your own is a class with the three methods. The
+following example suspends the coroutine for a while, with a timer that,
+when it fires, puts the coroutine in the reactor’s queue:</p>
+<div class="code-file">
+<code>examples/coroutines-inside/awaitable.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// An awaitable: co_await sleep_for(d) waits for d. The object lives in the</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="co">// coroutine&#39;s frame while the coroutine waits, so its timer does too.</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> sleep_for <span class="op">{</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>chrono::steady_clock::duration _how_long<span class="op">;</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;&gt;</span> _timer<span class="op">;</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">explicit</span> sleep_for<span class="op">(</span><span class="bu">std::</span>chrono::steady_clock::duration how_long<span class="op">)</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span> _how_long<span class="op">(</span>how_long<span class="op">)</span> <span class="op">{}</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// No need to suspend for no time at all.</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    <span class="dt">bool</span> await_ready<span class="op">()</span> <span class="at">const</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> _how_long <span class="op">&lt;=</span> <span class="bu">std::</span>chrono::steady_clock::duration::zero<span class="op">();</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The coroutine is suspended: arm a timer that, when it fires, puts</span></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>    <span class="co">// the coroutine, which is a task, in the reactor&#39;s queue.</span></span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>    <span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Promise<span class="op">&gt;</span></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> await_suspend<span class="op">(</span><span class="bu">std::</span>coroutine_handle<span class="op">&lt;</span>Promise<span class="op">&gt;</span> h<span class="op">)</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>        _timer<span class="op">.</span>set_callback<span class="op">([&amp;</span>task <span class="op">=</span> h<span class="op">.</span>promise<span class="op">()]</span> <span class="op">{</span></span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>            schedule<span class="op">(&amp;</span>task<span class="op">);</span></span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>        _timer<span class="op">.</span>arm<span class="op">(</span>_how_long<span class="op">);</span></span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The value of the co_await expression: nothing.</span></span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> await_resume<span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{}</span></span>
+<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p><code>co_await sleep_for(10ms)</code> waits 10 milliseconds, as
+<code>co_await sleep(10ms)</code> does. The awaiter lives in the
+coroutine’s frame while the coroutine waits, so its timer does too, and
+the timer’s function finds the coroutine’s promise object, which is a
+task, through the handle. Unlike <code>sleep()</code>, it needs no
+future and no <code>seastar::promise</code>: in 100 sleeps,
+<code>sleep_for()</code> allocated nothing, and
+<code>seastar::sleep()</code> allocated 200 times. The timer’s function
+doesn’t resume the coroutine itself: it only puts the coroutine, which
+is a task, in the reactor’s queue. The reactor calls the functions of
+all the timers that expired one after another, each in its timer’s
+scheduling group, so a timer’s function should be short. Had it resumed
+the coroutine, the rest of the coroutine, however long, would have run
+inside the timer’s function, in the timer’s scheduling group instead of
+the coroutine’s own, while the other timers waited. Put in the queue,
+the coroutine runs later, as a task of its own scheduling group, like
+any other.</p>
+<h2 class="unnumbered" id="generators">Generators</h2>
+<p><code>co_yield</code> makes a coroutine a <em>generator</em>: a
+function that produces a sequence of values, one at a time, as its
+caller asks for them, suspending after each. Seastar has an experimental
+generator, <code>coroutine::experimental::generator</code>, from
+<code>&lt;seastar/coroutine/generator.hh&gt;</code>, whose body may also
+<code>co_await</code>, so it can wait between values, for I/O, say:</p>
+<div class="code-file">
+<code>examples/coroutines-inside/generators.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Counts down from n, waiting a millisecond before each value: the</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// generator is a coroutine, which may co_await between its co_yields.</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>coroutine<span class="op">::</span>experimental<span class="op">::</span>generator<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> count_down<span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> n<span class="op">;</span> i <span class="op">&gt;</span> <span class="dv">0</span><span class="op">;</span> i<span class="op">--)</span> <span class="op">{</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_yield</span> i<span class="op">;</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> print_count_down<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> numbers <span class="op">=</span> count_down<span class="op">(</span><span class="dv">3</span><span class="op">);</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    <span class="co">// co_await numbers() runs the generator to its next co_yield, and</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">// returns the value, or nothing at the end.</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">auto</span> n <span class="op">=</span> <span class="cf">co_await</span> numbers<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;count_down: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> n<span class="op">-&gt;</span>get<span class="op">());</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Its consumer gets each value with <code>co_await numbers()</code>,
+which runs the generator until its next <code>co_yield</code>. When
+there’s no need to wait, the two coroutines hand control directly to
+each other, without the reactor’s queue, but each value still costs a
+suspension and a resumption of each. A <em>buffered</em> generator,
+which the generator’s third template parameter, a container, selects,
+amortizes this: its body yields a whole batch in one step, with
+<code>elements_of()</code>, and the consumer takes them one by one,
+without switching to the generator for each:</p>
+<div class="code-file">
+<code>examples/coroutines-inside/generators.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The same idea, buffered: the generator yields a whole batch of values</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="co">// in one co_yield, with elements_of(), and the consumer takes them one by</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="co">// one, without switching to the generator for each.</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> coroutine<span class="op">::</span>experimental<span class="op">::</span>elements_of<span class="op">;</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>coroutine<span class="op">::</span>experimental<span class="op">::</span>generator<span class="op">&lt;</span><span class="dt">int</span><span class="op">,</span> <span class="dt">int</span><span class="op">,</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>squares<span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> batch<span class="op">;</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;=</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>        batch<span class="op">.</span>push_back<span class="op">(</span>i <span class="op">*</span> i<span class="op">);</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>batch<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">4</span> <span class="op">||</span> i <span class="op">==</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_yield</span> elements_of<span class="op">(</span><span class="bu">std::</span>exchange<span class="op">(</span>batch<span class="op">,</span> <span class="op">{}));</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> print_squares<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> numbers <span class="op">=</span> squares<span class="op">(</span><span class="dv">6</span><span class="op">);</span></span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">auto</span> n <span class="op">=</span> <span class="cf">co_await</span> numbers<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;squares: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> <span class="op">*</span>n<span class="op">);</span></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The generator and its consumer take turns, and never run at the same
+time. The generator runs, filling the buffer, until the buffer is full,
+or until the reactor wants the CPU back. Then it suspends, and the
+consumer takes the values from the buffer, one by one. The generator is
+resumed, to fill the buffer again, only when the buffer is empty. So
+while the generator waits, for I/O for example, its consumer waits too,
+even if the buffer still has values. Work that must overlap needs two
+fibers, with a <code>queue</code> between them (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>).</p>
+<p>By default, the buffer is full when the container’s
+<code>size()</code> reaches its <code>capacity()</code>. A
+<code>std::vector</code>’s capacity is whatever the vector grew to,
+which suits a generator that yields batches, as in this example. A
+generator that yields one value at a time needs a container whose
+capacity is fixed, to get batches of a known size: Seastar’s
+<code>circular_buffer_fixed_capacity</code>, from
+<code>&lt;seastar/core/circular_buffer_fixed_capacity.hh&gt;</code>,
+which <code>doc/generator.md</code> recommends, since it never
+allocates. A container can also decide for itself when it’s full, with a
+<code>can_push_more()</code> method of its own.</p>
+<p>Don’t mix the two styles: with a container of fixed capacity, a batch
+yielded with <code>elements_of()</code> must fit in the container.
+Neither the generator nor the container checks, so the elements beyond
+the capacity are constructed over the oldest ones, which aren’t even
+destroyed.</p>
+<p>The generator and <code>elements_of()</code> are both marked
+experimental, in their namespace, so their interfaces may still change;
+<code>doc/generator.md</code>, in Seastar’s source, describes their
+design.</p>
+<p>C++23 has a generator of its own, <code>std::generator</code>, from
+<code>&lt;generator&gt;</code>, which is synchronous: its body can’t
+<code>co_await</code>, and its consumer uses it as a range, in a plain
+<code>for</code> loop:</p>
+<div class="code-file">
+<code>examples/coroutines-inside/generators.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// C++23&#39;s std::generator: a synchronous coroutine, consumed with a plain</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="co">// for loop. It can&#39;t co_await, but a Seastar program can use it for code</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="co">// that never waits.</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>generator<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> evens<span class="op">(</span><span class="dt">int</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i <span class="op">+=</span> <span class="dv">2</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_yield</span> i<span class="op">;</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>That suits Seastar code that never waits, such as walking a data
+structure in memory. ScyllaDB’s trie-based SSTable index uses it so, and
+its SSTable parsers go further, with a generator type of their own,
+written as coroutines that <code>co_yield</code> at each step of the
+parse, which lets a parser stop wherever its input runs out, and
+continue when more arrives.</p>
+<h2 class="unnumbered" id="exercises-24">Exercises</h2>
+<ol type="1">
+<li><p>Make <code>sleep_for</code> take an
+<code>abort_source&amp;</code>, and end the wait immediately, with an
+exception, if the abort source is triggered before the timer fires (<a
+href="ch-time.html#ch-time">chapter 9</a>). Where does the subscription
+to the abort source live while the coroutine waits?</p></li>
+<li><p>In <code>run-order.cc</code>, measure the frame of a coroutine
+that awaits a function that is itself a coroutine. Is the callee’s frame
+part of the caller’s? And what about a large local variable that isn’t
+used after the first suspension?</p></li>
+<li><p>Measure how much a value from Seastar’s unbuffered generator
+costs, against the buffered one, for ten million small values.</p></li>
+<li><p>Write <code>co_await on_shard(n)</code>, an awaitable that moves
+the rest of a coroutine to shard <code>n</code>. Why is it a bad idea,
+by <a href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>’s
+rules? (Print the shard on which the coroutine’s caller
+continues.)</p></li>
+<li><p>Using <code>std::generator</code>, write a function that yields
+the keys of a <code>std::map</code> that match a prefix, and a coroutine
+that calls <code>coroutine::maybe_yield()</code> after each key that it
+takes from it. Why can’t the generator yield to the reactor
+itself?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-seastar-threads.html">Chapter 24: Seastar threads</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-http.html">Chapter 26: HTTP</a></span>
+</nav>
+</body>
+</html>

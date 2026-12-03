@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 26: HTTP – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-how-coroutines-work.html" />
+  <link rel="next" href="ch-rpc.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-how-coroutines-work.html" accesskey="p">Chapter 25: How coroutines work</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-rpc.html" accesskey="n">Chapter 27: Seastar RPC</a></span>
+</nav>
+<main>
+<h1 data-number="26" id="ch-http"><span
+class="header-section-number">26</span> HTTP</h1>
+<p>Seastar includes an HTTP server and an HTTP client, built on its own
+networking (<a href="ch-networking.html#ch-networking">chapter 16</a>),
+and running on every shard. Many Seastar servers use the server for an
+<em>admin API</em>: a way for operators and tools to ask a running
+server how it’s doing, and to tell it to do things, such as rewrite its
+log, over a protocol that every language and every command-line tool
+speaks. ScyllaDB’s REST API, which its <code>nodetool</code> uses, and
+Redpanda’s admin API are both built this way. Seastar’s Prometheus
+metrics, in <a
+href="ch-observability.html#ch-observability">chapter 28</a>, are served
+by the same HTTP server. And some servers carry their actual data over
+HTTP: ScyllaDB’s Alternator, an implementation of Amazon’s DynamoDB API,
+and Redpanda’s HTTP proxy for Kafka, serve every request of their
+clients over Seastar’s HTTP server.</p>
+<p>Shoal’s version 13 gets an admin API, with five operations, defined
+in a JSON file from which a script of Seastar’s generates the C++ code,
+as ScyllaDB and Redpanda do, and served over HTTP and HTTPS.</p>
+<h2 class="unnumbered" id="a-server-routes-and-handlers">A server,
+routes and handlers</h2>
+<p><code>httpd::http_server_control</code>, from
+<code>&lt;seastar/http/httpd.hh&gt;</code>, runs an HTTP server on every
+shard, a <code>sharded&lt;http_server&gt;</code> (<a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>),
+whose connections are spread among the shards, as Shoal’s own are.
+Shoal’s <code>shoal_main()</code> declares one,
+<code>httpd::http_server_control admin</code>, next to its other
+services, and starts it when it’s given an admin port:</p>
+<div class="code-file">
+<code>shoal/v13/main.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>opts<span class="op">.</span>admin_port <span class="op">||</span> opts<span class="op">.</span>admin_tls_port<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> admin<span class="op">.</span>start<span class="op">(</span><span class="st">&quot;admin&quot;</span><span class="op">);</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    admin_started <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> admin<span class="op">.</span>set_routes<span class="op">([&amp;</span>db<span class="op">]</span> <span class="op">(</span>httpd<span class="op">::</span>routes<span class="op">&amp;</span> r<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>        set_admin_routes<span class="op">(</span>r<span class="op">,</span> db<span class="op">);</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each shard’s server has <code>routes</code>, from
+<code>&lt;seastar/http/routes.hh&gt;</code>, which map a method and a
+path to a <em>handler</em>, an object with a <code>handle()</code>
+method that gets the request and returns a future of the reply.
+<code>set_routes()</code> calls its function on every shard, to fill
+that shard’s routes. Most handlers are a <code>function_handler</code>,
+from <code>&lt;seastar/http/function_handlers.hh&gt;</code>, which wraps
+a function: one that returns a string, or a JSON value, immediately, or
+one that returns a future of it. A path can have parameters, such as
+<code>/v1/keys/{key}</code>, which the handler reads with
+<code>get_path_param()</code>, and the request’s query, such as
+<code>?pattern=a*</code>, which it reads with
+<code>get_query_param()</code>.</p>
+<p>A handler reports an error by throwing one of the exceptions of
+<code>&lt;seastar/http/exception.hh&gt;</code>:
+<code>not_found_exception</code> for 404 Not Found,
+<code>bad_param_exception</code> for 400 Bad Request, or their base,
+<code>base_exception</code>, with any status. The server turns it into a
+reply with that status, and a JSON body with the message. Any other
+exception becomes 500 Internal Server Error. Shoal’s <code>DELETE</code>
+answers 404 for a key that doesn’t exist, and
+<code>POST /v1/rewrite</code> answers 409 Conflict if a rewrite is
+already running:</p>
+<div class="code-file">
+<code>shoal/v13/admin.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// DELETE /v1/keys/{key}: deletes the key, or answers 404 Not Found.</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>json<span class="op">::</span><span class="dt">json_return_type</span><span class="op">&gt;</span> remove_key<span class="op">(</span>sharded<span class="op">&lt;</span>store<span class="op">&gt;&amp;</span> db<span class="op">,</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>                                          <span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>http<span class="op">::</span>request<span class="op">&gt;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> key <span class="op">=</span> req<span class="op">-&gt;</span>get_path_param<span class="op">(</span><span class="st">&quot;key&quot;</span><span class="op">);</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span><span class="cf">co_await</span> delete_key<span class="op">(</span>db<span class="op">,</span> key<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">throw</span> httpd<span class="op">::</span>not_found_exception<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;no key &#39;</span><span class="sc">{}</span><span class="st">&#39;&quot;</span><span class="op">,</span> key<span class="op">));</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> json<span class="op">::</span>json_void<span class="op">();</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a><span class="co">// POST /v1/rewrite: starts a rewrite of the logs, or answers 409 Conflict</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a><span class="co">// if one is in progress.</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>json<span class="op">::</span><span class="dt">json_return_type</span><span class="op">&gt;</span> rewrite<span class="op">(</span>sharded<span class="op">&lt;</span>store<span class="op">&gt;&amp;</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span><span class="cf">co_await</span> start_rewrite<span class="op">(</span>db<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">throw</span> httpd<span class="op">::</span>base_exception<span class="op">(</span><span class="st">&quot;a rewrite is already in progress&quot;</span><span class="op">,</span></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>                                    http<span class="op">::</span>reply<span class="op">::</span><span class="dt">status_type</span><span class="op">::</span>conflict<span class="op">);</span></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> json<span class="op">::</span>json_void<span class="op">();</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>delete_key()</code> and <code>start_rewrite()</code> are
+functions of the store, which <code>DEL</code> and
+<code>BGREWRITEAOF</code> call too, so the admin API and the Redis
+protocol do exactly the same thing. <code>delete_key()</code> even runs
+a <code>DEL</code> command, through the code that executes commands, so
+the deletion is logged, and waits for the log as a client’s
+<code>DEL</code> would. The next section shows how Shoal attaches these
+functions to their methods and paths, with code generated from a
+description of its API.</p>
+<h2 class="unnumbered" id="an-api-defined-in-json">An API defined in
+JSON</h2>
+<p>A server whose API has dozens of operations, each with parameters and
+JSON objects in its replies, needs the API described somewhere, both for
+the people and tools that use it, and to keep the code consistent with
+the description. Seastar’s answer is a description in the format of
+Swagger, the predecessor of OpenAPI, version 1.2 or 2.0, a JSON file
+(Shoal’s, like most of ScyllaDB’s and Redpanda’s, uses 1.2), from which
+a script of Seastar’s, <code>seastar-json2code.py</code>, generates C++
+code: a class for each kind of JSON object, and an object for each
+operation, which a handler is attached to. ScyllaDB describes its REST
+API in 30 such files, and Redpanda its admin API in 25. Shoal’s is
+<code>api/admin.json</code>; one of its five operations, and the object
+it returns, are:</p>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;path&quot;</span><span class="fu">:</span> <span class="st">&quot;/v1/info&quot;</span><span class="fu">,</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;operations&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="fu">{</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;method&quot;</span><span class="fu">:</span> <span class="st">&quot;GET&quot;</span><span class="fu">,</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;summary&quot;</span><span class="fu">:</span> <span class="st">&quot;The keys and the memory of all the shards together&quot;</span><span class="fu">,</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;type&quot;</span><span class="fu">:</span> <span class="st">&quot;info&quot;</span><span class="fu">,</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;nickname&quot;</span><span class="fu">:</span> <span class="st">&quot;get_info&quot;</span><span class="fu">,</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;produces&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;application/json&quot;</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;parameters&quot;</span><span class="fu">:</span> <span class="ot">[]</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span><span class="ot">]</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="st">&quot;info&quot;</span><span class="er">:</span> <span class="fu">{</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;id&quot;</span><span class="fu">:</span> <span class="st">&quot;info&quot;</span><span class="fu">,</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;properties&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;shards&quot;</span><span class="fu">:</span> <span class="fu">{</span><span class="dt">&quot;type&quot;</span><span class="fu">:</span> <span class="st">&quot;long&quot;</span><span class="fu">,</span> <span class="dt">&quot;description&quot;</span><span class="fu">:</span> <span class="st">&quot;The number of shards&quot;</span><span class="fu">},</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;keys&quot;</span><span class="fu">:</span> <span class="fu">{</span><span class="dt">&quot;type&quot;</span><span class="fu">:</span> <span class="st">&quot;long&quot;</span><span class="fu">,</span> <span class="dt">&quot;description&quot;</span><span class="fu">:</span> <span class="st">&quot;The number of keys&quot;</span><span class="fu">},</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        <span class="er">...</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p>Seastar installs the script in the <code>bin</code> directory of its
+installation, and Shoal’s <code>CMakeLists.txt</code> runs it, to
+generate <code>admin.json.hh</code> and <code>admin.json.cc</code> in
+the build directory:</p>
+<div class="code-file">
+<code>shoal/v13/CMakeLists.txt</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">cmake_minimum_required</span>(<span class="ot">VERSION</span> <span class="dt">3.18</span>...<span class="dt">3.30</span>)</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="kw">project</span>(shoal <span class="ot">LANGUAGES</span> <span class="ot">CXX</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span>(<span class="ot">NOT</span> <span class="dv">CMAKE_BUILD_TYPE</span>)</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">set</span>(<span class="dv">CMAKE_BUILD_TYPE</span> RelWithDebInfo <span class="ot">CACHE</span> <span class="ot">STRING</span> <span class="st">&quot;The build type&quot;</span> <span class="ot">FORCE</span>)</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="cf">endif</span>()</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a><span class="kw">find_package</span>(Seastar <span class="ot">REQUIRED</span>)</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="kw">find_package</span>(<span class="im">Python3</span> <span class="ot">REQUIRED</span> <span class="ot">COMPONENTS</span> Interpreter)</span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a><span class="co"># The admin API&#39;s code, generated from its definition by Seastar&#39;s</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a><span class="co"># seastar-json2code.py, which Seastar installs in its bin directory.</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a><span class="kw">find_program</span>(SEASTAR_JSON2CODE seastar-json2code.py</span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>  <span class="ot">HINTS</span> <span class="st">&quot;</span><span class="dv">${Seastar_DIR}</span><span class="st">/../../../bin&quot;</span> <span class="ot">REQUIRED</span>)</span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a><span class="kw">add_custom_command</span>(</span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>  <span class="ot">OUTPUT</span> <span class="dv">${CMAKE_CURRENT_BINARY_DIR}</span>/admin.json.hh</span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>         <span class="dv">${CMAKE_CURRENT_BINARY_DIR}</span>/admin.json.cc</span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>  <span class="ot">COMMAND</span> <span class="dv">${Python3_EXECUTABLE}</span> <span class="dv">${SEASTAR_JSON2CODE}</span> --create-cc</span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>          -f <span class="dv">${CMAKE_CURRENT_SOURCE_DIR}</span>/api/admin.json</span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>          -o <span class="dv">${CMAKE_CURRENT_BINARY_DIR}</span>/admin.json.hh</span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>  <span class="ot">DEPENDS</span> <span class="dv">${CMAKE_CURRENT_SOURCE_DIR}</span>/api/admin.json)</span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a><span class="kw">add_executable</span>(<span class="bn">shoal</span> main.cc resp.cc commands.cc pubsub.cc log.cc admin.cc</span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>  <span class="dv">${CMAKE_CURRENT_BINARY_DIR}</span>/admin.json.cc)</span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a><span class="kw">target_include_directories</span>(<span class="bn">shoal</span> <span class="ot">PRIVATE</span> <span class="dv">${CMAKE_CURRENT_BINARY_DIR}</span>)</span>
+<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">shoal</span> <span class="ot">PRIVATE</span> <span class="bn">Seastar::seastar</span>)</span></code></pre></div>
+<p>The generated code is in a namespace named after the file,
+<code>httpd::admin_json</code>: the object <code>info</code> is a struct
+whose members are the properties, and the operation
+<code>get_info</code> is an object whose <code>set()</code> attaches a
+handler to a server’s routes, with the operation’s method and path:</p>
+<div class="code-file">
+<code>shoal/v13/admin.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> set_admin_routes<span class="op">(</span>httpd<span class="op">::</span>routes<span class="op">&amp;</span> r<span class="op">,</span> sharded<span class="op">&lt;</span>store<span class="op">&gt;&amp;</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Each lambda only calls a coroutine function, and passes it what it</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// needs, so that no coroutine refers to a lambda&#39;s captures.</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    aj<span class="op">::</span>get_info<span class="op">.</span>set<span class="op">(</span>r<span class="op">,</span> <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>http<span class="op">::</span>request<span class="op">&gt;)</span> <span class="op">{</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> get_info<span class="op">(</span>db<span class="op">);</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    aj<span class="op">::</span>get_shards<span class="op">.</span>set<span class="op">(</span>r<span class="op">,</span> <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>http<span class="op">::</span>request<span class="op">&gt;)</span> <span class="op">{</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> get_shards<span class="op">(</span>db<span class="op">);</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    aj<span class="op">::</span>get_keys<span class="op">.</span>set<span class="op">(</span>r<span class="op">,</span> <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>http<span class="op">::</span>request<span class="op">&gt;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> get_keys<span class="op">(</span>db<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>req<span class="op">));</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    aj<span class="op">::</span>delete_key<span class="op">.</span>set<span class="op">(</span>r<span class="op">,</span> <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>http<span class="op">::</span>request<span class="op">&gt;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> remove_key<span class="op">(</span>db<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>req<span class="op">));</span></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    aj<span class="op">::</span>rewrite<span class="op">.</span>set<span class="op">(</span>r<span class="op">,</span> <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>http<span class="op">::</span>request<span class="op">&gt;)</span> <span class="op">{</span></span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> rewrite<span class="op">(</span>db<span class="op">);</span></span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Note the lambdas: each only calls a coroutine function, passing it
+what it needs. A coroutine lambda would reach its captures through the
+lambda object, the Lambda Coroutine Fiasco of <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>. Here
+the routes keep the lambdas for as long as the server runs, so it would
+happen to work, but following the rule everywhere is easier than
+proving, in each place, that breaking it is safe. The handler builds the
+generated object, fills its members, and returns it, and Seastar writes
+it as JSON:</p>
+<div class="code-file">
+<code>shoal/v13/admin.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// GET /v1/info: the keys and the memory of all the shards together.</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>json<span class="op">::</span><span class="dt">json_return_type</span><span class="op">&gt;</span> get_info<span class="op">(</span>sharded<span class="op">&lt;</span>store<span class="op">&gt;&amp;</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">struct</span> totals <span class="op">{</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>        <span class="dt">long</span> keys <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> used_memory <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> maxmemory <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> evicted_keys <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> t <span class="op">=</span> <span class="cf">co_await</span> db<span class="op">.</span>map_reduce0<span class="op">([]</span> <span class="op">(</span>store<span class="op">&amp;</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> totals<span class="op">{</span><span class="dt">long</span><span class="op">(</span>s<span class="op">.</span>data<span class="op">.</span>size<span class="op">()),</span> <span class="dt">long</span><span class="op">(</span>s<span class="op">.</span>used_memory<span class="op">),</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>                      <span class="dt">long</span><span class="op">(</span>s<span class="op">.</span>maxmemory<span class="op">),</span> <span class="dt">long</span><span class="op">(</span>s<span class="op">.</span>evicted_keys<span class="op">)};</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">},</span> totals<span class="op">{},</span> <span class="op">[]</span> <span class="op">(</span>totals a<span class="op">,</span> totals b<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> totals<span class="op">{</span>a<span class="op">.</span>keys <span class="op">+</span> b<span class="op">.</span>keys<span class="op">,</span> a<span class="op">.</span>used_memory <span class="op">+</span> b<span class="op">.</span>used_memory<span class="op">,</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>                      a<span class="op">.</span>maxmemory <span class="op">+</span> b<span class="op">.</span>maxmemory<span class="op">,</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>                      a<span class="op">.</span>evicted_keys <span class="op">+</span> b<span class="op">.</span>evicted_keys<span class="op">};</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>    aj<span class="op">::</span>info info<span class="op">;</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>    info<span class="op">.</span>shards <span class="op">=</span> this_smp_shard_count<span class="op">();</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>    info<span class="op">.</span>keys <span class="op">=</span> t<span class="op">.</span>keys<span class="op">;</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>    info<span class="op">.</span>used_memory <span class="op">=</span> t<span class="op">.</span>used_memory<span class="op">;</span></span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    info<span class="op">.</span>maxmemory <span class="op">=</span> t<span class="op">.</span>maxmemory<span class="op">;</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>    info<span class="op">.</span>evicted_keys <span class="op">=</span> t<span class="op">.</span>evicted_keys<span class="op">;</span></span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> info<span class="op">;</span></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each shard reports four plain numbers, which
+<code>map_reduce0()</code> adds up on the shard that serves the request;
+only that shard builds the JSON object. Here it is, at work:</p>
+<pre><code>$ shoal -c2 --admin-port 8080 &amp;
+$ redis-cli MSET a 1 b 22 c 333
+OK
+$ curl localhost:8080/v1/info
+{&quot;shards&quot;: 2, &quot;keys&quot;: 3, &quot;used_memory&quot;: 300, &quot;maxmemory&quot;: 0, &quot;evicted_keys&quot;: 0}
+$ curl -X DELETE localhost:8080/v1/keys/a
+$ curl -X DELETE localhost:8080/v1/keys/a
+{&quot;message&quot;: &quot;no key &#39;a&#39;&quot;, &quot;code&quot;: 404}</code></pre>
+<h2 class="unnumbered" id="a-reply-too-large-to-build">A reply too large
+to build</h2>
+<p><code>GET /v1/keys</code> returns the keys that match a pattern,
+which may be millions. Building the whole reply as one string would need
+it all in memory at the same time, contiguous, the large allocation that
+<a href="ch-memory.html#ch-memory">chapter 20</a> warned against.
+<code>json::stream_range_as_array()</code>, from
+<code>&lt;seastar/json/json_elements.hh&gt;</code>, writes a range as a
+JSON array instead, an element at a time, to the connection’s output
+stream:</p>
+<div class="code-file">
+<code>shoal/v13/admin.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// GET /v1/keys?pattern=...: the matching keys, as a JSON array, which is</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="co">// written to the connection a key at a time, rather than built whole.</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>json<span class="op">::</span><span class="dt">json_return_type</span><span class="op">&gt;</span> get_keys<span class="op">(</span>sharded<span class="op">&lt;</span>store<span class="op">&gt;&amp;</span> db<span class="op">,</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>                                        <span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>http<span class="op">::</span>request<span class="op">&gt;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> pattern <span class="op">=</span> req<span class="op">-&gt;</span>get_query_param<span class="op">(</span><span class="st">&quot;pattern&quot;</span><span class="op">,</span> <span class="st">&quot;*&quot;</span><span class="op">);</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> keys <span class="op">=</span> <span class="cf">co_await</span> matching_keys<span class="op">(</span>db<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>pattern<span class="op">));</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> json<span class="op">::</span>stream_range_as_array<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>keys<span class="op">),</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>                                          <span class="op">[]</span> <span class="op">(</span><span class="at">const</span> sstring<span class="op">&amp;</span> key<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> key<span class="op">;</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>matching_keys()</code> finds the keys as <code>KEYS</code>
+does, in the keys scheduling group (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>),
+and the reply’s writer, which Seastar wrote with continuations (<a
+href="ch-continuations.html#ch-continuations">chapter 23</a>), checks
+for preemption between elements, so a long list stalls nothing. The keys
+themselves are still all in memory; exercise 3 asks how to avoid even
+that.</p>
+<h2 class="unnumbered" id="https">HTTPS</h2>
+<p>An admin API can delete data and rewrite logs, so it needs the same
+protection as the server’s own protocol: encryption, and often
+certificates that identify its clients. Seastar’s HTTP server serves
+HTTPS on a port that is given TLS credentials when it starts listening,
+the same credentials that <a
+href="ch-networking.html#ch-networking">chapter 16</a> built for Shoal’s
+Redis port. Shoal 13 listens for its admin API with
+<code>--admin-port</code> over HTTP, and with
+<code>--admin-tls-port</code> over HTTPS. The credentials hold the
+server’s certificate, from <code>--tls-cert-file</code>, and also decide
+whether clients must show certificates of their own:
+<code>--tls-ca-cert-file</code> and <code>--tls-auth-clients</code>
+apply to the admin API as they do to the Redis port, so by default, an
+HTTPS client of the admin API needs a client certificate too:</p>
+<div class="code-file">
+<code>shoal/v13/main.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Listens for the admin API on this shard: over HTTP on --admin-port, and</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// over HTTPS on --admin-tls-port, with this shard&#39;s own TLS credentials,</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">// since credentials, like everything with a shared_ptr, belong to one</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">// shard.</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> listen_admin<span class="op">(</span>httpd<span class="op">::</span>http_server<span class="op">&amp;</span> h<span class="op">,</span> <span class="at">const</span> server<span class="op">&amp;</span> srv<span class="op">,</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>                      <span class="at">const</span> options<span class="op">&amp;</span> opts<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> address <span class="op">:</span> opts<span class="op">.</span>bind_addresses<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>opts<span class="op">.</span>admin_port<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> h<span class="op">.</span>listen<span class="op">(</span>socket_address<span class="op">(</span>address<span class="op">,</span> opts<span class="op">.</span>admin_port<span class="op">));</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>opts<span class="op">.</span>admin_tls_port<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> h<span class="op">.</span>listen<span class="op">(</span>socket_address<span class="op">(</span>address<span class="op">,</span> opts<span class="op">.</span>admin_tls_port<span class="op">),</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>                              srv<span class="op">.</span>tls_credentials<span class="op">());</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each shard listens with the credentials that its Redis server built
+on that shard, which shard 0 rebuilds on every shard when the
+certificate files change, as <a
+href="ch-networking.html#ch-networking">chapter 16</a> described.
+<code>http_server_control</code> also has a <code>listen()</code> that
+takes credentials, but it hands the same
+<code>seastar::shared_ptr</code> to every shard, and a
+<code>shared_ptr</code> belongs to one shard (<a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>), so
+Shoal listens on each shard’s <code>http_server</code> itself, through
+<code>server().invoke_on_all()</code>. (This is Seastar issue <a
+href="https://github.com/scylladb/seastar/issues/3841"
+class="uri">https://github.com/scylladb/seastar/issues/3841</a>.)</p>
+<p>Shoal 13’s tests check every operation, over HTTP and over HTTPS,
+with Python’s own <code>urllib</code>. Valkey has no admin API, so
+against Valkey these tests are skipped.</p>
+<h2 class="unnumbered" id="a-data-path-over-http">A data path over
+HTTP</h2>
+<p>An admin API serves a few requests a second. ScyllaDB’s Alternator
+serves all of its clients’ requests over Seastar’s HTTP server, with
+request bodies of up to 16 MB, and its code shows what that takes beyond
+routes and handlers:</p>
+<ul>
+<li><strong>Two servers per shard.</strong> Alternator is a
+<code>sharded</code> service whose instance on each shard has two
+<code>http_server</code>s, one for HTTP and one for HTTPS, with the same
+routes. It builds each shard’s credentials on that shard, and listens on
+each shard’s server itself, as Shoal does.</li>
+<li><strong>Limits before reading.</strong> The server rejects a request
+whose request line and headers are too long, and Alternator rejects one
+whose <code>Content-Length</code> is larger than its limit before
+reading the body at all.</li>
+<li><strong>Admission control.</strong> Before it reads a body,
+Alternator checks how many requests the shard is already handling, and
+sheds the request, with an error, if there are too many, rather than
+piling up memory for requests that it would have to queue anyway. Then
+it takes units of a semaphore of memory (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>) for the
+request, twice the size of the body, since the parsed request may take
+as much again.</li>
+<li><strong>The body as a stream.</strong> With
+<code>set_content_streaming(true)</code>, the server doesn’t read the
+body into one string, but gives the handler a stream, which Alternator
+reads into pieces of its own, so that a large request never needs a
+large allocation.</li>
+<li><strong>Parsing in a thread.</strong> A small body is parsed
+immediately; a large one goes to a Seastar thread that the shard keeps
+for this, whose parser yields as it goes (<a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>), so
+that a large request doesn’t stall its shard.</li>
+</ul>
+<p>Redpanda’s HTTP proxy for Kafka, and its schema registry, are built
+on Seastar’s HTTP server too.</p>
+<h2 class="unnumbered" id="the-http-client">The HTTP client</h2>
+<p><code>http::client</code>, from
+<code>&lt;seastar/http/client.hh&gt;</code>, sends requests to one
+server, over a pool of connections that it keeps open between requests,
+up to 100 of them unless it’s told otherwise.
+<code>make_request()</code> sends a request, and calls a handler with
+the reply’s status and headers, and its body as a stream, when the reply
+arrives. A client is ended with <code>close()</code>, which closes the
+connections in its pool, but doesn’t wait for requests in flight: the
+program must wait for those before it calls <code>close()</code>. (<a
+href="ch-clean-shutdown.html#ch-clean-shutdown">Chapter 12</a>’s table
+of how each kind of object is ended lists the client too.)</p>
+<p>Requests fail, and the client can retry them. By default, it doesn’t.
+A client constructed with <code>retry_requests::yes</code> retries,
+once, a request that failed because the connection broke, such as when
+the server closed a pooled connection just as the client reused it, and
+only such failures. A <code>retry_strategy</code>, from
+<code>&lt;seastar/http/retry_strategy.hh&gt;</code>, passed to
+<code>make_request()</code>, decides otherwise: its
+<code>should_retry()</code> gets the error and the number of attempts so
+far, and returns a future, so it can wait before saying yes. This one
+retries a server that answers 503 Service Unavailable, waiting longer
+each time:</p>
+<div class="code-file">
+<code>examples/http/retry.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Retries a reply of 503 Service Unavailable, up to four times, waiting</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 10 ms before the first retry, and twice as long before each of the</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="co">// others. Any other error isn&#39;t retried.</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> retry_when_busy <span class="op">:</span> <span class="kw">public</span> http<span class="op">::</span>retry_strategy <span class="op">{</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;</span> should_retry<span class="op">(</span><span class="bu">std::</span>exception_ptr error<span class="op">,</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>                              <span class="dt">unsigned</span> attempted<span class="op">)</span> <span class="at">const</span> <span class="kw">override</span> <span class="op">{</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>        <span class="dt">bool</span> busy <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>rethrow_exception<span class="op">(</span>error<span class="op">);</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>httpd<span class="op">::</span>unexpected_status_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>            busy <span class="op">=</span> e<span class="op">.</span>status<span class="op">()</span> <span class="op">==</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>                   http<span class="op">::</span>reply<span class="op">::</span><span class="dt">status_type</span><span class="op">::</span>service_unavailable<span class="op">;</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>busy <span class="op">||</span> attempted <span class="op">&gt;=</span> <span class="dv">4</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;busy; retrying after </span><span class="sc">{}</span><span class="st"> ms&quot;</span><span class="op">,</span> <span class="dv">10</span> <span class="op">&lt;&lt;</span> attempted<span class="op">);</span></span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="bu">std::</span>chrono::milliseconds<span class="op">(</span><span class="dv">10</span> <span class="op">&lt;&lt;</span> attempted<span class="op">));</span></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The program’s server answers the first two requests with 503:</p>
+<div class="code-file">
+<code>examples/http/retry.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A route that is busy the first two times it&#39;s called.</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> set_routes<span class="op">(</span>httpd<span class="op">::</span>routes<span class="op">&amp;</span> r<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    r<span class="op">.</span>add<span class="op">(</span>httpd<span class="op">::</span><span class="dt">operation_type</span><span class="op">::</span>GET<span class="op">,</span> httpd<span class="op">::</span>url<span class="op">(</span><span class="st">&quot;/flaky&quot;</span><span class="op">),</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>          <span class="kw">new</span> httpd<span class="op">::</span>function_handler<span class="op">([</span>calls <span class="op">=</span> <span class="dv">0</span><span class="op">]</span> <span class="op">(</span>httpd<span class="op">::</span>const_req<span class="op">)</span> <span class="at">mutable</span> <span class="op">{</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(++</span>calls <span class="op">&lt;=</span> <span class="dv">2</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>            <span class="cf">throw</span> httpd<span class="op">::</span>base_exception<span class="op">(</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>                <span class="st">&quot;busy&quot;</span><span class="op">,</span> http<span class="op">::</span>reply<span class="op">::</span><span class="dt">status_type</span><span class="op">::</span>service_unavailable<span class="op">);</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> sstring<span class="op">(</span><span class="st">&quot;ready&quot;</span><span class="op">);</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">},</span> <span class="st">&quot;txt&quot;</span><span class="op">));</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>and its client gets the reply on the third attempt:</p>
+<div class="code-file">
+<code>examples/http/retry.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>http<span class="op">::</span>client client<span class="op">(</span>socket_address<span class="op">(</span>net<span class="op">::</span>inet_address<span class="op">(</span><span class="st">&quot;127.0.0.1&quot;</span><span class="op">),</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>                                   port<span class="op">));</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> req <span class="op">=</span> http<span class="op">::</span>request<span class="op">::</span>make<span class="op">(</span><span class="st">&quot;GET&quot;</span><span class="op">,</span> <span class="st">&quot;localhost&quot;</span><span class="op">,</span> <span class="st">&quot;/flaky&quot;</span><span class="op">);</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>retry_when_busy strategy<span class="op">;</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="co">// The handler gets the reply, once its status is 200 OK.</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> client<span class="op">.</span>make_request<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>req<span class="op">),</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">[]</span> <span class="op">(</span><span class="at">const</span> http<span class="op">::</span>reply<span class="op">&amp;</span> reply<span class="op">,</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>            input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;&amp;</span> body<span class="op">)</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Copied before the first co_await: the handler&#39;s parameters</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">// are references to the client&#39;s objects.</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> status <span class="op">=</span> <span class="dt">int</span><span class="op">(</span>reply<span class="op">.</span>_status<span class="op">);</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>body<span class="op">);</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> text <span class="op">=</span> <span class="cf">co_await</span> util<span class="op">::</span>read_entire_stream_contiguous<span class="op">(</span>in<span class="op">);</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> status<span class="op">,</span> text<span class="op">);</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a><span class="op">},</span> strategy<span class="op">,</span> http<span class="op">::</span>reply<span class="op">::</span><span class="dt">status_type</span><span class="op">::</span>ok<span class="op">);</span></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> client<span class="op">.</span>close<span class="op">();</span></span></code></pre></div>
+<pre><code>busy; retrying after 10 ms
+busy; retrying after 20 ms
+200: ready</code></pre>
+<p>The expected status, <code>ok</code>, is what makes a 503 an error:
+the client calls the handler only for a reply of the expected status,
+and fails the request, with <code>unexpected_status_error</code>, for
+any other, which the strategy then sees.</p>
+<h2 class="unnumbered" id="http2-http3-and-websocket">HTTP/2, HTTP/3 and
+WebSocket</h2>
+<p>Seastar’s HTTP server and client speak HTTP/1.1 only. HTTP/2 isn’t
+supported: Seastar’s request for it, <a
+href="https://github.com/scylladb/seastar/issues/734"
+class="uri">https://github.com/scylladb/seastar/issues/734</a>, has been
+open since 2020. Seastar’s TLS can negotiate the protocol of a
+connection, with ALPN, which a server needs in order to offer HTTP/2
+over HTTPS, but nothing in Seastar uses it for HTTP/2. HTTP/3 isn’t
+supported either, nor QUIC, the protocol over UDP on which it runs,
+though a pull request that adds an experimental QUIC transport, <a
+href="https://github.com/scylladb/seastar/pull/3440"
+class="uri">https://github.com/scylladb/seastar/pull/3440</a>, is under
+review. A server that must speak these to its clients today needs
+something in front of it that speaks them, and passes the requests on
+over HTTP/1.1.</p>
+<p>WebSocket starts as HTTP: a client sends an HTTP/1.1 request that
+asks to <em>upgrade</em> the connection, and after the server’s reply,
+101 Switching Protocols, the two ends exchange messages over the same
+TCP connection, in both directions, whenever they like, which plain
+HTTP, where only the client asks, doesn’t allow. Seastar’s support for
+it is experimental (<a
+href="ch-upgrading-seastar.html#ch-upgrading-seastar">chapter 33</a>),
+in the namespace <code>seastar::experimental::websocket</code>. Its
+server, from <code>&lt;seastar/websocket/server.hh&gt;</code>, is a
+server of its own, not part of <code>http_server</code>: it listens on
+its own port, reads the upgrade request itself, and passes the
+connection to the handler registered for the subprotocol that the client
+names, in its <code>Sec-WebSocket-Protocol</code> header, or to the one
+registered with an empty name, if the client names none. The handler
+reads the messages’ contents from an input stream, and writes its own to
+an output stream. The server has no TLS, so it can’t serve secure
+WebSocket (<code>wss://</code>). Seastar’s <code>demos</code> directory
+has a small WebSocket server and client, and its
+<code>doc/websocket.md</code> describes the server.</p>
+<h2 class="unnumbered" id="exercises-25">Exercises</h2>
+<ol type="1">
+<li><p>Add <code>PUT /v1/keys/{key}</code> to Shoal’s admin API, which
+sets the key to the request’s body. What should it do with a body of a
+gigabyte?</p></li>
+<li><p>Add <code>GET /v1/config</code>, which returns Shoal’s options,
+and make it reject a query parameter that it doesn’t know with 400 Bad
+Request.</p></li>
+<li><p><code>GET /v1/keys</code> still holds all the matching keys in
+memory before it writes the first. Make it write each shard’s keys as
+soon as that shard has found them, so that it holds one shard’s keys at
+a time.</p></li>
+<li><p>Write a program, like <code>retry.cc</code>, whose server has a
+thousand keys, and <code>DELETE /keys/{key}</code>, and whose client
+deletes them all, a hundred requests at a time. How many connections
+does the client open? And with a pool of ten connections?</p></li>
+<li><p>Start Shoal with <code>--tls-auth-clients yes</code>, and use
+<code>curl</code> to call the admin API over HTTPS without a client
+certificate, with one that the file of <code>--tls-ca-cert-file</code>
+didn’t sign, and with one that it did. What happens in each case? What
+would it take to require a client certificate on the Redis port but not
+on the admin API?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-how-coroutines-work.html">Chapter 25: How coroutines work</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-rpc.html">Chapter 27: Seastar RPC</a></span>
+</nav>
+</body>
+</html>

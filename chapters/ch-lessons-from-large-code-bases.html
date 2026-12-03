@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 35: Lessons from large Seastar code bases – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-who-uses-seastar.html" />
+  <link rel="next" href="app-building-seastar.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-who-uses-seastar.html" accesskey="p">Chapter 34: Who uses Seastar, and why</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="app-building-seastar.html" accesskey="n">Appendix A: Building Seastar</a></span>
+</nav>
+<main>
+<h1 data-number="35" id="ch-lessons-from-large-code-bases"><span
+class="header-section-number">35</span> Lessons from large Seastar code
+bases</h1>
+<p>ScyllaDB and Redpanda, the two largest programs built on Seastar (<a
+href="ch-who-uses-seastar.html#ch-who-uses-seastar">chapter 34</a>),
+each keep a library of utilities on top of it: ScyllaDB in its
+<code>utils/</code> directory, Redpanda in <code>ssx/</code>,
+<code>utils/</code> and <code>container/</code>. Much of what is in them
+has nothing to do with a database or with Kafka, and some of it was
+written by both projects, separately. That is the strongest evidence of
+what a large Seastar program needs beyond Seastar itself, and what yours
+will probably need too.</p>
+<p>This chapter goes through those utilities. Earlier chapters already
+explained most of them, where their topic came up, and the first section
+lists them, with where. The next sections explain the rest, each as a
+design: the problem, the shape of a solution, and its pitfalls, with
+code of our own, not copied from either project. Then come two bugs from
+these code bases, each with a lesson, and what Seastar doesn’t have
+yet.</p>
+<h2 class="unnumbered" id="what-both-of-them-wrote">What both of them
+wrote</h2>
+<p>These are the utilities that both projects wrote, with the names that
+each gave them:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>What, and where it is explained</th>
+<th>ScyllaDB</th>
+<th>Redpanda</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stopping on <code>SIGINT</code> and <code>SIGTERM</code> (<a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>)</td>
+<td><code>stop_signal</code></td>
+<td><code>stop_signal</code></td>
+</tr>
+<tr>
+<td>Clearing a huge container without a stall (<a
+href="ch-stalls.html#ch-stalls">chapter 22</a>)</td>
+<td><code>utils::clear_gently()</code></td>
+<td><code>ssx::async_clear()</code></td>
+</tr>
+<tr>
+<td>Containers that make no large allocation (<a
+href="ch-memory.html#ch-memory">chapter 20</a>)</td>
+<td><code>utils::chunked_vector</code></td>
+<td><code>chunked_vector</code>, <code>chunked_hash_map</code></td>
+</tr>
+<tr>
+<td>Admission control (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>)</td>
+<td><code>reader_concurrency_semaphore</code></td>
+<td><code>adjustable_semaphore</code></td>
+</tr>
+<tr>
+<td>Errors without exceptions (<a
+href="ch-errors.html#ch-errors">chapter 11</a>)</td>
+<td><code>utils::result_with_exception</code></td>
+<td><code>result&lt;&gt;</code></td>
+</tr>
+<tr>
+<td>Error injection (<a
+href="ch-testing.html#ch-testing">chapter 29</a>)</td>
+<td><code>utils::error_injection</code></td>
+<td><code>finjector</code></td>
+</tr>
+<tr>
+<td>A thread for blocking calls (<a
+href="ch-outside-world.html#ch-outside-world">chapter 21</a>)</td>
+<td><code>utils::alien_worker</code></td>
+<td><code>ssx::thread_worker</code></td>
+</tr>
+<tr>
+<td>Retry with backoff (below)</td>
+<td><code>exponential_backoff_retry</code></td>
+<td><code>retry_chain_node</code></td>
+</tr>
+<tr>
+<td>Configuration that changes while running (below)</td>
+<td><code>utils::updateable_value</code></td>
+<td><code>config::binding</code></td>
+</tr>
+</tbody>
+</table>
+<p>Each project also wrote some that the other didn’t. Redpanda has a
+mutex, <code>ssx::mutex</code>, where ScyllaDB uses a semaphore of one
+unit (<a href="ch-coordination.html#ch-coordination">chapter 10</a>); a
+service that runs on one shard only, <code>ssx::single_sharded</code>
+(<a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>);
+and a watchdog for hung operations, <code>ssx::watchdog</code> (<a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>).
+ScyllaDB has a phased barrier, <code>utils::phased_barrier</code> (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>).</p>
+<p>All of these are small: a class of a few dozen lines, or a few
+hundred. None needs anything that Seastar doesn’t offer; each only needs
+the right Seastar primitives put together the right way, and each is
+easy to get subtly wrong, which is why a project writes it once, in its
+library, and not again in each place that needs it.</p>
+<h2 class="unnumbered" id="retry-with-backoff">Retry with backoff</h2>
+<p>A request to another server can fail for temporary reasons: the
+server is restarting, or overloaded, or a connection broke. The obvious
+answer is to try again, and the obvious way, a loop that retries
+immediately, makes things worse: a server that failed because it was
+overloaded gets the same load again, immediately, and the loop spins on
+a shard’s CPU for as long as the failure lasts. The usual answer is
+<em>exponential backoff</em>: wait between tries, and double the wait
+after each failure, up to a maximum, so that a short failure is retried
+quickly, and a long one costs little.</p>
+<p>Many clients often fail together, when the same server goes down, and
+if they all wait the same delays, they all retry together, in waves of
+load at the moment when the server comes back. So each client waits a
+random part of the delay, which is called <em>jitter</em>, spreading the
+retries out. Here is a retry with backoff and jitter:</p>
+<div class="code-file">
+<code>examples/lessons-from-large-code-bases/idioms.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Calls f() until it succeeds, at most `attempts` times. Between tries it</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="co">// waits, a delay that starts at `first` and doubles each time, up to</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="co">// `max`, and of which a random part, so that clients that failed together</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="co">// don&#39;t retry together. An abort of `as` ends the wait immediately, with</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="co">// sleep_aborted; the last failure is rethrown.</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Func<span class="op">&gt;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> retry_with_backoff<span class="op">(</span>Func f<span class="op">,</span> <span class="dt">int</span> attempts<span class="op">,</span> <span class="bu">std::</span>chrono::milliseconds first<span class="op">,</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>                            <span class="bu">std::</span>chrono::milliseconds max<span class="op">,</span> abort_source<span class="op">&amp;</span> as<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">static</span> <span class="at">thread_local</span> <span class="bu">std::</span>default_random_engine random<span class="op">{</span><span class="bu">std::</span>random_device<span class="op">{}()};</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> delay <span class="op">=</span> first<span class="op">;</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> attempt <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> <span class="op">;</span> attempt<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>exception_ptr failure<span class="op">;</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> f<span class="op">();</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span><span class="op">;</span></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>            failure <span class="op">=</span> <span class="bu">std::</span>current_exception<span class="op">();</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>attempt <span class="op">==</span> attempts<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>rethrow_exception<span class="op">(</span>failure<span class="op">);</span></span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Somewhere between half the delay and all of it.</span></span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>uniform_int_distribution<span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;</span> jitter<span class="op">(</span>delay<span class="op">.</span>count<span class="op">()</span> <span class="op">/</span> <span class="dv">2</span><span class="op">,</span> delay<span class="op">.</span>count<span class="op">());</span></span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep_abortable<span class="op">(</span><span class="bu">std::</span>chrono::milliseconds<span class="op">(</span>jitter<span class="op">(</span>random<span class="op">)),</span> as<span class="op">);</span></span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a>        delay <span class="op">=</span> <span class="bu">std::</span>min<span class="op">(</span>delay <span class="op">*</span> <span class="dv">2</span><span class="op">,</span> max<span class="op">);</span></span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb1-27"><a href="#cb1-27" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It waits with <code>sleep_abortable()</code>, so that an abort
+source, such as the one that a server requests an abort from when it
+stops (<a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>), ends
+the wait immediately, and the server doesn’t wait for a retry’s
+second-long sleep to stop. The random engine is per thread, as a shard’s
+state should be, and is seeded from <code>std::random_device</code>: a
+<code>std::default_random_engine</code> constructed without a seed
+starts from the same seed in every process, so every client would draw
+the same “random” delays, and retry together after all. (Our first
+version of this example made this mistake: every run waited exactly the
+same delays.)</p>
+<p>A function that fails three times, and then succeeds, prints:</p>
+<pre><code>retry: attempt 1 failed
+retry: attempt 2 failed
+retry: attempt 3 failed
+retry: attempt 4 succeeded</code></pre>
+<p>Three pitfalls come with retrying:</p>
+<ul>
+<li><strong>Retry only what may succeed.</strong> A request that failed
+because it was wrong, such as a syntax error, fails again, and a retry
+only delays the error. A real retry looks at the error, and gives up
+immediately on those that won’t pass.</li>
+<li><strong>Retry only what is safe to repeat.</strong> A request whose
+reply was lost may have been done, and repeating it does it again: a
+write that appends, or a counter’s increment, is done twice. Only an
+<em>idempotent</em> request, one that does the same when done twice, can
+be retried blindly.</li>
+<li><strong>Bound the time, not only the attempts.</strong> A caller
+usually has a deadline, its own client’s timeout, and retries that go on
+after it are wasted. Exercise 1 bounds the retries by a deadline.</li>
+</ul>
+<p>ScyllaDB’s <code>exponential_backoff_retry</code>, from 2015, doubles
+its delay up to a maximum, without jitter. Redpanda’s
+<code>retry_chain_node</code> adds jitter, and a deadline that is shared
+by a tree of fibers: a fiber that starts others gives them nodes of its
+own, whose deadlines can’t be later than its own, so that the retries of
+all the work done for one request end by the request’s deadline. Seastar
+itself has a retry only in its HTTP client, whose
+<code>http::retry_strategy</code> decides whether a failed request is
+retried (<a href="ch-http.html#ch-http">chapter 26</a>).</p>
+<h2 class="unnumbered"
+id="configuration-that-changes-while-running">Configuration that changes
+while running</h2>
+<p>A server’s operators want to change its settings without restarting
+it: a limit of memory, a timeout, the shares of a scheduling group. With
+Seastar, that brings two problems. The setting is read on every shard,
+and shards share nothing (<a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>), so each
+needs its own copy, and a change must reach every shard. And code that
+copied the setting when it started, into a member or a local variable,
+never sees the change.</p>
+<p>Both projects solved this the same way. Each shard has its own copy
+of the configuration, which one shard updates on every shard, with
+<code>invoke_on_all()</code>, when the configuration changes. Code that
+needs a setting doesn’t copy its value: it holds a small object,
+ScyllaDB’s <code>updateable_value&lt;T&gt;</code> or Redpanda’s
+<code>config::binding&lt;T&gt;</code>, which the configuration of its
+shard knows about, and updates in place when the setting changes.</p>
+<p>Some settings, though, were used to build an object, and changing the
+setting doesn’t change the object. A limit on how many requests run
+concurrently, for example, was used to create a semaphore with that many
+units, and the shares of a scheduling group were given to the group when
+it was created. For such a setting, the code registers a callback, which
+is called when the setting changes, and applies the new value to the
+object. For a scheduling group, that’s one call,
+<code>set_shares()</code> (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>). A
+semaphore is harder, since Seastar’s has no method to change its size:
+the callback must add the difference with <code>signal()</code>, or take
+it away with <code>consume()</code>, which can go below zero, so that
+the semaphore admits nothing until enough units come back. Redpanda’s
+<code>adjustable_semaphore</code> wraps a semaphore with a
+<code>set_capacity()</code> that does this.</p>
+<p>A callback that does real work, such as giving a scheduling group new
+shares on every shard, has one more problem: settings often change in
+bursts, and each change calls the callback, while an earlier call may
+still be running. ScyllaDB runs such work through a
+<code>serialized_action</code>, which runs one at a time, and lets the
+triggers of a burst <em>coalesce</em> into one or two runs. A trigger is
+promised only that a run will start after it: a run that was already
+running when the trigger came may have read the setting before it
+changed. So ten triggers that come together cause two runs, the first,
+and one more for the nine that came while the first ran.</p>
+<p>Both projects use these live settings widely. The pitfall is a
+setting that can’t change, because the code that uses it read it once:
+the operator changes it, the server says it accepted the change, and
+nothing happens. A test that changes each live setting and checks its
+effect catches it.</p>
+<h2 class="unnumbered" id="two-bugs-and-their-lessons">Two bugs and
+their lessons</h2>
+<h3 class="unnumbered" id="locking-every-shard">Locking every shard</h3>
+<p>In 2026, ScyllaDB’s tests began to hang, now and then, while a node
+joined a cluster.<a href="#fn1" class="footnote-ref" id="fnref1"
+role="doc-noteref"><sup>1</sup></a> The cause was a lock: ScyllaDB keeps
+a lock on each shard that protects the shard’s list of tables, and a
+change of tables takes the lock on every shard, with
+<code>invoke_on_all()</code>. That takes the locks in parallel. As <a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>
+explained, <code>invoke_on_all()</code> sends a message to every shard
+simultaneously, and doesn’t wait for one before it sends the next.</p>
+<p>That was fine while one fiber at a time took the locks. Then a change
+added a second fiber that did, at the same time as the first, when a
+node started. Two fibers took the locks in parallel, and nothing made
+each shard grant its lock to the same fiber: on one shard, the first
+fiber’s message came first, and on another, the second fiber’s. Each
+fiber then held some of the locks, and waited forever for the others,
+which the other fiber held. This is a classic deadlock, of two locks
+taken in different orders. It was most likely in the <code>debug</code>
+build, whose tasks run in a shuffled order (<a
+href="ch-testing.html#ch-testing">chapter 29</a>), but, as its
+developers explained, possible in a <code>release</code> build too, only
+much less likely.</p>
+<p>The fix took shard 0’s lock first, and only then the others, in
+parallel: whichever fiber gets shard 0’s lock has no competitor for the
+rest. Its developers reproduced the deadlock with delays, added in a
+test build, that made each fiber slow to take a different shard’s lock;
+exercise 2 does the same.</p>
+<p>The lesson is the old one for locks, which Seastar doesn’t change:
+locks taken together need an order. What Seastar adds is that “taking
+the locks of all shards” looks like one operation, with
+<code>invoke_on_all()</code>, and is many, done in parallel and in no
+particular order.</p>
+<h3 class="unnumbered" id="a-container-that-grew-too-large">A container
+that grew too large</h3>
+<p>In 2017,<a href="#fn2" class="footnote-ref" id="fnref2"
+role="doc-noteref"><sup>2</sup></a> ScyllaDB kept lists that grow with
+the size of its files in <code>std::deque</code>. In GCC’s standard
+library, a deque keeps its elements in chunks of 512 bytes, so that the
+elements never need much memory in one piece. But the deque also keeps
+an array of pointers to its chunks, one for each 512 bytes of elements,
+and that array grows with the deque. With large enough files, it grew
+past 256 KB, which ScyllaDB’s developers considered too large an
+allocation to be safe. As <a
+href="ch-memory.html#ch-memory">chapter 20</a> explained, Seastar’s
+allocator serves a large allocation from a block of contiguous memory,
+which a shard’s fragmented memory may not have, however much is
+free.</p>
+<p>The fix was a container of their own,
+<code>utils::chunked_vector</code>, which keeps elements in chunks of
+128 KB, and makes its array of pointers to them small. It is now one of
+ScyllaDB’s most used containers. Redpanda wrote a
+<code>chunked_vector</code> of its own, and a
+<code>chunked_hash_map</code>. The lesson is that a container whose size
+depends on the data, rather than on the program, will one day be large:
+in a server that runs for months, any <code>std::vector</code>, string
+or hash table that grows with the data should be a chunked one, from the
+start.</p>
+<h2 class="unnumbered" id="what-seastar-doesnt-have-yet">What Seastar
+doesn’t have yet</h2>
+<p>What both projects wrote for themselves is what Seastar doesn’t have
+yet. Some of it may move into Seastar one day; meanwhile, a new project
+must write it too, or borrow it. Here is what is missing, as of November
+2026:</p>
+<ul>
+<li><strong>Chunked containers.</strong> Seastar has
+<code>chunked_fifo</code>, a queue (<a
+href="ch-memory.html#ch-memory">chapter 20</a>), and nothing else. Issue
+2133, “chunked_map in seastar”, opened by a Redpanda engineer, asks for
+a hash map that makes no large allocations; it’s still open.</li>
+<li><strong>An evictable, compactable allocator.</strong> ScyllaDB’s
+cache lives in its log-structured allocator, which can move objects to
+defragment memory, and evict them when memory runs short (<a
+href="ch-memory.html#ch-memory">chapter 20</a> described the idea). It’s
+part of ScyllaDB, under ScyllaDB’s own license, so other projects can’t
+freely use it.</li>
+<li><strong>A JSON parser.</strong> Seastar can write JSON, for its HTTP
+API (<a href="ch-http.html#ch-http">chapter 26</a>), but not parse it.
+Both projects use RapidJSON, which ScyllaDB wraps in its own
+<code>rjson</code>.</li>
+<li><strong>Small utilities.</strong> A retry with backoff, except for
+the HTTP client’s; live configuration; a phased barrier (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>).</li>
+<li><strong>A worker thread for blocking calls.</strong> Seastar has the
+functions that a thread of its own uses to send work to the shards, but
+not the worker itself, with its queue and its stopping (<a
+href="ch-outside-world.html#ch-outside-world">chapter 21</a>); ScyllaDB
+and Redpanda each wrote one.</li>
+<li><strong>Error injection.</strong> Seastar can make memory
+allocations fail, but has nothing for making other operations fail or
+wait on purpose in a test (<a
+href="ch-testing.html#ch-testing">chapter 29</a>); both projects wrote
+their own.</li>
+<li><strong>Detecting deadlocks.</strong> A deadlock of semaphores or
+locks, such as the one above, leaves fibers waiting forever, with no
+message. Seastar’s issue 1777, “dead lock detection”, asks for it; it’s
+still open. Meanwhile, timeouts on waits, and the watchdogs of <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>, at least
+report one.</li>
+<li><strong>A throwing assertion.</strong> An assertion macro that
+reports a failure with <code>on_internal_error()</code>, and so fails
+only the operation that found the bug, rather than the whole server, as
+<a href="ch-errors.html#ch-errors">chapter 11</a>’s <code>CHECK()</code>
+does. It takes a few lines. ScyllaDB added its own,
+<code>throwing_assert()</code>, only in 2026, and converts its
+assertions to it one at a time: so far about 100, while about 1,350
+plain assertions remain. It also calls <code>on_internal_error()</code>
+directly about 850 times.</li>
+</ul>
+<h2 class="unnumbered" id="exercises-34">Exercises</h2>
+<ol type="1">
+<li><p>Change <code>retry_with_backoff()</code> to give up at a
+deadline, rather than after a number of attempts. It should give up as
+soon as it knows that its next wait would end after the deadline, rather
+than sleep only to fail. Test it with a function that always fails, and
+a deadline 200 milliseconds away. What part of the time does the
+deadline still not bound?</p></li>
+<li><p>Write a lock of every shard: a <code>sharded&lt;&gt;</code>
+service whose instance on each shard holds a semaphore of one unit, and
+a function that takes all of them in parallel, with
+<code>sharded::map()</code>. Run two fibers that take the locks
+concurrently. Make them deadlock every time, by delaying each fiber’s
+wait for a different shard’s lock by 20 milliseconds, and give each wait
+a timeout, so that the deadlock ends and you can see it. Then take shard
+0’s lock first, as ScyllaDB’s fix did, and check that the same delays
+don’t deadlock it, with 2 shards and with 4.</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>ScyllaDB commit <code>ebaf536449</code>,
+“replica/database: fix cross-shard deadlock in lock_tables_metadata()”,
+April 2026, pull request <a
+href="https://github.com/scylladb/scylladb/pull/29678"
+class="uri">https://github.com/scylladb/scylladb/pull/29678</a>.<a
+href="#fnref1" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+<li id="fn2"><p>ScyllaDB commit <code>3ba2c0652d</code>, “utils: add a
+new container type chunked_vector”, August 2017.<a href="#fnref2"
+class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-who-uses-seastar.html">Chapter 34: Who uses Seastar, and why</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="app-building-seastar.html">Appendix A: Building Seastar</a></span>
+</nav>
+</body>
+</html>

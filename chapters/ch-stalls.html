@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 22: Stalls: finding and preventing them – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-outside-world.html" />
+  <link rel="next" href="part-more-seastar.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-outside-world.html" accesskey="p">Chapter 21: Blocking code and the outside world</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="part-more-seastar.html" accesskey="n">Part VI: More Seastar</a></span>
+</nav>
+<main>
+<h1 data-number="22" id="ch-stalls"><span
+class="header-section-number">22</span> Stalls: finding and preventing
+them</h1>
+<p>A <em>stall</em> is a task that runs too long without yielding, and
+holds up everything else on its shard. <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">Chapter 5</a>
+met the first ones: Shoal’s <code>KEYS</code>, which looked at every key
+without yielding, and a rehash inside <code>std::unordered_map</code>,
+in code that Shoal didn’t write. It also met the stall detector, which
+reports a task that runs longer than 25 milliseconds, with a backtrace,
+and showed that it can’t see a thread that blocks in a system call. This
+chapter is about the stalls that remain after the obvious ones are
+fixed: where they come from, how to find them before users do, and how
+to prevent them, in code that we write and in code that we don’t.</p>
+<p>A stall costs more than its own length. While it lasts, no other task
+on its shard runs: the shard reads no requests, answers none, fires no
+timers, and sends no replies to other shards, whose requests wait for it
+too. The I/O scheduler of <a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a> dispatches
+its requests from the reactor’s loop, so the disk waits as well, and a
+stall of 50 milliseconds in one request is 50 milliseconds added to
+every request that arrives at the shard during it.</p>
+<h2 class="unnumbered" id="where-stalls-come-from">Where stalls come
+from</h2>
+<p>Most stalls aren’t in loops that anyone would suspect, but in
+ordinary operations on large data. This program times some of them, each
+run on a shard, which can do nothing else meanwhile:</p>
+<div class="code-file">
+<code>examples/stalls/sources.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Runs f, and prints how long the shard was busy with it.</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Func<span class="op">&gt;</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> timed<span class="op">(</span><span class="bu">std::</span>string_view what<span class="op">,</span> Func f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    f<span class="op">();</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> <span class="bu">std::</span>milli<span class="op">&gt;</span> ms <span class="op">=</span> clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{:&lt;46}</span><span class="st"> </span><span class="sc">{:7.1f}</span><span class="st"> ms&quot;</span><span class="op">,</span> what<span class="op">,</span> ms<span class="op">.</span>count<span class="op">());</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>examples/stalls/sources.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A million strings, each in an allocation of its own.</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> strings <span class="op">=</span> <span class="bu">std::</span>make_unique<span class="op">&lt;</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>string<span class="op">&gt;&gt;();</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">1&#39;000&#39;000</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    strings<span class="op">-&gt;</span>push_back<span class="op">(</span><span class="bu">std::</span>string<span class="op">(</span><span class="dv">40</span><span class="op">,</span> <span class="ch">&#39;x&#39;</span><span class="op">));</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>timed<span class="op">(</span><span class="st">&quot;destroying a vector of a million strings&quot;</span><span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    strings<span class="op">.</span>reset<span class="op">();</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> map <span class="op">=</span> <span class="bu">std::</span>make_unique<span class="op">&lt;</span><span class="bu">std::</span>unordered_map<span class="op">&lt;</span><span class="dt">int</span><span class="op">,</span> <span class="dt">int</span><span class="op">&gt;&gt;();</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">1&#39;000&#39;000</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">(*</span>map<span class="op">)[</span>i<span class="op">]</span> <span class="op">=</span> i<span class="op">;</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>timed<span class="op">(</span><span class="st">&quot;destroying an unordered_map of a million keys&quot;</span><span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>    map<span class="op">.</span>reset<span class="op">();</span></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> numbers<span class="op">(</span><span class="dv">10&#39;000&#39;000</span><span class="op">);</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> n <span class="op">:</span> numbers<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> random<span class="op">();</span></span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a>timed<span class="op">(</span><span class="st">&quot;sorting ten million numbers&quot;</span><span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb2-24"><a href="#cb2-24" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>ranges::sort<span class="op">(</span>numbers<span class="op">);</span></span>
+<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb2-26"><a href="#cb2-26" aria-hidden="true" tabindex="-1"></a>timed<span class="op">(</span><span class="st">&quot;copying them (40 MB)&quot;</span><span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb2-27"><a href="#cb2-27" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> copy <span class="op">=</span> numbers<span class="op">;</span></span>
+<span id="cb2-28"><a href="#cb2-28" aria-hidden="true" tabindex="-1"></a>    escape<span class="op">(</span>copy<span class="op">.</span>data<span class="op">());</span></span>
+<span id="cb2-29"><a href="#cb2-29" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb2-30"><a href="#cb2-30" aria-hidden="true" tabindex="-1"></a>timed<span class="op">(</span><span class="st">&quot;formatting them into a log message&quot;</span><span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb2-31"><a href="#cb2-31" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> message <span class="op">=</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;numbers: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> numbers<span class="op">);</span></span>
+<span id="cb2-32"><a href="#cb2-32" aria-hidden="true" tabindex="-1"></a>    escape<span class="op">(</span>message<span class="op">.</span>data<span class="op">());</span></span>
+<span id="cb2-33"><a href="#cb2-33" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb2-34"><a href="#cb2-34" aria-hidden="true" tabindex="-1"></a>timed<span class="op">(</span><span class="st">&quot;writing to 512 MB of fresh memory&quot;</span><span class="op">,</span> <span class="op">[]</span> <span class="op">{</span></span>
+<span id="cb2-35"><a href="#cb2-35" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> memory <span class="op">=</span> <span class="bu">std::</span>make_unique_for_overwrite<span class="op">&lt;</span><span class="dt">char</span><span class="op">[]&gt;(</span><span class="dv">512</span> <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">);</span></span>
+<span id="cb2-36"><a href="#cb2-36" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>memset<span class="op">(</span>memory<span class="op">.</span>get<span class="op">(),</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">512</span> <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">);</span></span>
+<span id="cb2-37"><a href="#cb2-37" aria-hidden="true" tabindex="-1"></a>    escape<span class="op">(</span>memory<span class="op">.</span>get<span class="op">());</span></span>
+<span id="cb2-38"><a href="#cb2-38" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb2-39"><a href="#cb2-39" aria-hidden="true" tabindex="-1"></a>timed<span class="op">(</span><span class="st">&quot;writing to the same 512 MB again&quot;</span><span class="op">,</span> <span class="op">[]</span> <span class="op">{</span></span>
+<span id="cb2-40"><a href="#cb2-40" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> memory <span class="op">=</span> <span class="bu">std::</span>make_unique_for_overwrite<span class="op">&lt;</span><span class="dt">char</span><span class="op">[]&gt;(</span><span class="dv">512</span> <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">);</span></span>
+<span id="cb2-41"><a href="#cb2-41" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>memset<span class="op">(</span>memory<span class="op">.</span>get<span class="op">(),</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">512</span> <span class="op">&lt;&lt;</span> <span class="dv">20</span><span class="op">);</span></span>
+<span id="cb2-42"><a href="#cb2-42" aria-hidden="true" tabindex="-1"></a>    escape<span class="op">(</span>memory<span class="op">.</span>get<span class="op">());</span></span>
+<span id="cb2-43"><a href="#cb2-43" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p>On one shard, the best of three runs:</p>
+<pre><code>destroying a vector of a million strings           5.5 ms
+destroying an unordered_map of a million keys      3.9 ms
+sorting ten million numbers                      630.7 ms
+copying them (40 MB)                               3.8 ms
+formatting them into a log message               219.0 ms
+writing to 512 MB of fresh memory                237.0 ms
+writing to the same 512 MB again                   5.1 ms</code></pre>
+<p>Each of these is a single function call, which a program makes
+without a second thought. Sorting ten million numbers stalls the shard
+for more than half a second. Formatting them into one log message, which
+a debugging line can do by accident, stalls it for a fifth of a
+second.</p>
+<p>The last two lines show a stall that is easy to miss. The first write
+to memory that the shard never used costs more than forty times as much
+as a write to memory that it did: the kernel gives a process its memory
+only when the process first touches it, a page at a time, and zeroes
+each page first. The copy shows it too: 3.8 milliseconds in the best
+run, but 31 and 49 in the other two, in which the copy got memory that
+the shard hadn’t used before. A shard that is still filling its memory,
+after it starts, or after it grew something large, pays this on every
+new page, as <a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a> will
+show for the stacks of Seastar threads. So even a loop that only writes
+to memory, which looks too fast to need a preemption point, may stall
+the shard the first time it runs over new memory, and should yield every
+so often too. Seastar can also take this cost off the shards: with
+<code>--lock-memory</code>, its own threads, at the lowest priority the
+kernel has, touch all of the shards’ memory in the background as the
+program starts, so that once they’re done, no shard pays it.</p>
+<p>The two destructions were quick, and the reason is instructive: their
+million strings and nodes were allocated one after another, and freed in
+the same order, so the freeing walked through memory in order, and the
+processor’s caches kept up. A container whose elements were allocated at
+different times, mixed with other data, or that frees them in a
+different order, such as a hash table with random keys, pays a cache
+miss for each, a cost that <a
+href="ch-memory.html#ch-memory">chapter 20</a> measured for lookups:
+with a million random keys, the same table took three times as long to
+destroy, and the table below, with a string of 100 characters for each
+of two million random keys, took 137 milliseconds. Exercise 2 measures
+it.</p>
+<h2 class="unnumbered" id="preventing-them">Preventing them</h2>
+<p>The fix, for code that we write, is to make long work yield, which <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+did for <code>KEYS</code>: <code>coroutine::maybe_yield()</code> in a
+loop, which yields only when the task quota is used up, so that it costs
+almost nothing when there’s no need to yield. The same goes for
+destroying something large, which a destructor can’t do gradually, since
+it can’t wait. Instead, the container is emptied first, a few elements
+at a time, by a coroutine that yields as it goes:</p>
+<div class="code-file">
+<code>examples/stalls/gentle.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Empties a container, a few elements at a time, letting other tasks run</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="co">// in between. Its erase() and begin() must be cheap, as they are for the</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="co">// standard containers that are linked lists of nodes.</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Container<span class="op">&gt;</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> clear_gently<span class="op">(</span>Container<span class="op">&amp;</span> c<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>c<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>        c<span class="op">.</span>erase<span class="op">(</span>c<span class="op">.</span>begin<span class="op">());</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This program destroys a table of two million random keys, each with a
+string of 100 characters, once immediately and once gradually, while a
+timer that should fire every millisecond notes how late it came:</p>
+<div class="code-file">
+<code>examples/stalls/gentle.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> t <span class="op">=</span> make_table<span class="op">();</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>worst <span class="op">=</span> <span class="op">{};</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>last <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>heartbeat<span class="op">.</span>arm_periodic<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>t<span class="op">.</span>reset<span class="op">();</span>                              <span class="co">// immediately</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> took <span class="op">=</span> clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">;</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;immediately, in </span><span class="sc">{:.0f}</span><span class="st"> ms: the heartbeat was up to &quot;</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>             <span class="st">&quot;</span><span class="sc">{:.1f}</span><span class="st"> ms late&quot;</span><span class="op">,</span> ms<span class="op">(</span>took<span class="op">).</span>count<span class="op">(),</span> ms<span class="op">(</span>worst<span class="op">).</span>count<span class="op">());</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>heartbeat<span class="op">.</span>cancel<span class="op">();</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>t <span class="op">=</span> make_table<span class="op">();</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>worst <span class="op">=</span> <span class="op">{};</span></span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>last <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>heartbeat<span class="op">.</span>arm_periodic<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>start <span class="op">=</span> clk<span class="op">::</span>now<span class="op">();</span></span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> clear_gently<span class="op">(*</span>t<span class="op">);</span>              <span class="co">// gradually</span></span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;gradually, in </span><span class="sc">{:.0f}</span><span class="st"> ms: the heartbeat was up to &quot;</span></span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>             <span class="st">&quot;</span><span class="sc">{:.1f}</span><span class="st"> ms late&quot;</span><span class="op">,</span> ms<span class="op">(</span>clk<span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> start<span class="op">).</span>count<span class="op">(),</span></span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>             ms<span class="op">(</span>worst<span class="op">).</span>count<span class="op">());</span></span></code></pre></div>
+<pre><code>immediately, in 147 ms: the heartbeat was up to 145.5 ms late
+gradually, in 179 ms: the heartbeat was up to 0.0 ms late</code></pre>
+<p>The gradual <code>clear_gently()</code> was about 20% slower than the
+bulk <code>reset()</code>, but avoiding the stall is worth it. And most
+of the slowdown wasn’t even caused by the yielding or the
+<code>maybe_yield()</code> checks: timed separately, erasing the
+elements one at a time, in a loop that doesn’t yield, took 22% longer
+than the destructor, which frees them all together, and adding the
+<code>maybe_yield()</code> after each element, and the few hundred times
+it did yield, added only 1% to 5% more.</p>
+<p>Seastar has no <code>clear_gently()</code> of its own, and the
+programs built on it each wrote one. ScyllaDB’s
+<code>utils::clear_gently()</code> has overloads for dozens of types,
+from standard containers to its own; Redpanda’s
+<code>ssx::async_clear()</code> does the same for its hash maps. <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">Chapter 7</a>’s
+<code>FLUSHALL ASYNC</code> is the same idea in Shoal: move the data out
+immediately, and destroy it gradually, in the background.</p>
+<p>Other chapters have tools for the rest. Work that can’t yield at all
+can run in a worker thread outside Seastar, as <a
+href="ch-outside-world.html#ch-outside-world">chapter 21</a> showed. And
+long synchronous code, such as a parser, can run in a Seastar thread,
+and call <code>thread::maybe_yield()</code> deep inside its loops, as <a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a> will
+show.</p>
+<h3 class="unnumbered" id="code-you-didnt-write">Code you didn’t
+write</h3>
+<p>The hardest stalls are in code that can’t be changed to yield: a
+library function, or the standard library’s own, such as the sort, the
+formatting and the destructors above. There are three ways around them.
+One is to give such code less at a time. Sort in pieces, which yield in
+between, and merge them, as exercise 5 does. Format a large value into a
+log message only up to a limit. And keep containers small, by dividing
+large data into many smaller ones. Another is to run it in a worker
+thread, as above, if its input can be handed over, and its result taken
+back, cheaply. The third is to replace it, as Shoal replaced
+<code>std::unordered_map</code>: <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+found a stall in Shoal’s <code>SET</code>, deep inside the standard
+library’s rehash, and version 12 removed it (<a
+href="ch-memory.html#ch-memory">chapter 20</a>) with a table of small
+tables, which never makes a large allocation, and grows without
+rehashing everything in one step.</p>
+<h2 class="unnumbered" id="finding-them">Finding them</h2>
+<p>The stall detector of <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+reports tasks that run longer than 25 milliseconds, the threshold of
+<code>--blocked-reactor-notify-ms</code>. A server can also change it
+while it runs, which ScyllaDB and Redpanda do from a configuration
+option that can be changed without a restart. This needs
+<code>engine()</code>, from
+<code>&lt;seastar/core/reactor.hh&gt;</code>, which returns the calling
+shard’s <code>reactor</code>. Applications rarely need it nowadays:
+almost everything that it once did has a function of its own, such as
+<code>this_shard_id()</code>, <code>open_file_dma()</code> and
+<code>listen()</code>, and what remains of it are tuning settings and
+statistics, the stall threshold among them:</p>
+<div class="code-file">
+<code>examples/stalls/threshold.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span> threshold <span class="op">:</span> <span class="op">{</span><span class="dv">25</span><span class="bu">ms</span><span class="op">,</span> <span class="dv">5</span><span class="bu">ms</span><span class="op">})</span> <span class="op">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    engine<span class="op">().</span>update_blocked_reactor_notify_ms<span class="op">(</span>threshold<span class="op">);</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// To stderr, where the stall detector&#39;s reports go, so that</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// the two come out in order.</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span>stderr<span class="op">,</span> <span class="st">&quot;threshold </span><span class="sc">{}</span><span class="st"> ms: working for 15 ms&quot;</span><span class="op">,</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>                 engine<span class="op">().</span>get_blocked_reactor_notify_ms<span class="op">().</span>count<span class="op">());</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    busy<span class="op">(</span><span class="dv">15</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>busy()</code> keeps the shard busy for 15 milliseconds. Only
+the lower threshold reports it:</p>
+<pre><code>threshold 25 ms: working for 15 ms
+INFO  [shard 0:main] seastar - updated: blocked-reactor-notify-ms=5
+threshold 5 ms: working for 15 ms
+Reactor stalled for 14 ms on shard 0, in scheduling group main. Backtrace: ...</code></pre>
+<p>The threshold is per shard:
+<code>update_blocked_reactor_notify_ms()</code> changes the calling
+shard’s, so a server that changes it everywhere calls it on every shard.
+A lower threshold finds smaller stalls, but each report costs a
+backtrace, and a busy server can produce many reports, which the limit
+of five a minute, of <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>,
+keeps from flooding its log.</p>
+<p>The stall detector only reports stalls; it doesn’t count them.
+Seastar’s metrics do, more finely. Every time the tasks of a scheduling
+group run for more than twice the task quota, 1 millisecond by default,
+Seastar counts that run in <code>reactor_stalls</code>, a histogram of
+such runs by their length: its buckets go up to 33 seconds, four for
+each doubling of the length, and each counts the runs up to its length,
+so the difference between two buckets is the number of runs between
+their lengths. Seastar also adds how much the run exceeded the quota to
+a counter of the group,
+<code>scheduler_time_spent_on_task_quota_violations_ms</code>, and
+counts the detector’s reports in <code>stall_detector_reported</code>.
+<a href="ch-observability.html#ch-observability">Chapter 28</a> shows
+how to collect metrics, and how a monitoring system reads a histogram. A
+rising counter says which group stalls, and how much, long before the
+stalls are long enough for the detector to report.</p>
+<p>Tests are a good place to find stalls, since they run the code on
+purpose with large data. But beware of what a test can’t see: debug
+builds, in which many tests run, are many times slower than release
+builds, so their stalls are many times longer, and many projects raise
+the threshold in tests rather than lower it, to keep the noise out of
+their logs. ScyllaDB runs its C++ unit tests with
+<code>--blocked-reactor-notify-ms=2000000</code>, which turns the
+detector off. A stall hunt therefore wants a release build, with data as
+large as production’s.</p>
+<h2 class="unnumbered" id="a-stall-hunt-in-shoal">A stall hunt in
+Shoal</h2>
+<p>Shoal’s tests pass, and the benchmarks of <a
+href="ch-memory.html#ch-memory">chapter 20</a>, whose hash table no
+longer stalls as it grows, showed no stalls. But they used small values,
+and small lists. This hunt used a list of five million elements of 100
+characters each, made with <code>valkey-benchmark</code>, and then
+deleted it, with Shoal’s stall threshold lowered to 5 milliseconds:</p>
+<pre><code>$ shoal -c1 --blocked-reactor-notify-ms 5 --appendonly no &amp;
+$ valkey-benchmark -t rpush -n 5000000 -d 100 -P 64 -q
+RPUSH: 2805836.25 requests per second, p50=0.295 msec
+$ valkey-cli DEL mylist
+(integer) 1</code></pre>
+<p>The <code>DEL</code> took about 50 milliseconds, and Shoal’s log had
+three reports, of one stall:</p>
+<pre><code>Reactor stalled for 13 ms on shard 0, in scheduling group main. Backtrace: ...
+Reactor stalled for 25 ms on shard 0, in scheduling group main. Backtrace: ...
+Reactor stalled for 47 ms on shard 0, in scheduling group main. Backtrace: ...</code></pre>
+<p>Decoded into function names, as <a
+href="ch-debugging-and-profiling.html#ch-debugging-and-profiling">chapter 31</a>
+shows, the backtraces end in the stall detector, called from the
+allocator, called from the destructor of the list:</p>
+<pre><code>seastar::memory::small_pool::trim_free_list()
+seastar::memory::small_pool::deallocate(void*)
+std::__new_allocator&lt;seastar::basic_sstring&lt;...&gt;&gt;::deallocate(...)
+list_value::~list_value()
+(anonymous namespace)::del_here(store&amp;, ...)
+(anonymous namespace)::del_on_shard(store&amp;, ...)
+execute_here(store&amp;, command const*, ...)
+server::serve(...)</code></pre>
+<p><code>DEL</code> destroys the list in one step, five million elements
+and their strings, as <code>FLUSHALL</code> did before <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+gave it <code>ASYNC</code>. Valkey doesn’t stall here: its
+<code>DEL</code> frees large values in the background, in a thread of
+its own, by default (its <code>lazyfree-lazy-user-del</code> option).
+Exercise 1 fixes Shoal’s.</p>
+<h2 class="unnumbered" id="exercises-21">Exercises</h2>
+<ol type="1">
+<li><p>Make Shoal’s <code>DEL</code> destroy a large list gradually, in
+the background, as <code>FLUSHALL ASYNC</code> destroys the old table,
+while the key disappears immediately. Which other commands can destroy a
+large list? Repeat the stall hunt, and check that the stall is
+gone.</p></li>
+<li><p>In <code>sources.cc</code>, insert the million keys of the
+<code>unordered_map</code> in a random order, rather than 0, 1, 2 and so
+on, and measure its destruction again. Why is it so much
+slower?</p></li>
+<li><p><code>clear_gently()</code> assumes that
+<code>erase(begin())</code> is cheap. For which standard containers is
+it? Write a version for <code>std::vector</code> that doesn’t take
+quadratic time, and measure it on a vector of ten million
+strings.</p></li>
+<li><p>In <code>threshold.cc</code>, find the shortest work that the
+stall detector reports with a threshold of 5 milliseconds. Explain the
+result with <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>’s
+account of when the detector checks.</p></li>
+<li><p>Sort ten million numbers without stalling: sort pieces of
+100,000, yielding in between, and then merge them, yielding as you go.
+How much longer does the whole sort take than
+<code>std::ranges::sort()</code>?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-outside-world.html">Chapter 21: Blocking code and the outside world</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="part-more-seastar.html">Part VI: More Seastar</a></span>
+</nav>
+</body>
+</html>

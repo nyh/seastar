@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 27: Seastar RPC – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-http.html" />
+  <link rel="next" href="part-production.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-http.html" accesskey="p">Chapter 26: HTTP</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="part-production.html" accesskey="n">Part VII: From development to production</a></span>
+</nav>
+<main>
+<h1 data-number="27" id="ch-rpc"><span
+class="header-section-number">27</span> Seastar RPC</h1>
+<p>The servers of a cluster talk to each other all the time. In
+ScyllaDB, a node that receives a client’s write sends it to the nodes
+that hold copies of the data, and waits for their answers; reads, the
+gossip by which nodes learn of each other, repairs, and the streaming of
+data to a new node all travel between nodes too. All of this goes over
+Seastar’s <em>RPC</em>, from <code>&lt;seastar/rpc/rpc.hh&gt;</code>, a
+framework for remote procedure calls: one server calls a function, a
+<em>verb</em>, on another, with arguments, and gets back its result, or
+its exception. ScyllaDB’s <code>messaging_service</code>, which carries
+all of the traffic between its nodes, is built on it. Redpanda, which
+also needs its brokers to talk to each other, wrote its own RPC
+framework instead, with a header that carries checksums of the message,
+and C++ code generated from a JSON description of each service;
+Seastar’s RPC isn’t the only way, but it is the one that comes with
+Seastar.</p>
+<p>Shoal’s version 14 uses it for <em>replication</em>: a replica,
+another Shoal, copies a primary’s keys, and then applies its changes as
+they happen, as a Redis replica does.</p>
+<h2 class="unnumbered" id="verbs-and-a-serializer">Verbs and a
+serializer</h2>
+<p>A protocol is a
+<code>rpc::protocol&lt;Serializer, MsgType&gt;</code>:
+<code>MsgType</code> numbers its verbs, and <code>Serializer</code> is a
+type whose only use is to select the functions that write a value into a
+message and read it back. RPC serializes each argument, and each result,
+with an overload of <code>write()</code> and <code>read()</code> whose
+first parameter is the serializer, and it knows of no types by itself,
+not even <code>int</code>. The example program
+<code>examples/rpc/verbs.cc</code> writes integers in little-endian
+order, and a string as its length and its bytes:</p>
+<div class="code-file">
+<code>examples/rpc/verbs.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// How the protocol&#39;s values are written into a message, and read back:</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="co">// integers in little-endian order, and a string as its length and its</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="co">// bytes. RPC finds these functions by their first parameter&#39;s type.</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> serializer <span class="op">{};</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Output<span class="op">,</span> <span class="bu">std::</span>integral T<span class="op">&gt;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> write<span class="op">(</span>serializer<span class="op">,</span> Output<span class="op">&amp;</span> out<span class="op">,</span> T v<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    v <span class="op">=</span> cpu_to_le<span class="op">(</span>v<span class="op">);</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    out<span class="op">.</span>write<span class="op">(</span><span class="kw">reinterpret_cast</span><span class="op">&lt;</span><span class="at">const</span> <span class="dt">char</span><span class="op">*&gt;(&amp;</span>v<span class="op">),</span> <span class="kw">sizeof</span><span class="op">(</span>v<span class="op">));</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Input<span class="op">,</span> <span class="bu">std::</span>integral T<span class="op">&gt;</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>T read<span class="op">(</span>serializer<span class="op">,</span> Input<span class="op">&amp;</span> in<span class="op">,</span> rpc<span class="op">::</span>type<span class="op">&lt;</span>T<span class="op">&gt;)</span> <span class="op">{</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    T v<span class="op">;</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>    in<span class="op">.</span>read<span class="op">(</span><span class="kw">reinterpret_cast</span><span class="op">&lt;</span><span class="dt">char</span><span class="op">*&gt;(&amp;</span>v<span class="op">),</span> <span class="kw">sizeof</span><span class="op">(</span>v<span class="op">));</span></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> le_to_cpu<span class="op">(</span>v<span class="op">);</span></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Output<span class="op">&gt;</span></span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> write<span class="op">(</span>serializer s<span class="op">,</span> Output<span class="op">&amp;</span> out<span class="op">,</span> <span class="at">const</span> sstring<span class="op">&amp;</span> v<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>    write<span class="op">(</span>s<span class="op">,</span> out<span class="op">,</span> <span class="dt">uint32_t</span><span class="op">(</span>v<span class="op">.</span>size<span class="op">()));</span></span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    out<span class="op">.</span>write<span class="op">(</span>v<span class="op">.</span>data<span class="op">(),</span> v<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Input<span class="op">&gt;</span></span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>sstring read<span class="op">(</span>serializer s<span class="op">,</span> Input<span class="op">&amp;</span> in<span class="op">,</span> rpc<span class="op">::</span>type<span class="op">&lt;</span>sstring<span class="op">&gt;)</span> <span class="op">{</span></span>
+<span id="cb1-27"><a href="#cb1-27" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> size <span class="op">=</span> read<span class="op">(</span>s<span class="op">,</span> in<span class="op">,</span> rpc<span class="op">::</span>type<span class="op">&lt;</span><span class="dt">uint32_t</span><span class="op">&gt;());</span></span>
+<span id="cb1-28"><a href="#cb1-28" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> v <span class="op">=</span> uninitialized_string<span class="op">(</span>size<span class="op">);</span></span>
+<span id="cb1-29"><a href="#cb1-29" aria-hidden="true" tabindex="-1"></a>    in<span class="op">.</span>read<span class="op">(</span>v<span class="op">.</span>data<span class="op">(),</span> size<span class="op">);</span></span>
+<span id="cb1-30"><a href="#cb1-30" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> v<span class="op">;</span></span>
+<span id="cb1-31"><a href="#cb1-31" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each verb is a number, which goes in every message, and a server’s
+handler for it is a function that <code>register_handler()</code>
+attaches to the number. The handler’s parameters are the verb’s
+arguments, and what it returns, a value or a future of one, is the
+result. A handler may also take, before the arguments, a
+<code>const rpc::client_info&amp;</code>, which tells it the caller’s
+address. This type, and the others of this chapter, other than the
+compressors, come with <code>&lt;seastar/rpc/rpc.hh&gt;</code>:</p>
+<div class="code-file">
+<code>examples/rpc/verbs.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The protocol&#39;s verbs: the numbers that tell the server which handler a</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="co">// message is for. They never change, once a version is released.</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="kw">enum</span> <span class="kw">class</span> verb <span class="op">:</span> <span class="dt">uint32_t</span> <span class="op">{</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    add <span class="op">=</span> <span class="dv">1</span><span class="op">,</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    fail <span class="op">=</span> <span class="dv">2</span><span class="op">,</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    wait <span class="op">=</span> <span class="dv">3</span><span class="op">,</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    note <span class="op">=</span> <span class="dv">4</span><span class="op">,</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    stats <span class="op">=</span> <span class="dv">5</span><span class="op">,</span>              <span class="co">// not handled by this server</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> protocol <span class="op">=</span> rpc<span class="op">::</span>protocol<span class="op">&lt;</span>serializer<span class="op">,</span> verb<span class="op">&gt;;</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> register_handlers<span class="op">(</span>protocol<span class="op">&amp;</span> proto<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>    <span class="co">// A third number was added later: a client that sends two still works.</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>    proto<span class="op">.</span>register_handler<span class="op">(</span>verb<span class="op">::</span>add<span class="op">,</span> <span class="op">[]</span> <span class="op">(</span><span class="dt">int64_t</span> a<span class="op">,</span> <span class="dt">int64_t</span> b<span class="op">,</span></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>                                          rpc<span class="op">::</span>optional<span class="op">&lt;</span><span class="dt">int64_t</span><span class="op">&gt;</span> c<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> a <span class="op">+</span> b <span class="op">+</span> c<span class="op">.</span>value_or<span class="op">(</span><span class="dv">0</span><span class="op">);</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    proto<span class="op">.</span>register_handler<span class="op">(</span>verb<span class="op">::</span>fail<span class="op">,</span> <span class="op">[]</span> <span class="op">(</span>sstring key<span class="op">)</span> <span class="op">-&gt;</span> <span class="dt">int64_t</span> <span class="op">{</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>        <span class="cf">throw</span> <span class="bu">std::</span>runtime_error<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;no key &#39;</span><span class="sc">{}</span><span class="st">&#39;&quot;</span><span class="op">,</span> key<span class="op">));</span></span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>    proto<span class="op">.</span>register_handler<span class="op">(</span>verb<span class="op">::</span>wait<span class="op">,</span> <span class="op">[]</span> <span class="op">(</span><span class="dt">uint32_t</span> ms<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> sleep<span class="op">(</span><span class="bu">std::</span>chrono::milliseconds<span class="op">(</span>ms<span class="op">));</span></span>
+<span id="cb2-24"><a href="#cb2-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a>    <span class="co">// One way: the client gets no reply, and doesn&#39;t wait for one.</span></span>
+<span id="cb2-26"><a href="#cb2-26" aria-hidden="true" tabindex="-1"></a>    proto<span class="op">.</span>register_handler<span class="op">(</span>verb<span class="op">::</span>note<span class="op">,</span> <span class="op">[]</span> <span class="op">(</span><span class="at">const</span> rpc<span class="op">::</span>client_info<span class="op">&amp;</span> info<span class="op">,</span></span>
+<span id="cb2-27"><a href="#cb2-27" aria-hidden="true" tabindex="-1"></a>                                           sstring text<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-28"><a href="#cb2-28" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;note from </span><span class="sc">{}</span><span class="st">: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> fmt<span class="op">::</span>to_string<span class="op">(</span>info<span class="op">.</span>addr<span class="op">.</span>addr<span class="op">()),</span></span>
+<span id="cb2-29"><a href="#cb2-29" aria-hidden="true" tabindex="-1"></a>                     text<span class="op">);</span></span>
+<span id="cb2-30"><a href="#cb2-30" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> rpc<span class="op">::</span>no_wait<span class="op">;</span></span>
+<span id="cb2-31"><a href="#cb2-31" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb2-32"><a href="#cb2-32" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The server, a <code>protocol::server</code>, listens on an address,
+and a client, a <code>protocol::client</code>, is a connection to a
+server, which it opens as soon as it’s created:</p>
+<div class="code-file">
+<code>examples/rpc/verbs.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>protocol proto<span class="op">(</span>serializer<span class="op">{});</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>register_handlers<span class="op">(</span>proto<span class="op">);</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> address <span class="op">=</span> socket_address<span class="op">(</span>net<span class="op">::</span>inet_address<span class="op">(</span><span class="st">&quot;127.0.0.1&quot;</span><span class="op">),</span> port<span class="op">);</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>protocol<span class="op">::</span>server server<span class="op">(</span>proto<span class="op">,</span> address<span class="op">);</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>protocol<span class="op">::</span>client client<span class="op">(</span>proto<span class="op">,</span> address<span class="op">);</span></span></code></pre></div>
+<p>The client side of a verb is a function that
+<code>make_client()</code> makes from the verb’s signature: given a
+client and the arguments, it sends the message, and returns a future of
+the result. The signature must be one that the server’s handler accepts,
+but RPC can’t check it: only the numbers and the bytes go over the
+network. The program calls each verb:</p>
+<div class="code-file">
+<code>examples/rpc/verbs.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Calls each verb, and prints what came back.</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> call_verbs<span class="op">(</span>protocol<span class="op">&amp;</span> proto<span class="op">,</span> protocol<span class="op">::</span>client<span class="op">&amp;</span> client<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> add <span class="op">=</span> proto<span class="op">.</span>make_client<span class="op">&lt;</span><span class="dt">int64_t</span> <span class="op">(</span><span class="dt">int64_t</span><span class="op">,</span> <span class="dt">int64_t</span><span class="op">,</span> <span class="dt">int64_t</span><span class="op">)&gt;(</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>        verb<span class="op">::</span>add<span class="op">);</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> old_add <span class="op">=</span> proto<span class="op">.</span>make_client<span class="op">&lt;</span><span class="dt">int64_t</span> <span class="op">(</span><span class="dt">int64_t</span><span class="op">,</span> <span class="dt">int64_t</span><span class="op">)&gt;(</span>verb<span class="op">::</span>add<span class="op">);</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> fail <span class="op">=</span> proto<span class="op">.</span>make_client<span class="op">&lt;</span><span class="dt">int64_t</span> <span class="op">(</span>sstring<span class="op">)&gt;(</span>verb<span class="op">::</span>fail<span class="op">);</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> wait <span class="op">=</span> proto<span class="op">.</span>make_client<span class="op">&lt;</span><span class="dt">void</span> <span class="op">(</span><span class="dt">uint32_t</span><span class="op">)&gt;(</span>verb<span class="op">::</span>wait<span class="op">);</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> note <span class="op">=</span> proto<span class="op">.</span>make_client<span class="op">&lt;</span>rpc<span class="op">::</span><span class="dt">no_wait_type</span> <span class="op">(</span>sstring<span class="op">)&gt;(</span>verb<span class="op">::</span>note<span class="op">);</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> stats <span class="op">=</span> proto<span class="op">.</span>make_client<span class="op">&lt;</span><span class="dt">int64_t</span> <span class="op">()&gt;(</span>verb<span class="op">::</span>stats<span class="op">);</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;1 + 2 + 3 = </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> <span class="cf">co_await</span> add<span class="op">(</span>client<span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">2</span><span class="op">,</span> <span class="dv">3</span><span class="op">));</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;an older client&#39;s 1 + 2 = </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>                 <span class="cf">co_await</span> old_add<span class="op">(</span>client<span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">2</span><span class="op">));</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> note<span class="op">(</span>client<span class="op">,</span> <span class="st">&quot;hello&quot;</span><span class="op">);</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> fail<span class="op">(</span>client<span class="op">,</span> <span class="st">&quot;x&quot;</span><span class="op">);</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>rpc<span class="op">::</span>remote_verb_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;fail: remote_verb_error: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Wait at most 100 ms for the reply of a call that takes a second.</span></span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> wait<span class="op">(</span>client<span class="op">,</span> <span class="dv">100</span><span class="bu">ms</span><span class="op">,</span> <span class="dv">1000</span><span class="op">);</span></span>
+<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>rpc<span class="op">::</span>timeout_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;wait: timeout_error: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb4-27"><a href="#cb4-27" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> stats<span class="op">(</span>client<span class="op">);</span></span>
+<span id="cb4-28"><a href="#cb4-28" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>rpc<span class="op">::</span>unknown_verb_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-29"><a href="#cb4-29" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;stats: unknown_verb_error: verb </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>type<span class="op">);</span></span>
+<span id="cb4-30"><a href="#cb4-30" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-31"><a href="#cb4-31" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<pre><code>1 + 2 + 3 = 6
+an older client&#39;s 1 + 2 = 3
+note from 127.0.0.1: hello
+fail: remote_verb_error: std::runtime_error (no key &#39;x&#39;)
+wait: timeout_error: rpc call timed out
+stats: unknown_verb_error: verb 5
+after the server stopped: closed_error: connection is closed</code></pre>
+<p>A client may have any number of calls in progress on its connection,
+and their replies come back in the order in which they’re ready, each
+matched to its call by a number that the message carries. On the server,
+the connection’s loop reads a message, waits for memory for it (see
+below), and starts its handler, without waiting for the handler to
+finish before it reads the next message. Handlers start in the order of
+the messages, but once one of them waits, the next ones run: two calls
+on one connection may change things in either order. Shoal’s
+replication, below, depends on its changes being applied in order, so it
+never has two calls in progress simultaneously.</p>
+<p>A connection can also keep state of its own, which saves sending it
+in every message. A handler can attach an object to its connection’s
+<code>client_info</code>, with
+<code>attach_auxiliary(key, object)</code>, and the handlers of later
+messages on the same connection get it back with
+<code>retrieve_auxiliary&lt;T&gt;(key)</code>. ScyllaDB opens every
+connection with a one-way <code>CLIENT_ID</code> message, whose handler
+attaches the calling node’s identity to the connection, its host ID, its
+address and its shard, so that every later handler knows who called.</p>
+<h2 class="unnumbered" id="when-a-call-fails">When a call fails</h2>
+<p>What a client gets when a call doesn’t succeed tells it what
+happened:</p>
+<ul>
+<li><strong>The handler threw.</strong> The server sends the exception
+back, but only as text, and the client’s future fails with
+<code>rpc::remote_verb_error</code>, whose message is the exception’s
+type and message: a client can’t catch the server’s exception by its
+type. A result that the caller should act on, such as “no such key”,
+belongs in the reply, not in an exception.</li>
+<li><strong>The reply took too long.</strong> A call may be given a
+timeout, as a duration or a time point, before its arguments, and the
+client stops waiting at that time, with <code>rpc::timeout_error</code>.
+The server doesn’t stop the handler. It does learn the caller’s
+deadline: the client sends the time left, in milliseconds, so the clocks
+of the two machines needn’t agree, and a handler whose first parameter
+(after <code>client_info</code>, if it has that) is an
+<code>rpc::opt_time_point</code> gets it. A request whose deadline
+passes while it waits for memory on the server is dropped, without a
+reply, and a reply that is ready only after the deadline isn’t sent at
+all.</li>
+<li><strong>The call was canceled.</strong> A call given an
+<code>rpc::cancellable</code> can be canceled with its
+<code>cancel()</code>, and then fails with
+<code>rpc::canceled_error</code>.</li>
+<li><strong>The server has no such verb.</strong>
+<code>rpc::unknown_verb_error</code>, with the verb’s number.</li>
+<li><strong>The connection failed.</strong> Every call in progress on it
+fails with <code>rpc::closed_error</code>, and so does every later call
+on that client: a client is one connection, and doesn’t reconnect. The
+caller must stop it, and make a new one.</li>
+</ul>
+<p>A connection to a server that doesn’t answer at all fails only when
+the kernel gives up on it, after about two minutes by default, and until
+then the client’s calls wait in its queue: calls to a server that may be
+down should have a deadline. The client’s constructor also takes an
+<code>rpc::client_options</code>, whose <code>keepalive</code>, off by
+default, makes the kernel notice a server that vanished without closing
+the connection, and whose <code>tcp_nodelay</code>, on by default, sends
+small messages immediately.</p>
+<p>A client and a server are both stopped with <code>stop()</code>,
+once. A server’s second <code>stop()</code> fails an assertion, and
+aborts the program. A client’s asks its promise for a future a second
+time, which only a debug build’s assertion catches; a release build goes
+on, with undefined results.</p>
+<p>A handler that returns <code>rpc::no_wait</code>, of type
+<code>rpc::no_wait_type</code>, makes the verb <em>one-way</em>: the
+server sends no reply, and the client, whose signature also returns
+<code>rpc::no_wait_type</code>, gets a future that is ready once the
+message is sent, or failed to be sent. It fails only if the client’s
+connection had already failed, with <code>closed_error</code>; if the
+handler fails, the client never knows. ScyllaDB sends a client’s write
+to the other nodes this way, and each answers, when its write is done,
+with a one-way message of its own, back to the node that sent it. A
+reply could only go back over the connection that the request came on,
+but ScyllaDB sends a write to one node in each remote datacenter, which
+passes it on to the others there, and they all answer the original node
+directly.</p>
+<h2 class="unnumbered" id="changing-a-protocol">Changing a protocol</h2>
+<p>A cluster is upgraded one node at a time, so for a while its nodes
+run different versions, and talk to each other. Seastar keeps its own
+part of the protocol compatible (<a
+href="ch-upgrading-seastar.html#ch-upgrading-seastar">chapter 33</a>):
+when a connection opens, its two ends tell each other which of RPC’s
+optional features they have, such as compression and sending the
+caller’s deadline, and use only those that both have. RPC lets a verb
+gain arguments at the end, as <code>rpc::optional&lt;T&gt;</code>: a
+handler whose last parameter is an <code>rpc::optional</code> gets
+nothing there from a client that doesn’t send it. The example’s
+<code>add</code> gained a third number that way, and the “older client”,
+which sends two, still works. A handler ignores arguments beyond those
+it takes, and a result can grow the same way: a verb that returns an
+<code>rpc::tuple</code> of several values may append
+<code>rpc::optional</code> ones. A new verb, though, fails on an old
+server with <code>unknown_verb_error</code>, so a new node must not use
+it until every node has been upgraded. ScyllaDB describes its verbs in
+files from which a script generates the code, and marks each argument
+that was added later with the version that added it: its write verb has
+gained six arguments so far, each an <code>rpc::optional</code> to its
+handler.</p>
+<h2 class="unnumbered" id="shoal-replicates">Shoal replicates</h2>
+<p>A Redis replica connects to its primary, receives a copy of all its
+keys, and then every change that the primary makes, which it applies as
+it receives them. Its clients may read its keys, but not change them.
+Shoal 14 replicates the same way, over Seastar’s RPC, with a few
+differences. The replica connects to a port of its own on the primary,
+<code>--replication-port</code>. It must have as many shards as the
+primary does, so that each of its shards has the keys of the primary’s
+shard of the same number. And each of its shards replicates that shard
+alone, pulling the shard’s changes from the primary.</p>
+<p>The changes are the requests that the shard’s log already records (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>):
+<code>record()</code> gives each one to the shard’s <em>feed</em> too,
+which keeps the latest of them, in RESP, numbered by their offset since
+Shoal started:</p>
+<div class="code-file">
+<code>shoal/v14/feed.hh</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A shard&#39;s changes, as the requests that made them, in RESP, the same</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co">// requests that its log records. A byte&#39;s place in the feed, its offset,</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="co">// counts from the feed&#39;s start, when Shoal started. The feed keeps only</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="co">// the latest changes, at least limit bytes of them (--repl-backlog-size),</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="co">// in chunks: it drops the oldest chunk when it can do without it.</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> replication_feed <span class="op">{</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">static</span> <span class="kw">constexpr</span> <span class="dt">size_t</span> chunk_size <span class="op">=</span> <span class="dv">16</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">;</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The chunks, all full but the last; the first begins at offset</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// _start, a multiple of chunk_size.</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>deque<span class="op">&lt;</span>temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&gt;</span> _chunks<span class="op">;</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _start <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _end <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>              <span class="co">// the offset after the last change</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _fetched <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>          <span class="co">// the offset of the latest fetch</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> _limit<span class="op">;</span></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _snapshots <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>        <span class="co">// the snapshots started so far</span></span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    condition_variable _grown<span class="op">;</span>      <span class="co">// signaled when changes are appended</span></span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>    condition_variable _fetching<span class="op">;</span>   <span class="co">// signaled by every fetch</span></span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>    <span class="co">// A random number, which tells a replica whether this is the feed</span></span>
+<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>    <span class="co">// that it fetched from, or a new one, of a primary that restarted.</span></span>
+<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">uint64_t</span> id<span class="op">;</span></span>
+<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a>    <span class="kw">explicit</span> replication_feed<span class="op">(</span><span class="dt">size_t</span> limit<span class="op">);</span></span>
+<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Appends a request, made of these words.</span></span>
+<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a>    <span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Words<span class="op">&gt;</span></span>
+<span id="cb6-26"><a href="#cb6-26" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> append<span class="op">(</span><span class="at">const</span> Words<span class="op">&amp;</span> words<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-27"><a href="#cb6-27" aria-hidden="true" tabindex="-1"></a>        format_request<span class="op">(</span>words<span class="op">,</span> <span class="op">[</span><span class="kw">this</span><span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">)</span> <span class="op">{</span> copy<span class="op">(</span>s<span class="op">);</span> <span class="op">});</span></span>
+<span id="cb6-28"><a href="#cb6-28" aria-hidden="true" tabindex="-1"></a>        _grown<span class="op">.</span>broadcast<span class="op">();</span></span>
+<span id="cb6-29"><a href="#cb6-29" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-30"><a href="#cb6-30" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> end<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> _end<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb6-31"><a href="#cb6-31" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> limit<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> _limit<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb6-32"><a href="#cb6-32" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The changes from offset on, up to max bytes of them. If there are</span></span>
+<span id="cb6-33"><a href="#cb6-33" aria-hidden="true" tabindex="-1"></a>    <span class="co">// none yet, waits for them until the deadline, and then returns</span></span>
+<span id="cb6-34"><a href="#cb6-34" aria-hidden="true" tabindex="-1"></a>    <span class="co">// nothing. Throws if the feed no longer has the change at offset.</span></span>
+<span id="cb6-35"><a href="#cb6-35" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span>sstring<span class="op">&gt;</span> fetch<span class="op">(</span><span class="dt">uint64_t</span> offset<span class="op">,</span> <span class="dt">size_t</span> max<span class="op">,</span></span>
+<span id="cb6-36"><a href="#cb6-36" aria-hidden="true" tabindex="-1"></a>                          lowres_clock<span class="op">::</span>time_point deadline<span class="op">);</span></span>
+<span id="cb6-37"><a href="#cb6-37" aria-hidden="true" tabindex="-1"></a>    <span class="co">// For a new snapshot: stops the previous one, if it&#39;s running, and</span></span>
+<span id="cb6-38"><a href="#cb6-38" aria-hidden="true" tabindex="-1"></a>    <span class="co">// returns the new one&#39;s number.</span></span>
+<span id="cb6-39"><a href="#cb6-39" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> start_snapshot<span class="op">();</span></span>
+<span id="cb6-40"><a href="#cb6-40" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Waits until the bytes not fetched yet are at most n, and returns</span></span>
+<span id="cb6-41"><a href="#cb6-41" aria-hidden="true" tabindex="-1"></a>    <span class="co">// whether the snapshot of this number may go on: false once a newer</span></span>
+<span id="cb6-42"><a href="#cb6-42" aria-hidden="true" tabindex="-1"></a>    <span class="co">// snapshot starts.</span></span>
+<span id="cb6-43"><a href="#cb6-43" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;</span> wait_for_fetch<span class="op">(</span><span class="dt">size_t</span> n<span class="op">,</span> <span class="dt">uint64_t</span> snapshot<span class="op">);</span></span>
+<span id="cb6-44"><a href="#cb6-44" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Ends the waits of fetch() and wait_for_fetch(), as Shoal stops.</span></span>
+<span id="cb6-45"><a href="#cb6-45" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> stop<span class="op">();</span></span>
+<span id="cb6-46"><a href="#cb6-46" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
+<span id="cb6-47"><a href="#cb6-47" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> copy<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">);</span></span>
+<span id="cb6-48"><a href="#cb6-48" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The feed keeps at least <code>--repl-backlog-size</code> bytes,
+divided among the shards, 10 MB by default, as Valkey’s backlog of the
+same name. Its <code>copy()</code> drops the oldest chunk once the
+others hold enough, so a replica that falls behind by more than that
+finds that its next change is gone.</p>
+<p>The protocol has two verbs, and the serializer of the example
+program:</p>
+<div class="code-file">
+<code>shoal/v14/replication.hh</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The verbs of the replication protocol. A replica calls them, for each</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="co">// of its shards, about the primary&#39;s shard of the same number:</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="co">//</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="co">//   SYNC(shard) -&gt; (shards, feed, offset): starts a snapshot of the</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="co">//       shard&#39;s keys, which its feed receives from offset on, and returns</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a><span class="co">//       the primary&#39;s number of shards, and its feed&#39;s id.</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a><span class="co">//   FETCH(shard, feed, offset) -&gt; changes: the feed&#39;s changes from offset</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a><span class="co">//       on, waiting for them if there are none yet.</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a><span class="kw">enum</span> <span class="kw">class</span> replication_verb <span class="op">:</span> <span class="dt">uint32_t</span> <span class="op">{</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    sync <span class="op">=</span> <span class="dv">1</span><span class="op">,</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>    fetch <span class="op">=</span> <span class="dv">2</span><span class="op">,</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> replication_protocol <span class="op">=</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>    rpc<span class="op">::</span>protocol<span class="op">&lt;</span>replication_serializer<span class="op">,</span> replication_verb<span class="op">&gt;;</span></span></code></pre></div>
+<p>A replica’s shard calls <code>SYNC</code>, deletes its keys, and then
+calls <code>FETCH</code>, again and again, applying what each returns.
+<code>SYNC</code> starts a <em>snapshot</em> of the shard’s keys, which
+writes them into the feed, as requests that recreate them, after the
+changes it already holds. The snapshot works as the log’s rewrite does
+(<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>):
+while it writes, every change goes on reaching the feed, and the replica
+applies the snapshot’s requests and the changes in the order of the
+feed, so each key’s snapshot replaces its earlier changes, and its later
+changes come after. The snapshot’s own requests must not push out
+changes that the replica hasn’t fetched yet, so it writes one key at a
+time, and waits while half the feed is waiting to be fetched:</p>
+<div class="code-file">
+<code>shoal/v14/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> snapshot_to_feed<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="dt">uint64_t</span> snapshot<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> feed <span class="op">=</span> <span class="op">*</span>db<span class="op">.</span>feed<span class="op">;</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// As in the rewrite, every change goes on reaching the feed while the</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// snapshot writes the keys. A replica applies both in the order of the</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// feed, so the snapshot&#39;s requests replace a key&#39;s earlier changes,</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// and its later ones come after.</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>        <span class="dt">size_t</span> position <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span>sstring<span class="op">&gt;</span> keys<span class="op">;</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">do</span> <span class="op">{</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>            <span class="co">// A small table may have thousands of keys, more than the feed</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>            <span class="co">// keeps: take their names, and write them one at a time.</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>            keys<span class="op">.</span>clear<span class="op">();</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>            position <span class="op">=</span> db<span class="op">.</span>data<span class="op">.</span>scan<span class="op">(</span>position<span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> element<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>                keys<span class="op">.</span>emplace_back<span class="op">(</span>element<span class="op">.</span>first<span class="op">.</span>data<span class="op">(),</span> element<span class="op">.</span>first<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>            <span class="op">});</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> key <span class="op">:</span> keys<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>                <span class="co">// Don&#39;t push changes that the replica hasn&#39;t fetched yet</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>                <span class="co">// out of the feed: while half of it waits, wait.</span></span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="op">(!</span><span class="cf">co_await</span> feed<span class="op">.</span>wait_for_fetch<span class="op">(</span>feed<span class="op">.</span>limit<span class="op">()</span> <span class="op">/</span> <span class="dv">2</span><span class="op">,</span> snapshot<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">co_return</span><span class="op">;</span>      <span class="co">// a newer snapshot replaced this one</span></span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span></span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>                <span class="co">// The key may have changed meanwhile, or be gone, which</span></span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>                <span class="co">// the feed has recorded too.</span></span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>                <span class="kw">auto</span> it <span class="op">=</span> db<span class="op">.</span>data<span class="op">.</span>find<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="op">(</span>it <span class="op">!=</span> db<span class="op">.</span>data<span class="op">.</span>end<span class="op">()</span> <span class="op">&amp;&amp;</span> <span class="op">!</span>expired<span class="op">(</span>it<span class="op">-&gt;</span>second<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>                    write_key<span class="op">(</span>feed<span class="op">,</span> key<span class="op">,</span> it<span class="op">-&gt;</span>second<span class="op">);</span></span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span></span>
+<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">while</span> <span class="op">(</span>position <span class="op">!=</span> <span class="dv">0</span><span class="op">);</span></span>
+<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>broken_condition_variable<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Shoal is stopping.</span></span>
+<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>A replica’s connection lands on whichever shard of the primary
+accepts it, so the primary’s handlers run each request on the shard that
+it’s about, with <code>invoke_on()</code>. <code>FETCH</code> takes the
+caller’s deadline, and if the feed has no new changes, it waits for
+some, but answers before the caller would give up, with nothing if
+nothing came: a <em>long poll</em>, which gets a change to the replica
+as soon as it’s made, without the replica asking again and again:</p>
+<div class="code-file">
+<code>shoal/v14/replication.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>primary<span class="op">::</span>primary<span class="op">(</span>sharded<span class="op">&lt;</span>store<span class="op">&gt;&amp;</span> db<span class="op">)</span> <span class="op">:</span> _db<span class="op">(</span>db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Runs func on a shard of the primary&#39;s, for a replica that asked</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// about that shard.</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> on_shard <span class="op">=</span> <span class="op">[</span><span class="kw">this</span><span class="op">]</span> <span class="op">(</span><span class="dt">uint32_t</span> shard<span class="op">,</span> <span class="kw">auto</span> func<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>shard <span class="op">&gt;=</span> this_smp_shard_count<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>            <span class="cf">throw</span> <span class="bu">std::</span>runtime_error<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;no shard </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> shard<span class="op">));</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> _db<span class="op">.</span>invoke_on<span class="op">(</span>shard<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>func<span class="op">));</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    _proto<span class="op">.</span>register_handler<span class="op">(</span>replication_verb<span class="op">::</span>sync<span class="op">,</span> <span class="op">[</span>on_shard<span class="op">]</span> <span class="op">(</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">uint32_t</span> shard<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> on_shard<span class="op">(</span>shard<span class="op">,</span> <span class="op">[]</span> <span class="op">(</span>store<span class="op">&amp;</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> snapshot <span class="op">=</span> s<span class="op">.</span>feed<span class="op">-&gt;</span>start_snapshot<span class="op">();</span></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> offset <span class="op">=</span> s<span class="op">.</span>feed<span class="op">-&gt;</span>end<span class="op">();</span></span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>            <span class="co">// The snapshot runs in the background, in the group of the</span></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>            <span class="co">// log&#39;s rewrite, the other work that looks at every key. It</span></span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>            <span class="co">// holds the store&#39;s background gate, unless Shoal is stopping.</span></span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span><span class="kw">auto</span> holder <span class="op">=</span> s<span class="op">.</span>background<span class="op">.</span>try_hold<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>                <span class="op">(</span><span class="dt">void</span><span class="op">)</span>with_scheduling_group<span class="op">(</span>s<span class="op">.</span>groups<span class="op">.</span>rewrite<span class="op">,</span> <span class="op">[&amp;</span>s<span class="op">,</span> snapshot<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">return</span> snapshot_to_feed<span class="op">(</span>s<span class="op">,</span> snapshot<span class="op">);</span></span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a>                <span class="op">}).</span>finally<span class="op">([</span>holder <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(*</span>holder<span class="op">)]</span> <span class="op">{});</span></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> rpc<span class="op">::</span>tuple<span class="op">&lt;</span><span class="dt">uint32_t</span><span class="op">,</span> <span class="dt">uint64_t</span><span class="op">,</span> <span class="dt">uint64_t</span><span class="op">&gt;(</span></span>
+<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a>                this_smp_shard_count<span class="op">(),</span> s<span class="op">.</span>feed<span class="op">-&gt;</span>id<span class="op">,</span> offset<span class="op">);</span></span>
+<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a>    _proto<span class="op">.</span>register_handler<span class="op">(</span>replication_verb<span class="op">::</span>fetch<span class="op">,</span> <span class="op">[</span>on_shard<span class="op">]</span> <span class="op">(</span></span>
+<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a>            rpc<span class="op">::</span>opt_time_point timeout<span class="op">,</span> <span class="dt">uint32_t</span> shard<span class="op">,</span> <span class="dt">uint64_t</span> feed<span class="op">,</span></span>
+<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a>            <span class="dt">uint64_t</span> offset<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Reply before the replica gives up on the call: with the changes</span></span>
+<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a>        <span class="co">// that came by then, which may be none.</span></span>
+<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> deadline <span class="op">=</span> lowres_clock<span class="op">::</span>now<span class="op">()</span> <span class="op">+</span> max_wait<span class="op">;</span></span>
+<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>timeout<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a>            deadline <span class="op">=</span> <span class="bu">std::</span>min<span class="op">(</span>deadline<span class="op">,</span> <span class="op">*</span>timeout <span class="op">-</span> <span class="dv">100</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> on_shard<span class="op">(</span>shard<span class="op">,</span> <span class="op">[=]</span> <span class="op">(</span>store<span class="op">&amp;</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>s<span class="op">.</span>feed<span class="op">-&gt;</span>id <span class="op">!=</span> feed<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-38"><a href="#cb9-38" aria-hidden="true" tabindex="-1"></a>                <span class="cf">throw</span> <span class="bu">std::</span>runtime_error<span class="op">(</span></span>
+<span id="cb9-39"><a href="#cb9-39" aria-hidden="true" tabindex="-1"></a>                    <span class="st">&quot;not the feed that the replica asked for&quot;</span><span class="op">);</span></span>
+<span id="cb9-40"><a href="#cb9-40" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb9-41"><a href="#cb9-41" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> s<span class="op">.</span>feed<span class="op">-&gt;</span>fetch<span class="op">(</span>offset<span class="op">,</span> max_fetch<span class="op">,</span> deadline<span class="op">);</span></span>
+<span id="cb9-42"><a href="#cb9-42" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb9-43"><a href="#cb9-43" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb9-44"><a href="#cb9-44" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The primary listens on every shard, as Shoal’s own server does, and
+its connections use the LZ4 compressor, of which more below. Stopping it
+first ends the feed’s waits, which would otherwise keep the server
+waiting for them:</p>
+<div class="code-file">
+<code>shoal/v14/replication.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> primary<span class="op">::</span>listen<span class="op">(</span>socket_address address<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    rpc<span class="op">::</span>server_options options<span class="op">;</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    options<span class="op">.</span>compressor_factory <span class="op">=</span> <span class="op">&amp;</span>_lz4<span class="op">;</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    _servers<span class="op">.</span>emplace_back<span class="op">(</span>_proto<span class="op">,</span> options<span class="op">,</span> address<span class="op">);</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> primary<span class="op">::</span>stop<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>    <span class="co">// A replica&#39;s FETCH may be waiting for this shard&#39;s changes: end the</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// wait, which the server would wait for.</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>    _db<span class="op">.</span>local<span class="op">().</span>feed<span class="op">-&gt;</span>stop<span class="op">();</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> server <span class="op">:</span> _servers<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> server<span class="op">.</span>stop<span class="op">();</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>On the replica, <code>FETCH</code> is the source of an input stream:
+a <code>data_source_impl</code> (<a
+href="ch-networking.html#ch-networking">chapter 16</a>), whose
+<code>get()</code> returns the stream’s next buffer, here the next
+changes that <code>FETCH</code> returns. The stream gives them to
+Shoal’s request reader, which parses them as it parses a client’s
+requests, and as it parses the log when Shoal starts:</p>
+<div class="code-file">
+<code>shoal/v14/replication.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The changes of the primary&#39;s shard, from offset on, as a stream, from</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="co">// which Shoal&#39;s request reader reads them, as it reads a client&#39;s requests.</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> fetch_source <span class="kw">final</span> <span class="op">:</span> <span class="kw">public</span> data_source_impl <span class="op">{</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    replica<span class="op">&amp;</span> _replica<span class="op">;</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _feed<span class="op">;</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _offset<span class="op">;</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    fetch_source<span class="op">(</span>replica<span class="op">&amp;</span> r<span class="op">,</span> <span class="dt">uint64_t</span> feed<span class="op">,</span> <span class="dt">uint64_t</span> offset<span class="op">)</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span> _replica<span class="op">(</span>r<span class="op">),</span> _feed<span class="op">(</span>feed<span class="op">),</span> _offset<span class="op">(</span>offset<span class="op">)</span> <span class="op">{}</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span>temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&gt;</span> get<span class="op">()</span> <span class="kw">override</span> <span class="op">{</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> fetch <span class="op">=</span> _replica<span class="op">.</span>_proto<span class="op">.</span>make_client<span class="op">&lt;</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>            sstring <span class="op">(</span><span class="dt">uint32_t</span><span class="op">,</span> <span class="dt">uint64_t</span><span class="op">,</span> <span class="dt">uint64_t</span><span class="op">)&gt;(</span>replication_verb<span class="op">::</span>fetch<span class="op">);</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> changes <span class="op">=</span> <span class="cf">co_await</span> _replica<span class="op">.</span>call<span class="op">([&amp;]</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> client<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>                <span class="cf">return</span> fetch<span class="op">(</span>client<span class="op">,</span> call_timeout<span class="op">,</span> this_shard_id<span class="op">(),</span> _feed<span class="op">,</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a>                             _offset<span class="op">);</span></span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a>            <span class="op">});</span></span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>            <span class="co">// If none came in time, ask again.</span></span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(!</span>changes<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a>                _offset <span class="op">+=</span> changes<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_return</span> <span class="bu">std::</span>move<span class="op">(</span>changes<span class="op">).</span>release<span class="op">();</span></span>
+<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb11-24"><a href="#cb11-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<div class="code-file">
+<code>shoal/v14/replication.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Copies the keys of the primary&#39;s shard, and applies its changes, until</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="co">// the primary can&#39;t go on, or Shoal stops.</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> replica<span class="op">::</span>sync_and_apply<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> sync <span class="op">=</span> _proto<span class="op">.</span>make_client<span class="op">&lt;</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>        rpc<span class="op">::</span>tuple<span class="op">&lt;</span><span class="dt">uint32_t</span><span class="op">,</span> <span class="dt">uint64_t</span><span class="op">,</span> <span class="dt">uint64_t</span><span class="op">&gt;</span> <span class="op">(</span><span class="dt">uint32_t</span><span class="op">)&gt;(</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>            replication_verb<span class="op">::</span>sync<span class="op">);</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>shards<span class="op">,</span> feed<span class="op">,</span> offset<span class="op">]</span> <span class="op">=</span> <span class="cf">co_await</span> call<span class="op">([&amp;]</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> client<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> sync<span class="op">(</span>client<span class="op">,</span> call_timeout<span class="op">,</span> this_shard_id<span class="op">());</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>shards <span class="op">!=</span> this_smp_shard_count<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">throw</span> <span class="bu">std::</span>runtime_error<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>            <span class="st">&quot;the primary has </span><span class="sc">{}</span><span class="st"> shards, and this replica </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> shards<span class="op">,</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>            this_smp_shard_count<span class="op">()));</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The snapshot&#39;s requests replace the keys they write, but the shard</span></span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>    <span class="co">// may have others, which the primary no longer has.</span></span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> apply_replicated<span class="op">(</span>_db<span class="op">,</span> request<span class="op">{</span><span class="st">&quot;FLUSHALL&quot;</span><span class="op">});</span></span>
+<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>    input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> in<span class="op">(</span>data_source<span class="op">(</span></span>
+<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>make_unique<span class="op">&lt;</span>fetch_source<span class="op">&gt;(*</span><span class="kw">this</span><span class="op">,</span> feed<span class="op">,</span> offset<span class="op">)));</span></span>
+<span id="cb12-20"><a href="#cb12-20" aria-hidden="true" tabindex="-1"></a>    request_reader reader<span class="op">(</span>in<span class="op">,</span> _memory<span class="op">,</span> _memory<span class="op">.</span>available_units<span class="op">());</span></span>
+<span id="cb12-21"><a href="#cb12-21" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>exception_ptr error<span class="op">;</span></span>
+<span id="cb12-22"><a href="#cb12-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb12-23"><a href="#cb12-23" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(</span><span class="kw">auto</span> req <span class="op">=</span> <span class="cf">co_await</span> reader<span class="op">.</span>read<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> apply_replicated<span class="op">(</span>_db<span class="op">,</span> <span class="op">*</span>req<span class="op">);</span></span>
+<span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a>        error <span class="op">=</span> <span class="bu">std::</span>current_exception<span class="op">();</span></span>
+<span id="cb12-28"><a href="#cb12-28" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-29"><a href="#cb12-29" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> in<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb12-30"><a href="#cb12-30" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>error<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-31"><a href="#cb12-31" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>rethrow_exception<span class="op">(</span>error<span class="op">);</span></span>
+<span id="cb12-32"><a href="#cb12-32" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-33"><a href="#cb12-33" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The reader asks the stream for more only after every request it read
+before was applied, so the offset of each <code>FETCH</code> is also how
+far the replica has applied the changes. Each request is applied on the
+replica’s shard, as the log’s replay applies it, except
+<code>FLUSHALL</code>: the primary’s shard recorded it when it deleted
+its own keys, and on the replica it deletes only the shard’s keys, not
+every shard’s:</p>
+<div class="code-file">
+<code>shoal/v14/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Executes, on a replica&#39;s shard, a request from the feed of the primary&#39;s</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co">// shard of the same number, which had the same keys. The primary&#39;s shard</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="co">// recorded FLUSHALL when it deleted its own keys: on the replica, it too</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="co">// deletes only this shard&#39;s keys, as replay() does.</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> apply_replicated<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">0</span><span class="op">])</span> <span class="op">==</span> <span class="st">&quot;flushall&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> flush_here<span class="op">(</span>db<span class="op">,</span> <span class="kw">true</span><span class="op">);</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> execute_here<span class="op">(</span>db<span class="op">,</span> find_command<span class="op">(</span>req<span class="op">),</span> req<span class="op">).</span>discard_result<span class="op">();</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>What the replica does when a call fails depends on why it failed,
+which the exceptions of the previous section tell. A connection that
+failed, or a call that took too long, which may mean that the primary is
+gone, is a reason to connect again, and to call again, with the same
+offset, which the primary’s feed still has if it didn’t fall too far
+behind:</p>
+<div class="code-file">
+<code>shoal/v14/replication.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Calls a verb. If the connection fails, or the call takes too long, which</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="co">// may mean that the primary is gone, makes a new connection, and calls</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="co">// again, after a pause, until Shoal stops.</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Call<span class="op">&gt;</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> replica<span class="op">::</span>call<span class="op">(</span>Call call<span class="op">)</span> <span class="op">-&gt;</span> <span class="kw">decltype</span><span class="op">(</span>call<span class="op">(*</span>_client<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>        _stopping<span class="op">.</span>check<span class="op">();</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>_client<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>            rpc<span class="op">::</span>client_options options<span class="op">;</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>            options<span class="op">.</span>compressor_factory <span class="op">=</span> <span class="op">&amp;</span>_lz4<span class="op">;</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>            _client <span class="op">=</span> <span class="bu">std::</span>make_unique<span class="op">&lt;</span>replication_protocol<span class="op">::</span>client<span class="op">&gt;(</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>                _proto<span class="op">,</span> options<span class="op">,</span> _primary<span class="op">);</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span> <span class="cf">co_await</span> call<span class="op">(*</span>_client<span class="op">);</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>rpc<span class="op">::</span>closed_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>            shoal_log<span class="op">.</span>debug<span class="op">(</span><span class="st">&quot;replication: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>rpc<span class="op">::</span>timeout_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>            shoal_log<span class="op">.</span>debug<span class="op">(</span><span class="st">&quot;replication: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> e<span class="op">.</span>what<span class="op">());</span></span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>        _stopping<span class="op">.</span>check<span class="op">();</span>      <span class="co">// stop() stopped the client</span></span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> failed <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>_client<span class="op">);</span></span>
+<span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> failed<span class="op">-&gt;</span>stop<span class="op">();</span></span>
+<span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep_abortable<span class="op">(</span>retry_pause<span class="op">,</span> _stopping<span class="op">);</span></span>
+<span id="cb14-25"><a href="#cb14-25" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>An exception from the primary’s handler, a
+<code>remote_verb_error</code>, means that the primary can’t continue
+this replication: the feed no longer has the offset, or it’s a different
+feed, of a primary that restarted. Then the replica starts again, with
+<code>SYNC</code>:</p>
+<div class="code-file">
+<code>shoal/v14/replication.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Replicates the primary&#39;s shard until Shoal stops. When the primary</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="co">// can&#39;t go on, because it no longer has the changes that this replica</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="co">// needs next, or because it restarted, start again, with a new snapshot.</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> replica<span class="op">::</span>run<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>_stopping<span class="op">.</span>abort_requested<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> sync_and_apply<span class="op">();</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(!</span>_stopping<span class="op">.</span>abort_requested<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>                shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;replication from </span><span class="sc">{}</span><span class="st">: </span><span class="sc">{}</span><span class="st">; starting again&quot;</span><span class="op">,</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>                               _primary<span class="op">,</span> formattable<span class="op">(</span><span class="bu">std::</span>current_exception<span class="op">()));</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> sleep_abortable<span class="op">(</span>retry_pause<span class="op">,</span> _stopping<span class="op">);</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>sleep_aborted<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The replica’s clients get Valkey’s error for any command that changes
+keys, which the command table now marks:</p>
+<div class="code-file">
+<code>shoal/v14/main.cc</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A replica&#39;s keys change only as its primary&#39;s do.</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> r <span class="op">=</span> sstring<span class="op">(</span><span class="st">&quot;-READONLY You can&#39;t write against a read &quot;</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>                 <span class="st">&quot;only replica.</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(!</span>replies<span class="op">.</span>write_now<span class="op">(</span>r<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>    replies<span class="op">.</span>add<span class="op">(</span>make_ready_future<span class="op">&lt;</span>sstring<span class="op">&gt;(</span><span class="bu">std::</span>move<span class="op">(</span>r<span class="op">)),</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>                reader<span class="op">.</span>take_units<span class="op">(),</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_await</span> replies<span class="op">.</span>reserve<span class="op">());</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<pre><code>$ shoal -c2 --port 6379 --replication-port 7000 &amp;
+$ shoal -c2 --port 6380 --dir replica-data --replicaof 127.0.0.1:7000 &amp;
+$ redis-cli -p 6379 RPUSH list a b c
+(integer) 3
+$ redis-cli -p 6380 LRANGE list 0 -1
+1) &quot;a&quot;
+2) &quot;b&quot;
+3) &quot;c&quot;
+$ redis-cli -p 6380 SET x 1
+(error) READONLY You can&#39;t write against a read only replica.</code></pre>
+<p>Shoal 14’s tests start a primary and a replica, and check that the
+replica copies the keys that the primary had, applies its changes, and
+refuses its own clients’ changes; and that it catches up after it
+restarts, after the primary restarts, and after it falls behind by more
+than the backlog, which a test arranges by stopping the replica’s
+process, with <code>SIGSTOP</code>, while the primary changes 10,000
+keys. They also pass against Valkey, whose replica connects to the
+primary’s usual port, with its <code>--replicaof HOST PORT</code>.</p>
+<h2 class="unnumbered"
+id="compression-memory-and-isolation">Compression, memory and
+isolation</h2>
+<p>Both ends of a connection may offer a compressor factory, in their
+<code>client_options</code> and <code>server_options</code>, and when
+the connection opens, they agree on one. Seastar has two LZ4
+compressors: <code>lz4_compressor</code>, from
+<code>&lt;seastar/rpc/lz4_compressor.hh&gt;</code>, which needs each
+message in one contiguous buffer, and so copies a large one together,
+and <code>lz4_fragmented_compressor</code>, which compresses a message
+in its fragments, as it is, from
+<code>&lt;seastar/rpc/lz4_fragmented_compressor.hh&gt;</code>.</p>
+<p>To offer several compressors, either end may use a
+<code>multi_algo_compressor_factory</code>, from
+<code>&lt;seastar/rpc/multi_algo_compressor_factory.hh&gt;</code>: the
+connection uses the first in the client’s list that the server has too.
+ScyllaDB offers a compressor of its own, based on zstd, then both of
+Seastar’s LZ4 compressors. Shoal’s feed is text, the RESP of its
+requests, which compresses well, and Shoal offers the fragmented LZ4
+compressor, which needn’t copy a reply of up to 128 KB together before
+it compresses it.</p>
+<p>A server limits the memory of the requests that it’s handling, with
+the <code>rpc::resource_limits</code> given to it: a request is admitted
+only when the memory it’s estimated to use,
+<code>basic_request_size</code> plus its size times
+<code>bloat_factor</code>, fits in <code>max_memory</code>, and it holds
+that memory until its handler’s reply is sent. A client that sends
+faster than the server handles its requests thus waits for the server,
+which reads no more until memory is freed. A request whose estimate
+alone exceeds <code>max_memory</code> could never be admitted, so the
+server answers it with an error instead. ScyllaDB estimates 1000 bytes
+plus three times a request’s size, and lets requests use up to 8% of a
+shard’s memory.</p>
+<p>A connection’s messages are read, and its handlers run, in one
+scheduling group (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>):
+by default, the group in which the server was created. A client may send
+an <em>isolation cookie</em>, a string in its
+<code>client_options</code>, which the server’s
+<code>resource_limits::isolate_connection</code> function turns into a
+scheduling group for the connection. ScyllaDB has <em>service
+levels</em>, classes of work that its users define, each with its own
+scheduling group, and its own share of the CPU. It sends the reads and
+writes of each service level to another node over connections of their
+own, whose cookie names the service level, so the work that one user’s
+requests cause on other nodes gets that user’s share there too.</p>
+<p>A connection also delivers its messages in order, so a small message
+waits behind a large one sent before it. ScyllaDB sends its verbs over
+five kinds of connections to each node. Gossip, and the other verbs that
+must get through quickly, go on one, and streaming and repair on
+another. Reads and writes go on a third, and the one-way answers to
+writes on a fourth, so they don’t wait behind the writes. Requests for
+distributed aggregation go on a fifth. Each service level has
+connections of its own of the last three kinds.</p>
+<h2 class="unnumbered" id="streams">Streams</h2>
+<p>For large transfers, such as the data that a new node receives, RPC
+has <em>streams</em>: a client makes an
+<code>rpc::sink&lt;T...&gt;</code>, which opens a connection of its own
+to the server, and passes it as an argument of a verb, whose handler
+receives it as an <code>rpc::source&lt;T...&gt;</code>. The client
+writes messages to the sink, and the handler reads them, in order, from
+the source; the handler may return a sink of its own, which the client
+receives as a source, for messages in the other direction. ScyllaDB
+streams data to new nodes this way, and the rows that repair compares. A
+stream’s two ends must be closed by the application: the sink by its
+<code>close()</code>, without which its destructor fails an assertion,
+and aborts the program, and the source by reading it until it ends, with
+an empty optional, or fails. A stream’s connection is closed only when
+both are, even when the stream failed. And the server needs a
+<code>streaming_domain</code>, in its <code>server_options</code>, a
+number that names it on every shard: a stream’s connection may be
+accepted on another shard than the connection of the call that it
+belongs to, and the domain is how it finds that connection’s server.
+Without one, opening a stream fails; ScyllaDB gives each of its servers
+a domain of its own.</p>
+<p>Shoal’s replication could have been a stream from the primary’s
+shard, rather than calls. Calls made it simpler to resume where the
+replica stopped: each <code>FETCH</code> names its offset, and any
+<code>FETCH</code> may be the first on a new connection.</p>
+<h2 class="unnumbered" id="exercises-26">Exercises</h2>
+<ol type="1">
+<li><p>Add Redis’s <code>WAIT numreplicas timeout</code>, which waits
+until the changes that the client made before are applied on at least
+<code>numreplicas</code> replicas, or the timeout passes, in
+milliseconds, and returns how many replicas applied them. Shoal has at
+most one replica, so the answer is 0 or 1. What does the primary know
+about what the replica applied?</p></li>
+<li><p>A replica’s <code>FETCH</code> lands on any shard of the primary,
+which then passes it to the right shard. Make each connection land on
+the right shard instead, as ScyllaDB does. Look at
+<code>server_options::load_balancing_algorithm</code>, and at the local
+address of the client’s constructor.</p></li>
+<li><p>Encrypt the replication protocol with TLS, using the certificate
+options that Shoal’s own port uses (<a
+href="ch-networking.html#ch-networking">chapter 16</a>). Check that
+compression still works.</p></li>
+<li><p>Why must a replica have as many shards as its primary? What would
+a replica with a different number of shards have to do differently, and
+which requests of the feed would be hard to apply?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-http.html">Chapter 26: HTTP</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="part-production.html">Part VII: From development to production</a></span>
+</nav>
+</body>
+</html>

@@ -1,0 +1,1315 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 5: How Seastar runs your code – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-coroutines.html" />
+  <link rel="next" href="ch-futures-and-promises.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-coroutines.html" accesskey="p">Chapter 4: Coroutines</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-futures-and-promises.html" accesskey="n">Chapter 6: Futures and promises</a></span>
+</nav>
+<main>
+<h1 data-number="5" id="ch-how-seastar-runs-your-code"><span
+class="header-section-number">5</span> How Seastar runs your code</h1>
+<p>The previous chapters said that while a coroutine waits, its shard
+runs other work. This chapter explains what that other work is, in what
+order it runs, when the shard checks the network for new requests, and
+what happens when code doesn’t give up the CPU for a while. That last
+question matters more than it seems. Then we use what we learned to add
+two commands to Shoal, <code>KEYS</code> and <code>FLUSHALL</code>,
+whose obvious implementations would freeze the whole server for tens of
+milliseconds at a time. Finally, we look at how Seastar talks to the
+operating system’s kernel.</p>
+<h2 class="unnumbered" id="the-reactor">The reactor</h2>
+<p>Each shard has a single thread, and on that thread runs a loop that
+Seastar calls the <em>reactor</em>. Everything that a shard does, it
+does because the reactor called it.</p>
+<h3 class="unnumbered" id="tasks">Tasks</h3>
+<p>The unit of work that the reactor runs is a <em>task</em>: a small
+object that knows how to run a piece of code. The reactor keeps a queue
+of tasks that are ready to run, and runs them one after the other, in
+the order in which they became ready. (An application can divide its
+tasks into several queues, and tell the reactor how to share the CPU
+among them; that’s the subject of <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>.
+Until then, there is one queue.)</p>
+<p>When a coroutine suspends at a <code>co_await</code>, waiting for a
+future, the future remembers the coroutine. When the future becomes
+available, it doesn’t resume the coroutine right away: it puts the
+coroutine in the queue, as a task. (The coroutine’s frame is itself the
+task, so this doesn’t even need to allocate memory.) Later, when the
+reactor reaches it, running the task resumes the coroutine, from the
+point where it stopped, until it suspends again or ends. The same
+happens to a timer that expires, to data that arrives on a connection,
+and to everything else that a coroutine may wait for: something that
+happened makes a future available, and the code that waited for it
+becomes a task in the queue.</p>
+<p>Running a task is just a function call, and the reactor never
+interrupts a task in the middle. A task gives back the CPU only by
+returning: when its coroutine suspends at a <code>co_await</code>, or
+ends. This is what <a
+href="ch-case-for-seastar.html#ch-case-for-seastar">chapter 1</a> called
+a cooperative scheduler, and the rest of this chapter is about its
+consequences.</p>
+<h3 class="unnumbered" id="the-loop">The loop</h3>
+<p>The reactor repeats three steps, over and over (<a
+href="#fig:reactor-loop">Figure 5.1</a>):</p>
+<ol type="1">
+<li><strong>Run tasks.</strong> It runs the tasks in the queue, one
+after the other, including tasks that the running tasks make ready. It
+stops when the queue is empty, or when it has been running tasks for too
+long, as we will see below.</li>
+<li><strong>Poll.</strong> It checks for everything that may have
+happened in the meantime: data that arrived on network connections, new
+connections, disk reads and writes that completed, timers that expired,
+messages from other shards. Each of these makes futures available, and
+so puts more tasks in the queue. Polling also sends the data that output
+streams flushed: this is where the batched flushes of <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> leave.</li>
+<li><strong>Sleep, if there’s nothing to do.</strong> If polling found
+nothing, and the queue is empty, there is nothing for the shard to do
+until something happens. The reactor doesn’t go to sleep immediately: it
+keeps polling for a short while, and only then asks the kernel to put
+the thread to sleep until something happens.</li>
+</ol>
+<figure id="fig:reactor-loop">
+<img src="figures/reactor-loop.svg"
+alt="The reactor’s loop. It runs the ready tasks until the queue is empty or the task quota is used up, and then polls for everything that may have happened, which makes more tasks ready. Only when polling finds nothing for a while does the thread go to sleep." />
+<figcaption>Figure 5.1: The reactor’s loop. It runs the ready tasks
+until the queue is empty or the task quota is used up, and then polls
+for everything that may have happened, which makes more tasks ready.
+Only when polling finds nothing for a while does the thread go to
+sleep.</figcaption>
+</figure>
+<p>Each of the things that the reactor checks in the second step is a
+<em>poller</em>, a small object that knows how to check for one kind of
+event. An application rarely writes pollers of its own, but it helps to
+know that they exist, because it explains when things happen. For
+example, a request that arrives while the reactor is running tasks isn’t
+noticed until the next poll.</p>
+<h3 class="unnumbered" id="polling-and-sleeping">Polling, and
+sleeping</h3>
+<p>Why does the reactor poll before it sleeps? Asking the kernel to wake
+up a sleeping thread when something happens takes time: the kernel must
+notice the event, schedule the thread, and often bring the core back
+from a power-saving state. On a busy server, these delays add up to a
+noticeable part of each request’s latency. Polling, checking for events
+without waiting, is much faster, and on a server that is busy anyway, it
+costs nothing: there is almost always something to find.</p>
+<p>So the reactor polls for a while before it sleeps: by default, for
+200 microseconds. Under the Xen hypervisor, which Seastar recognizes by
+the file <code>/sys/hypervisor/type</code>, waking a thread is slower
+still, and the default is 2 milliseconds; other virtual machines, such
+as KVM’s, have no such file and get the 200 microseconds. The option
+<code>--idle-poll-time-us</code> changes that time,
+<code>--poll-mode</code> makes the reactor never sleep at all, and
+<code>--overprovisioned</code> turns polling off, among other things,
+for machines where the shards share their cores with other programs:
+laptops, containers, and virtual machines whose cores aren’t dedicated
+to them. It’s also the option for tests, which often run several
+servers, and their clients, on one machine: servers that poll would
+fight over its cores, and slow down each other’s tests. ScyllaDB’s test
+framework starts every server it tests with
+<code>--overprovisioned</code>, and so does Shoal’s, from version 6
+on.</p>
+<p>One consequence surprises people who meet Seastar for the first time.
+A Seastar server that answers a few thousand requests a second may
+appear, in <code>top</code>, to use its cores fully, because between
+requests it polls rather than sleeps. That time is spent looking for
+work, not doing it, so <code>top</code> can’t tell you how loaded a
+Seastar application is. Its metrics can:
+<code>seastar_reactor_utilization</code> tells how much of the time each
+shard spent doing work. (<a
+href="ch-observability.html#ch-observability">Chapter 28</a> is about
+metrics.) Exercise 3 shows the difference.</p>
+<h3 class="unnumbered" id="the-task-quota">The task quota</h3>
+<p>The reactor runs tasks until the queue is empty, but a busy server’s
+queue may never be empty: every task it runs may make others ready. If
+the reactor waited for the queue to empty before polling, a new request,
+or a timer that expired, could wait for a very long time. So the reactor
+limits how long it runs tasks before it polls again. That limit is the
+<em>task quota</em>: half a millisecond by default, changed with
+<code>--task-quota-ms</code>.</p>
+<p>Why half a millisecond? A shorter quota makes the reactor poll more
+often, so a new request, or an expired timer, waits less for its turn.
+But each poll, and each time a task gives up the CPU, costs a little, so
+a shorter quota leaves less of the CPU for the work itself. Half a
+millisecond is a compromise that came from experience. Seastar’s first
+quota measured in time, in 2015, was 2 milliseconds, and in 2018 it was
+lowered to half a millisecond, which ScyllaDB had been using “for a long
+time”. Exercise 2 at the end of this chapter measures both sides of the
+compromise.</p>
+<p>How does the reactor know that the quota is used up? A timer fires
+every half a millisecond, and when it fires, it raises a flag. After
+each task, the reactor checks the flag, and if it is raised, the reactor
+stops running tasks, polls, and lowers the flag. A program can check the
+same flag by calling <code>seastar::need_preempt()</code>, from
+<code>&lt;seastar/core/preempt.hh&gt;</code>, which returns true when
+the reactor would like the running task to give the CPU back.</p>
+<p>Note what the flag cannot do: it can’t stop a task that is running.
+The reactor checks it only between tasks, so a task that runs for a long
+time without returning keeps the CPU however long it takes. Only the
+task itself can check <code>need_preempt()</code> and decide to give the
+CPU back, as we will see in a moment.</p>
+<div class="sidebar">
+<p><strong>How <code>need_preempt()</code> can be so cheap.</strong>
+Code that wants to give up the CPU on time must check
+<code>need_preempt()</code> often, so it had better be cheap. It is: it
+reads two numbers from memory and compares them, with no system call and
+no atomic instruction. With the <code>io_uring</code> and
+<code>linux-aio</code> backends, which the end of this chapter
+describes, the kernel itself raises the flag: Seastar asks the kernel to
+report the timer’s expiry by adding an entry to a small ring of events
+in the program’s memory, and the two numbers that
+<code>need_preempt()</code> compares are that ring’s head and tail. The
+same ring also reports a second timer of the kernel’s, which the reactor
+sets for the earliest of the program’s own
+<code>std::chrono::steady_clock</code> timers, such as the one behind
+<code>seastar::sleep()</code>. So when such a timer is due, the flag
+goes up too, and the running tasks yield early, letting the timer fire
+on time rather than up to half a millisecond late. That is one wakeup
+for the earliest expiration time, however many timers share it, and
+timers on the cheaper <code>lowres_clock</code>, which <a
+href="ch-time.html#ch-time">chapter 9</a> describes, never raise the
+flag. With the <code>epoll</code> backend, a helper thread waits for
+both of the kernel’s timers and raises the flag instead.</p>
+</div>
+<h2 class="unnumbered" id="when-a-coroutine-gives-up-the-cpu">When a
+coroutine gives up the CPU</h2>
+<p>A coroutine gives up the CPU when its task returns: when it suspends
+at a <code>co_await</code>, or ends. The rules for when a
+<code>co_await</code> suspends are the key to everything in this
+chapter:</p>
+<ul>
+<li><code>co_await</code> on a future that <strong>isn’t
+available</strong> always suspends: the coroutine has nothing to do
+until the future is available.</li>
+<li><code>co_await</code> on a future that <strong>is available</strong>
+suspends only if <code>need_preempt()</code> is true. Then the coroutine
+goes to the back of the queue, as a task that is ready to run, so the
+reactor can poll and other tasks can run. Otherwise, it simply
+continues, at almost no cost.</li>
+</ul>
+<p>The second rule is what makes most Seastar code give up the CPU on
+time without any effort: every <code>co_await</code> is a <em>preemption
+point</em>, a place where a coroutine may yield, and a loop that
+<code>co_await</code>s something on every iteration yields by itself
+when its quota runs out. The rest of the list covers the special
+cases:</p>
+<table>
+<colgroup>
+<col style="width: 66%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th style="text-align: left;">What the code does</th>
+<th style="text-align: left;">Gives up the CPU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>co_await f</code>, if <code>f</code>
+isn’t available</td>
+<td style="text-align: left;">Always</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>co_await f</code>, if <code>f</code>
+is available</td>
+<td style="text-align: left;">If <code>need_preempt()</code></td>
+</tr>
+<tr>
+<td
+style="text-align: left;"><code>co_await coroutine::maybe_yield()</code></td>
+<td style="text-align: left;">If <code>need_preempt()</code></td>
+</tr>
+<tr>
+<td
+style="text-align: left;"><code>co_await seastar::yield()</code></td>
+<td style="text-align: left;">Always</td>
+</tr>
+<tr>
+<td
+style="text-align: left;"><code>co_await coroutine::without_preemption_check(f)</code></td>
+<td style="text-align: left;">Never, if <code>f</code> is available</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>f.then(...)</code> (<a
+href="ch-continuations.html#ch-continuations">chapter 23</a>)</td>
+<td style="text-align: left;">Never, if <code>f</code> is available</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>f.get()</code> in a Seastar thread
+(<a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>)</td>
+<td style="text-align: left;">Never, if <code>f</code> is available</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>thread::maybe_yield()</code> in a
+Seastar thread</td>
+<td style="text-align: left;">If <code>need_preempt()</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">Code without <code>co_await</code>, such
+as a loop</td>
+<td style="text-align: left;">Never</td>
+</tr>
+</tbody>
+</table>
+<p><code>coroutine::maybe_yield()</code>, from
+<code>&lt;seastar/coroutine/maybe_yield.hh&gt;</code>, is for loops that
+have nothing to <code>co_await</code>: it gives up the CPU only when the
+quota is used up, so it can be called on every iteration of even a tight
+loop. For example, this coroutine counts the lines that contain a
+word:</p>
+<div class="code-file">
+<code>examples/how-seastar-runs-your-code/count-lines.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Counts the lines that contain word. The loop has nothing to co_await, so</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="co">// it calls coroutine::maybe_yield() to give up the CPU when its quota is</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="co">// used up.</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;</span> count_lines_containing<span class="op">(</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>string<span class="op">&gt;</span> lines<span class="op">,</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>                                      <span class="bu">std::</span>string word<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> count <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> line <span class="op">:</span> lines<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>line<span class="op">.</span>contains<span class="op">(</span>word<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>            count<span class="op">++;</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> count<span class="op">;</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Given two million lines, it counts for about 13 milliseconds. The
+example runs another task at the same time, which counts its turns, and
+that task gets the CPU 22 times during the count, about once per quota.
+Without the <code>co_await coroutine::maybe_yield()</code>, the other
+task gets its turn only once the count is over. Notice that the
+coroutine takes its lines by value, so it owns them. While it has given
+up the CPU, other tasks run, and if one of them could change the vector,
+the loop’s iterator could be left pointing at freed memory; we will see
+this happen later in this chapter, with Shoal’s <code>KEYS</code>
+command.</p>
+<p><code>seastar::yield()</code>, from
+<code>&lt;seastar/util/later.hh&gt;</code>, gives up the CPU every time,
+and is rarely what you want. And
+<code>coroutine::without_preemption_check()</code> is the opposite of
+<code>coroutine::maybe_yield()</code>: it tells <code>co_await</code> to
+use an available future’s result immediately, even when the quota is
+used up, for the rare code where continuing is more important than
+letting other tasks run. Rarer still is
+<code>seastar::check_for_io_immediately()</code>, from
+<code>&lt;seastar/util/later.hh&gt;</code>, which raises the
+<code>need_preempt()</code> flag itself and yields, so that the reactor
+polls as soon as the running task returns. The table’s rows with
+<code>then()</code> and with Seastar threads come from styles of Seastar
+code that <a
+href="ch-continuations.html#ch-continuations">chapter 23</a> and <a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>
+describe, and are here so that this table is complete.</p>
+<p>One more rule concerns debug builds. In Seastar’s <code>debug</code>
+mode, <code>need_preempt()</code> always returns true, so every
+<code>co_await</code> suspends, even on an available future, and
+continuations are always scheduled through the queue. And the queue
+isn’t kept in order: each task that becomes ready swaps places with a
+random task already in the queue, so tasks don’t run in the order in
+which they became ready. Coroutines are interleaved much more often than
+in a release build, and in an order that changes from run to run. This
+makes debug builds slow, but also very good at finding bugs that appear
+only when other code runs at the “wrong” moment, or that silently depend
+on an order that Seastar doesn’t promise.</p>
+<h3 class="unnumbered" id="an-experiment">An experiment</h3>
+<p>The program <code>preemption.cc</code>, in the book’s examples, puts
+the table to the test. It runs a <em>heartbeat</em>, a coroutine that
+sleeps for a millisecond at a time, and measures how late it wakes
+up:</p>
+<div class="code-file">
+<code>examples/how-seastar-runs-your-code/preemption.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Wakes up every millisecond, until told to stop, and measures how late it</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="co">// woke up.</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> heartbeat<span class="op">(</span><span class="at">const</span> <span class="dt">bool</span><span class="op">&amp;</span> stop<span class="op">,</span> <span class="dt">clock_type</span><span class="op">::</span>duration<span class="op">&amp;</span> latest<span class="op">,</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>                   <span class="dt">int</span><span class="op">&amp;</span> beats<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>stop<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> expected <span class="op">=</span> <span class="dt">clock_type</span><span class="op">::</span>now<span class="op">()</span> <span class="op">+</span> <span class="dv">1</span><span class="bu">ms</span><span class="op">;</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">1</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>        latest <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>latest<span class="op">,</span> <span class="dt">clock_type</span><span class="op">::</span>now<span class="op">()</span> <span class="op">-</span> expected<span class="op">);</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>        beats<span class="op">++;</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>and, at the same time, a second of computation, in one of several
+ways chosen by the <code>--work</code> option. The computation is made
+of small pieces: <code>compute()</code> is a function that calculates
+for less than a microsecond, and <code>compute_coroutine()</code> is the
+same calculation as a coroutine, which never suspends:</p>
+<div class="code-file">
+<code>examples/how-seastar-runs-your-code/preemption.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Less than a microsecond of computation.</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="dt">uint64_t</span> compute<span class="op">(</span><span class="dt">uint64_t</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">400</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        x <span class="op">^=</span> x <span class="op">&gt;&gt;</span> <span class="dv">31</span><span class="op">;</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        x <span class="op">*=</span> <span class="bn">0x9e3779b97f4a7c15</span><span class="op">;</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> x<span class="op">;</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="co">// The same, as a coroutine that never waits.</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;</span> compute_coroutine<span class="op">(</span><span class="dt">uint64_t</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> compute<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>work()</code> calls one of them again and again until the
+second is over, giving up the CPU in the way that <code>--work</code>
+chose:</p>
+<div class="code-file">
+<code>examples/how-seastar-runs-your-code/preemption.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="dt">uint64_t</span> result<span class="op">;</span>    <span class="co">// keeps the compiler from skipping the computation</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="co">// Computes until the deadline, and returns how many times it called</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="co">// compute(). How it lets the rest of the shard run depends on &quot;how&quot;.</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;</span> work<span class="op">(</span><span class="bu">std::</span>string how<span class="op">,</span> <span class="dt">clock_type</span><span class="op">::</span>time_point deadline<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> x <span class="op">=</span> <span class="dv">1</span><span class="op">,</span> n <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="dt">clock_type</span><span class="op">::</span>now<span class="op">()</span> <span class="op">&lt;</span> deadline<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>how <span class="op">==</span> <span class="st">&quot;plain&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>            x <span class="op">=</span> compute<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>how <span class="op">==</span> <span class="st">&quot;maybe_yield&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>            x <span class="op">=</span> compute<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>how <span class="op">==</span> <span class="st">&quot;yield&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>            x <span class="op">=</span> compute<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> yield<span class="op">();</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>how <span class="op">==</span> <span class="st">&quot;coroutine&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>            x <span class="op">=</span> <span class="cf">co_await</span> compute_coroutine<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>how <span class="op">==</span> <span class="st">&quot;without_preemption_check&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> f <span class="op">=</span> compute_coroutine<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a>            x <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>without_preemption_check<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>f<span class="op">));</span></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>how <span class="op">==</span> <span class="st">&quot;block&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>this_thread::sleep_for<span class="op">(</span><span class="dv">1</span><span class="bu">s</span><span class="op">);</span></span>
+<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>            <span class="cf">throw</span> <span class="bu">std::</span>invalid_argument<span class="op">(</span><span class="st">&quot;unknown --work: &quot;</span> <span class="op">+</span> how<span class="op">);</span></span>
+<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>        n<span class="op">++;</span></span>
+<span id="cb4-27"><a href="#cb4-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-28"><a href="#cb4-28" aria-hidden="true" tabindex="-1"></a>    result <span class="op">=</span> x<span class="op">;</span></span>
+<span id="cb4-29"><a href="#cb4-29" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> n<span class="op">;</span></span>
+<span id="cb4-30"><a href="#cb4-30" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Here are the results, on one shard, on the laptop, the best of three
+runs (except for <code>yield</code>’s most delayed heartbeat, which
+varied from run to run):</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th><code>--work</code></th>
+<th>Calls to <code>compute()</code></th>
+<th>Heartbeats</th>
+<th>Most delayed heartbeat</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>plain</code></td>
+<td>2,257,000</td>
+<td>1</td>
+<td>1 second late</td>
+</tr>
+<tr>
+<td><code>maybe_yield</code></td>
+<td>2,268,000</td>
+<td>668</td>
+<td>0.5 ms late</td>
+</tr>
+<tr>
+<td><code>yield</code></td>
+<td>2,206,000</td>
+<td>999</td>
+<td>0.01–0.10 ms late</td>
+</tr>
+<tr>
+<td><code>coroutine</code></td>
+<td>2,198,000</td>
+<td>668</td>
+<td>0.5 ms late</td>
+</tr>
+<tr>
+<td><code>without_preemption_check</code></td>
+<td>2,199,000</td>
+<td>1</td>
+<td>1 second late</td>
+</tr>
+<tr>
+<td><code>block</code></td>
+<td>1</td>
+<td>1</td>
+<td>1 second late</td>
+</tr>
+</tbody>
+</table>
+<p>With <code>plain</code>, the loop never gives up the CPU, so the
+heartbeat can’t run until the second of computation is over, and then it
+runs once, a second late. <code>without_preemption_check</code> and
+<code>block</code>, which calls
+<code>std::this_thread::sleep_for()</code> for a second, have the same
+effect.</p>
+<p>With <code>maybe_yield</code> and <code>coroutine</code>, the work
+gives up the CPU whenever the quota is used up, and the heartbeat is
+never more than about one task quota late. Why does it beat only 668
+times in a second, and not a thousand (<a
+href="#fig:heartbeat">Figure 5.2</a>)? When the heartbeat’s timer
+expires, the work yields, and the reactor polls and finds the expired
+timer. But the work went to the back of the queue <em>before</em> the
+poll, and the heartbeat, which became ready during the poll, is behind
+it. So the work runs for another full quota, and only then does the
+heartbeat get its turn: every beat is about half a millisecond late.
+This is the price of the task quota: a task that becomes ready may wait
+for a quota’s worth of work by each task ahead of it in the queue.</p>
+<p>With <code>yield</code>, the work gives up the CPU after every
+computation, so the heartbeat runs almost as soon as its timer expires.
+Yielding two million times a second cost only about 2% of the
+computation, less than ten nanoseconds per yield. But a shorter task
+quota gives the same benefit to every task, without changing any code
+(see exercise 2).</p>
+<figure id="fig:heartbeat">
+<img src="figures/heartbeat.svg"
+alt="The first milliseconds of preemption.cc, for three kinds of --work. Light bars are the work, a tall dark mark is a heartbeat, and a triangle is its timer expiring. With plain, the heartbeat waits for the whole second. With maybe_yield, the work yields when the timer expires, but it is ahead of the heartbeat in the queue and runs for one more quota, so every beat is half a millisecond late, and beats come every 1.5 milliseconds. With yield, the heartbeat runs almost as soon as its timer expires." />
+<figcaption>Figure 5.2: The first milliseconds of
+<code>preemption.cc</code>, for three kinds of <code>--work</code>.
+Light bars are the work, a tall dark mark is a heartbeat, and a triangle
+is its timer expiring. With <code>plain</code>, the heartbeat waits for
+the whole second. With <code>maybe_yield</code>, the work yields when
+the timer expires, but it is ahead of the heartbeat in the queue and
+runs for one more quota, so every beat is half a millisecond late, and
+beats come every 1.5 milliseconds. With <code>yield</code>, the
+heartbeat runs almost as soon as its timer expires.</figcaption>
+</figure>
+<h2 class="unnumbered" id="stalls">Stalls</h2>
+<p>When a task runs for a long time without giving up the CPU, nothing
+else on its shard runs: no other request is served, no timer fires, no
+reply leaves. We call this situation a <em>stall</em>. A stall of a few
+milliseconds is invisible in throughput, but it adds a few milliseconds
+to the latency of every request that arrives during it, and the server’s
+users notice this latency.</p>
+<div class="sidebar">
+<p><strong>Tail latency.</strong> A server doesn’t answer every request
+in the same time: most requests are answered quickly, and a few slowly.
+So its latency is described by <em>percentiles</em>. The median, or 50th
+percentile (p50), is the latency that half of the requests beat; the
+99th percentile (p99) is the latency that 99% of them beat; and so on,
+to p99.9 and beyond. The slowest requests, those beyond p99 or so, are
+the distribution’s <em>tail</em>. Stalls hurt the tail, and hardly
+anything else. Suppose that a server answers each request in 0.1
+milliseconds, but stalls for 25 milliseconds once a second. The 2.5% of
+the requests that arrive during a stall wait until it ends: up to 25
+milliseconds for a request that arrives at its start, and hardly at all
+for one that arrives at its end. The slowest 1% of all the requests are
+the 40% of these that arrived first, and they wait between 15 and 25
+milliseconds. So p99 is about 15 milliseconds, 150 times the usual
+latency, while p50 doesn’t change, and the average grows by only 0.3
+milliseconds.</p>
+<p>The tail matters more than its size suggests, because a user’s
+request, such as loading a web page, often waits for many requests to
+servers, and is as slow as the slowest of them. Jeffrey Dean and Luiz
+André Barroso, in “The Tail at Scale” (<em>Communications of the
+ACM</em>, February 2013), give an example: if one request in a hundred
+to a server is slow, then a user’s request that waits for a hundred such
+servers is slow 63% of the time. This is why a server’s latency is
+judged by its p99 or p99.9 rather than by its average, and why a Seastar
+server must avoid stalls even if they delay only one request in a
+hundred.</p>
+</div>
+<h3 class="unnumbered" id="the-stall-detector">The stall detector</h3>
+<p>Because stalls cause high latency, especially high tail latency,
+Seastar helps you find them, with its built-in <em>stall detector</em>.
+When a task runs for longer than 25 milliseconds, the stall detector
+writes a message to the log, with a backtrace of the code that is
+running, to help you find the source of the stall so you can fix it.
+Running <code>preemption</code> with <code>--work plain</code>
+writes:</p>
+<pre><code>Reactor stalled for 66 ms on shard 0, in scheduling group main. Backtrace: 0x4e093e 0x4920f0 0x49261d 0x4928c9 /lib64/libc.so.6+0x19faf 0x42baad 0x42be23 ...
+Reactor stalled for 124 ms on shard 0, in scheduling group main. Backtrace: ...
+Reactor stalled for 233 ms on shard 0, in scheduling group main. Backtrace: ...
+Reactor stalled for 442 ms on shard 0, in scheduling group main. Backtrace: ...
+Reactor stalled for 853 ms on shard 0, in scheduling group main. Backtrace: ...</code></pre>
+<p>These five reports are all about one stall: the second of work, which
+ran in a single task. The detector reports a long stall several times,
+at intervals that double each time, so the reports show where the
+stalled task was at each point, and how long the stall had lasted so
+far. So 853 milliseconds isn’t the stall’s length, only how long it had
+lasted at the last report: it went on until the work ended, after about
+a second, and the stall ended before the next report was due, at about
+1.65 seconds. The doubling lasts only as long as the stall; the next
+stall is reported at the usual intervals again. The backtraces are
+addresses in the program; <a
+href="ch-debugging-and-profiling.html#ch-debugging-and-profiling">chapter 31</a>
+shows how to turn them into function names and source lines.</p>
+<p>Why was the first report written after 66 milliseconds, and not 25?
+The detector doesn’t watch the running task all the time. It checks at
+intervals of 25 milliseconds of CPU time plus 30% to spare, 32.5
+milliseconds in all, and reports a stall only if no task finished during
+a whole interval. Here, another task finished during the first interval,
+just before the work began, so the first interval with no finished task
+ended at the second check, at about 65 milliseconds. The following
+reports came after intervals of 57.5, 107.5, 207.5 and 407.5
+milliseconds: 50, 100, 200 and 400, each with the same 7.5 milliseconds
+to spare.</p>
+<p>The 25 millisecond threshold can be changed with
+<code>--blocked-reactor-notify-ms</code>. To keep the log readable, the
+detector writes at most five reports a minute, a number set by
+<code>--blocked-reactor-reports-per-minute</code>. The limit counts
+reports, not stalls, so a single long stall, like the one above, can use
+up the whole minute’s reports. When the minute is over, the count starts
+again, and the detector writes how many reports it left out, in a line
+such as <code>Rate-limit: suppressed 3 backtraces on shard 0</code>.</p>
+<p>Remember the message that every Seastar program of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+printed when it started, about a “perf-based stall detector”? Seastar
+prefers to watch for stalls with the kernel’s performance-monitoring
+interface, because then the report of a stall inside a system call shows
+where in the kernel the time went, too. This needs
+<code>/proc/sys/kernel/perf_event_paranoid</code> to be 1 or less (most
+distributions set it to 2), or root privileges (precisely, the
+<code>CAP_PERFMON</code> capability). Otherwise, Seastar falls back to
+an ordinary timer, which reports the same stalls, without the kernel’s
+part of the backtrace.</p>
+<p>Either way, the detector measures the CPU time that the shard’s
+thread uses, so it can’t see a thread that sleeps in a system call. With
+<code>--work block</code>, the heartbeat waited a whole second, but the
+detector reported nothing: the thread slept for that whole second, and
+used no CPU. So the stall detector catches code that runs too long, but
+not a call that blocks. Such calls are easy to avoid, though: Seastar
+code shouldn’t make blocking system calls at all, and the next section
+lists the usual ones and their replacements. Code that must use a
+library that blocks can run it in a separate operating-system thread,
+outside the reactor, as <a
+href="ch-outside-world.html#ch-outside-world">chapter 21</a> shows.</p>
+<h3 class="unnumbered" id="what-never-block-really-means">What “never
+block” really means</h3>
+<p>Now we can say precisely what Seastar code must avoid. Each of these
+stops a shard, and with it every connection, every timer and every
+background task on that shard:</p>
+<ul>
+<li><strong>Blocking system calls.</strong> The C library’s
+<code>sleep()</code>, reading a file with <code>read()</code>,
+<code>fsync()</code>, looking up a host name with
+<code>getaddrinfo()</code>, and many more may wait for the disk or the
+network. Seastar has non-blocking replacements for all that a server
+usually needs: <code>seastar::sleep()</code>, its own file API (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>),
+its own DNS resolver. The stall detector doesn’t see blocking, so you
+must know what your code calls.</li>
+<li><strong>Page faults that wait for the disk.</strong> Even a memory
+access can block. If a file is mapped into memory with
+<code>mmap()</code>, reading a part of it that isn’t in memory makes the
+kernel read it from the disk, and the whole thread, so the whole shard,
+waits, as in a <code>read()</code> call, but with no call in the code to
+warn you. Memory that the kernel has swapped out to disk is the same. So
+Seastar code reads files with Seastar’s file API rather than mapping
+them, and <code>--lock-memory</code> tells Seastar to lock its memory,
+so that the kernel never swaps it out. Like other blocking, these waits
+are invisible to the stall detector.</li>
+<li><strong>Locks for threads.</strong> A <code>std::mutex</code> that
+another thread holds blocks the shard until it’s released. Within a
+shard, there are no other threads to protect anything from, and shards
+don’t share data, so Seastar code doesn’t need such locks. When
+coroutines on the same shard need to coordinate, they use Seastar’s own
+semaphores and locks, which make a coroutine wait instead of the thread
+(<a href="ch-coordination.html#ch-coordination">chapter 10</a>).</li>
+<li><strong>Long loops.</strong> A loop over a million items, or a
+library call that works on a huge input, such as compressing a large
+buffer, runs for as long as it takes. Such loops must yield, as we do in
+Shoal below.</li>
+<li><strong>Destroying a huge container.</strong> Destroying a container
+destroys its elements one by one, in a loop as long as any other.
+Clearing a hash table of a million keys is a loop of a million steps, as
+Shoal’s <code>FLUSHALL</code> shows below. Large Seastar applications
+have learned this lesson repeatedly, and each has its own functions to
+destroy large containers gradually.</li>
+</ul>
+<h2 class="unnumbered" id="one-thread-many-coroutines">One thread, many
+coroutines</h2>
+<p>There is a good side to this discipline, and it is a big one. Within
+a shard, only one task runs at a time, and a task is never interrupted.
+So between two <code>co_await</code>s, a coroutine’s code runs as if
+nothing else existed: no other code can change the data it looks at, and
+no data race is possible. Seastar code needs no locks or atomic
+operations to protect a shard’s own data, and is free of a whole class
+of bugs that make multithreaded programming so hard.</p>
+<p>The price is that every <code>co_await</code> is a point where this
+guarantee ends. While a coroutine is suspended, other tasks run, and may
+change anything the coroutine looks at. And as the table above shows,
+<em>any</em> <code>co_await</code> may suspend, not only those that wait
+for something: a <code>co_await</code> on a future that is already
+available yields when the quota is used up. So a coroutine can’t assume
+that anything it saw before a <code>co_await</code> is still true after
+it. Shoal is about to give us an example.</p>
+<h2 class="unnumbered" id="shoal-version-2">Shoal, version 2</h2>
+<p>Version 2 adds two commands to Shoal.<a href="#fn1"
+class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a>
+<code>KEYS pattern</code> lists the keys that match a pattern, in which
+<code>*</code> matches any string, <code>?</code> any single character,
+and brackets a set of characters, such as <code>[abc]</code>,
+<code>[a-z]</code> or <code>[^0-9]</code>. <code>FLUSHALL</code> deletes
+all the keys. Neither is a command that a production server should see
+often, and the Redis documentation warns against using <code>KEYS</code>
+in production. But both are useful to people, for example when they
+explore or clean up a database, and they are good examples of the work
+that every server must sometimes do: work on all the data in one
+step.</p>
+<p>Both commands may take long, so their functions are different from
+the other commands’: instead of returning a reply, they are coroutines
+that write the reply to the client’s output stream. So each entry in the
+table of commands now has room for a function of either kind,
+<code>run</code> for a quick command and <code>run_long</code> for one
+that may take long:</p>
+<div class="code-file">
+<code>shoal/v2/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A command: how many words its requests have, counting the command&#39;s own</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co">// name (a negative number -n means at least n), and the function that</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="co">// executes it. A quick command returns its reply; a command that may take</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="co">// long writes its reply itself, and returns a future that becomes</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="co">// available when it&#39;s done.</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> command <span class="op">{</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> arity<span class="op">;</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    sstring <span class="op">(*</span>run<span class="op">)(</span>store<span class="op">&amp;,</span> <span class="at">const</span> request<span class="op">&amp;)</span> <span class="op">=</span> <span class="kw">nullptr</span><span class="op">;</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> <span class="op">(*</span>run_long<span class="op">)(</span>store<span class="op">&amp;,</span> <span class="at">const</span> request<span class="op">&amp;,</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>                         output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;)</span> <span class="op">=</span> <span class="kw">nullptr</span><span class="op">;</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a><span class="at">const</span> <span class="bu">std::</span>unordered_map<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">,</span> command<span class="op">&gt;</span> commands <span class="op">=</span> <span class="op">{</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;ping&quot;</span><span class="op">,</span> <span class="op">{.</span>arity <span class="op">=</span> <span class="op">-</span><span class="dv">1</span><span class="op">,</span> <span class="op">.</span>run <span class="op">=</span> ping<span class="op">}},</span></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;echo&quot;</span><span class="op">,</span> <span class="op">{.</span>arity <span class="op">=</span> <span class="dv">2</span><span class="op">,</span> <span class="op">.</span>run <span class="op">=</span> echo<span class="op">}},</span></span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;get&quot;</span><span class="op">,</span> <span class="op">{.</span>arity <span class="op">=</span> <span class="dv">2</span><span class="op">,</span> <span class="op">.</span>run <span class="op">=</span> get<span class="op">}},</span></span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;set&quot;</span><span class="op">,</span> <span class="op">{.</span>arity <span class="op">=</span> <span class="dv">3</span><span class="op">,</span> <span class="op">.</span>run <span class="op">=</span> set<span class="op">}},</span></span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;del&quot;</span><span class="op">,</span> <span class="op">{.</span>arity <span class="op">=</span> <span class="op">-</span><span class="dv">2</span><span class="op">,</span> <span class="op">.</span>run <span class="op">=</span> del<span class="op">}},</span></span>
+<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;exists&quot;</span><span class="op">,</span> <span class="op">{.</span>arity <span class="op">=</span> <span class="op">-</span><span class="dv">2</span><span class="op">,</span> <span class="op">.</span>run <span class="op">=</span> exists<span class="op">}},</span></span>
+<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;keys&quot;</span><span class="op">,</span> <span class="op">{.</span>arity <span class="op">=</span> <span class="dv">2</span><span class="op">,</span> <span class="op">.</span>run_long <span class="op">=</span> keys<span class="op">}},</span></span>
+<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;flushall&quot;</span><span class="op">,</span> <span class="op">{.</span>arity <span class="op">=</span> <span class="op">-</span><span class="dv">1</span><span class="op">,</span> <span class="op">.</span>run_long <span class="op">=</span> flushall<span class="op">}},</span></span>
+<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>and <code>execute()</code> now writes the reply itself:</p>
+<div class="code-file">
+<code>shoal/v2/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> execute<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> name <span class="op">=</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">0</span><span class="op">]);</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> commands<span class="op">.</span>find<span class="op">(</span>name<span class="op">);</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> commands<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> error <span class="op">=</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;unknown command &#39;</span><span class="sc">{}</span><span class="st">&#39;&quot;</span><span class="op">,</span> req<span class="op">[</span><span class="dv">0</span><span class="op">]);</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> out<span class="op">.</span>write<span class="op">(</span>error_reply<span class="op">(</span>error<span class="op">));</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> cmd <span class="op">=</span> it<span class="op">-&gt;</span>second<span class="op">;</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> words <span class="op">=</span> req<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">((</span>cmd<span class="op">.</span>arity <span class="op">&gt;</span> <span class="dv">0</span> <span class="op">&amp;&amp;</span> words <span class="op">!=</span> cmd<span class="op">.</span>arity<span class="op">)</span> <span class="op">||</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span>cmd<span class="op">.</span>arity <span class="op">&lt;</span> <span class="dv">0</span> <span class="op">&amp;&amp;</span> words <span class="op">&lt;</span> <span class="op">-</span>cmd<span class="op">.</span>arity<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> out<span class="op">.</span>write<span class="op">(</span>wrong_arguments<span class="op">(</span>name<span class="op">));</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>cmd<span class="op">.</span>run<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>        <span class="co">// write() copies the reply into the stream&#39;s buffer before it</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>        <span class="co">// returns, so the reply may be destroyed right away.</span></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> out<span class="op">.</span>write<span class="op">(</span>cmd<span class="op">.</span>run<span class="op">(</span>db<span class="op">,</span> req<span class="op">));</span></span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> cmd<span class="op">.</span>run_long<span class="op">(</span>db<span class="op">,</span> req<span class="op">,</span> out<span class="op">);</span></span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>execute()</code> returns a future, but it isn’t a coroutine: it
+never needs to wait for anything itself, so it simply returns the future
+that <code>write()</code> or the command returned.
+<code>handle_connection()</code> now calls
+<code>co_await execute(db, *req, out)</code>. (<code>lowercase()</code>
+is version 1’s loop that converted the command’s name to lowercase,
+moved into a function, because <code>FLUSHALL</code> needs it too, for
+its <code>ASYNC</code> and <code>SYNC</code> arguments.)</p>
+<h3 class="unnumbered" id="keys-first-attempt"><code>KEYS</code>, first
+attempt</h3>
+<p>The obvious way to write <code>KEYS</code> is a loop over the hash
+table, which collects the matching keys, followed by writing the
+reply:</p>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>key<span class="op">,</span> value<span class="op">]</span> <span class="op">:</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>glob_match<span class="op">(</span>pattern<span class="op">,</span> key<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>            found<span class="op">.</span>push_back<span class="op">(</span>key<span class="op">);</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span></code></pre></div>
+<p>(<code>glob_match()</code>, not shown, checks a key against a Redis
+pattern, in which <code>*</code> matches any string, <code>?</code> any
+one character, and <code>[...]</code> any of the characters listed.)</p>
+<p>It works, and the tests pass. But it never gives up the CPU while it
+looks at the keys, so its shard stalls for as long as that takes. How
+long is that? We loaded Shoal with about 950,000 keys, using
+<code>valkey-benchmark</code> to set a million random keys out of ten
+million possible ones:</p>
+<pre><code>$ valkey-benchmark -p 6390 -t set -n 1000000 -r 10000000 -P 128 -c 16 -q</code></pre>
+<p>Then, while one client ran <code>KEYS 'nomatch*'</code> (a pattern
+that matches nothing, so the reply is empty) ten times a second, another
+client sent Shoal <code>PING</code>s, one at a time, with
+<code>valkey-benchmark -t ping_inline -c 1</code>. Shoal usually answers
+a <code>PING</code> within 7 microseconds, but while <code>KEYS</code>
+ran, the slowest <code>PING</code> waited 66 milliseconds, and Shoal’s
+log showed why:</p>
+<pre><code>Reactor stalled for 67 ms on shard 0, in scheduling group main. Backtrace: ...</code></pre>
+<p>Valkey’s <code>KEYS</code> is no better: it also runs to the end
+without serving anyone else. It looks at the keys faster than Shoal
+does, because Valkey’s own hash table was designed to be walked quickly:
+it walks its array of buckets in the order they lie in memory, and asks
+the CPU to fetch the next buckets’ keys into its cache before it needs
+them. Walking a <code>std::unordered_map</code> jumps from one place in
+memory to an unrelated other, so every key costs a cache miss, and
+checking the keys against the pattern costs almost nothing in
+comparison. <a href="ch-memory.html#ch-memory">Chapter 20</a> returns to
+this. But even Valkey’s slowest <code>PING</code> waited 21
+milliseconds. On a larger database, every <code>KEYS</code> freezes the
+server for longer.</p>
+<h3 class="unnumbered" id="second-attempt">Second attempt</h3>
+<p>The cure for a long loop is to yield in it. Let’s add
+<code>co_await coroutine::maybe_yield()</code> to every iteration:</p>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span> it <span class="op">=</span> db<span class="op">.</span>begin<span class="op">();</span> it <span class="op">!=</span> db<span class="op">.</span>end<span class="op">();</span> <span class="op">++</span>it<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>glob_match<span class="op">(</span>pattern<span class="op">,</span> it<span class="op">-&gt;</span>first<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>            found<span class="op">.</span>push_back<span class="op">(</span>it<span class="op">-&gt;</span>first<span class="op">);</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span></code></pre></div>
+<p>This version doesn’t stall, but it is wrong. When
+<code>coroutine::maybe_yield()</code> yields, other clients’ commands
+run, and they may change the hash table:</p>
+<ul>
+<li><code>DEL</code> may delete the very key that <code>it</code> points
+to. Then <code>++it</code> reads memory that was freed.</li>
+<li><code>SET</code> may add a key, and when the table grows, a
+<code>std::unordered_map</code> <em>rehashes</em>: it moves all its keys
+to a new, larger array of buckets. Then <code>it</code> continues in an
+order that has nothing to do with the order so far, and may return keys
+twice, or skip some.</li>
+</ul>
+<p>This is the price of “any <code>co_await</code> may suspend” from the
+previous section, in its most common form: an iterator kept across a
+<code>co_await</code>. Shoal’s tests include one that runs
+<code>KEYS</code> many times while another client adds and deletes keys,
+and checks that every key that exists all along is listed exactly once.
+With this version of <code>KEYS</code>, the test failed in two of three
+runs.</p>
+<h3 class="unnumbered" id="third-attempt">Third attempt</h3>
+<p>The fix is to keep nothing across a <code>co_await</code> that other
+code can invalidate. A <code>std::unordered_map</code> lets us look at
+the keys in one <em>bucket</em> at a time, by the bucket’s number. So
+<code>KEYS</code> looks at one bucket, and may yield before the next,
+keeping only the next bucket’s number:</p>
+<div class="code-file">
+<code>shoal/v2/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// KEYS pattern</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> keys<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> sstring<span class="op">&amp;</span> pattern <span class="op">=</span> req<span class="op">[</span><span class="dv">1</span><span class="op">];</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>deque<span class="op">&lt;</span>sstring<span class="op">&gt;</span> found<span class="op">;</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Other clients&#39; commands may change the table while we yield, so we</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// must not keep an iterator across a co_await. Instead, we look at one</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// bucket of the hash table at a time, and keep only the bucket&#39;s number.</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> buckets <span class="op">=</span> db<span class="op">.</span>bucket_count<span class="op">();</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> b <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span>b <span class="op">&lt;</span> buckets<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span> it <span class="op">=</span> db<span class="op">.</span>begin<span class="op">(</span>b<span class="op">);</span> it <span class="op">!=</span> db<span class="op">.</span>end<span class="op">(</span>b<span class="op">);</span> <span class="op">++</span>it<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>glob_match<span class="op">(</span>pattern<span class="op">,</span> it<span class="op">-&gt;</span>first<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>                found<span class="op">.</span>push_back<span class="op">(</span>it<span class="op">-&gt;</span>first<span class="op">);</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>        b<span class="op">++;</span></span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>db<span class="op">.</span>bucket_count<span class="op">()</span> <span class="op">!=</span> buckets<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a>            <span class="co">// The table grew, and its keys moved to new buckets: start again.</span></span>
+<span id="cb12-20"><a href="#cb12-20" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> clear_gently<span class="op">(</span>found<span class="op">);</span></span>
+<span id="cb12-21"><a href="#cb12-21" aria-hidden="true" tabindex="-1"></a>            buckets <span class="op">=</span> db<span class="op">.</span>bucket_count<span class="op">();</span></span>
+<span id="cb12-22"><a href="#cb12-22" aria-hidden="true" tabindex="-1"></a>            b <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-23"><a href="#cb12-23" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>array_header_reply<span class="op">(</span>found<span class="op">.</span>size<span class="op">()));</span></span>
+<span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>found<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>bulk_string_reply<span class="op">(</span>found<span class="op">.</span>front<span class="op">()));</span></span>
+<span id="cb12-28"><a href="#cb12-28" aria-hidden="true" tabindex="-1"></a>        found<span class="op">.</span>pop_front<span class="op">();</span></span>
+<span id="cb12-29"><a href="#cb12-29" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-30"><a href="#cb12-30" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>(<code>array_header_reply()</code>, a new reply function, writes the
+line, such as <code>*3</code>, that starts an array of three
+strings.)</p>
+<p>Why does a bucket’s number work where an iterator didn’t? An iterator
+points to one key’s place in memory, so if <code>DEL</code> deletes that
+key, the iterator points to freed memory, and nothing can tell. A
+bucket’s number points to nothing: whatever other clients delete, bucket
+<code>b</code> is still there, and <code>db.begin(b)</code> finds the
+keys that are in it now. Adding a key is harmless too, as long as the
+table doesn’t rehash. So a rehash is the only change that
+<code>KEYS</code> must check for.</p>
+<p>Every key that exists all along is listed exactly once, but keys that
+other clients add or delete while <code>KEYS</code> runs may or may not
+be listed. So the list may not match the keys of any single moment, as
+the list of Redis’s <code>KEYS</code>, which never yields, does. For a
+command that people use to explore a database, this weaker promise is
+good enough, and it is the promise that Redis itself makes for its
+<code>SCAN</code> command, which lists the keys a few at a time. A
+rehash, though, changes the number of buckets and moves every key, and
+then <code>KEYS</code> must start over. That’s rare: the table grows
+only when the number of keys passes the number of buckets, and then the
+number of buckets doubles. In the test, which adds a hundred thousand
+keys while <code>KEYS</code> runs again and again, <code>KEYS</code>
+started over once in most runs. Redis’s <code>SCAN</code> doesn’t need
+to start over: its tables have a power-of-two number of buckets, and it
+visits the buckets in an order (their numbers with the bits reversed)
+that stays valid when a table doubles. That can’t work with
+<code>std::unordered_map</code>, whose numbers of buckets are prime
+numbers in libstdc++, so that a key’s new bucket has nothing to do with
+its old one. <a href="ch-memory.html#ch-memory">Chapter 20</a> returns
+to this.</p>
+<p>Note the other details that keep this coroutine from stalling:</p>
+<ul>
+<li>The matching keys go into a <code>std::deque</code>, which allocates
+memory in small pieces, rather than into a <code>std::vector</code>,
+which would allocate one contiguous array for them all: 32 megabytes for
+a million keys.</li>
+<li>The reply is written one key at a time, and each key is removed from
+the <code>deque</code> after it is written, so that the
+<code>deque</code> is destroyed gradually. Each
+<code>co_await out.write(...)</code> usually gets an available future,
+since <code>write()</code> only copies the data into the stream’s
+buffer, so this loop yields when the quota is used up, without any
+<code>coroutine::maybe_yield()</code>.</li>
+<li>To start over, <code>KEYS</code> must empty <code>found</code>,
+which may hold a million keys. Destroying them all in one step would be
+a long loop too, so it empties <code>found</code> gradually, with
+<code>clear_gently()</code>.</li>
+</ul>
+<p><code>clear_gently()</code> is a small function of Shoal’s, which
+destroys a container’s elements one at a time, yielding when the quota
+is used up. Seastar has no such function, so every large Seastar
+application writes its own; ScyllaDB’s is also called
+<code>clear_gently()</code>, and Redpanda’s is
+<code>ssx::async_clear()</code>. Shoal’s is:</p>
+<div class="code-file">
+<code>shoal/v2/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Destroys a container&#39;s elements one at a time, yielding whenever the</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co">// task quota is used up, instead of destroying them all in one step.</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Container<span class="op">&gt;</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> clear_gently<span class="op">(</span>Container<span class="op">&amp;</span> c<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>c<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        c<span class="op">.</span>erase<span class="op">(</span>c<span class="op">.</span>begin<span class="op">());</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<h3 class="unnumbered" id="flushall"><code>FLUSHALL</code></h3>
+<p>The obvious <code>FLUSHALL</code> calls <code>db.clear()</code>,
+which destroys the keys and the values one by one, in a single loop.
+With 950,000 keys, Shoal’s log showed a stall of 69 milliseconds. So
+Shoal destroys them gradually instead, with
+<code>clear_gently()</code>.</p>
+<p>But <code>FLUSHALL</code> shouldn’t leave the store half empty while
+it yields. Redis runs one command at a time, so its clients never see a
+<code>FLUSHALL</code> half done: for them, all the keys disappear at one
+moment. If Shoal’s <code>FLUSHALL</code> deleted the keys while other
+clients’ commands ran, they could see some keys deleted and others not
+yet, and a key that a client had just set might be deleted after its
+<code>SET</code> succeeded. So <code>FLUSHALL</code> first moves all the
+data out of the store, which is quick, and leaves the store empty, and
+only then destroys it:</p>
+<div class="code-file">
+<code>shoal/v2/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// FLUSHALL [ASYNC | SYNC]</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> flushall<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">&gt;</span> <span class="dv">2</span> <span class="op">||</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">2</span> <span class="op">&amp;&amp;</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">!=</span> <span class="st">&quot;async&quot;</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>                                           <span class="op">&amp;&amp;</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">!=</span> <span class="st">&quot;sync&quot;</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>error_reply<span class="op">(</span><span class="st">&quot;syntax error&quot;</span><span class="op">));</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Move all the data out of the store, which is quick, and leaves the</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>    <span class="co">// store empty. Then destroy it gradually.</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>    store old <span class="op">=</span> <span class="bu">std::</span>exchange<span class="op">(</span>db<span class="op">,</span> store<span class="op">());</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> clear_gently<span class="op">(</span>old<span class="op">);</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>simple_string_reply<span class="op">(</span><span class="st">&quot;OK&quot;</span><span class="op">));</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The syntax error’s branch uses a short form:
+<code>co_return co_await f</code> waits for <code>f</code>, and returns
+its result. Here, <code>f</code> is a <code>future&lt;&gt;</code>, whose
+result is nothing, so this is simply a shorter way to write
+<code>co_await f;</code> followed by <code>co_return;</code>.</p>
+<p>Redis accepts an optional argument, <code>ASYNC</code> or
+<code>SYNC</code>, which says whether to free the memory in a background
+thread. With <code>ASYNC</code>, Redis replies immediately, and frees
+the memory later; with <code>SYNC</code>, it frees the memory before it
+replies, and stalls while it does. Shoal accepts both, and for now
+behaves the same with either: it replies only after all the old data is
+destroyed, like Redis’s <code>SYNC</code>, but without stalling. <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">Chapter 7</a>
+makes <code>ASYNC</code> reply immediately, and destroy the data in the
+background, and <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a> makes a
+clean shutdown stop that background work.</p>
+<h3 class="unnumbered" id="the-results">The results</h3>
+<p>Here is the slowest <code>PING</code> of each experiment, while
+<code>KEYS</code> ran ten times a second, and while
+<code>FLUSHALL</code> deleted all the keys, with about 950,000 keys, and
+with each server on one core. Each number is the worse of two runs:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Server</th>
+<th>Slowest <code>PING</code>, during <code>KEYS</code></th>
+<th>Slowest <code>PING</code>, during <code>FLUSHALL</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>valkey-server</code></td>
+<td>21 ms</td>
+<td>45 ms (<code>SYNC</code>), 3 ms (<code>ASYNC</code>)</td>
+</tr>
+<tr>
+<td>Shoal, without yielding</td>
+<td>66 ms</td>
+<td>63 ms</td>
+</tr>
+<tr>
+<td>Shoal version 2</td>
+<td>6 ms</td>
+<td>4 ms</td>
+</tr>
+</tbody>
+</table>
+<p>Even when the server does nothing else, the slowest of 400,000
+<code>PING</code>s takes 1 to 3.4 milliseconds, because the client and
+the server share the laptop with everything else that runs on it. So
+version 2’s <code>FLUSHALL</code> adds nothing measurable to the latency
+of other clients.</p>
+<p>While another client runs <code>KEYS</code>, version 2 answers
+<code>PING</code>s more slowly: the slowest took 6 milliseconds. This
+isn’t a stall: even when we lowered the stall detector’s threshold to 2
+milliseconds, it reported nothing, so no task ran that long. Yet a
+<code>PING</code> that arrives while <code>KEYS</code> runs is answered
+only after about 3.5 milliseconds, seven task quotas. Where does the
+time go? We added timestamps to a copy of Shoal, and <a
+href="#fig:ping-steps">Figure 5.3</a> shows what they recorded. Reading
+a request isn’t one task, but a chain of them: Seastar reads the socket,
+then <code>read_more()</code>, <code>read_line()</code> and
+<code>read()</code> each resume when the function they await returns,
+and only then does <code>handle_connection()</code> get the request.
+Each step makes the next one ready, and the next one goes to the back of
+the queue, behind <code>KEYS</code>, so it waits for a whole quota of
+<code>KEYS</code>, just as the heartbeat did in the experiment. Even the
+first step waits: the poll that finds the data comes after
+<code>KEYS</code> yielded, so <code>KEYS</code> is ahead of it in the
+queue.</p>
+<figure id="fig:ping-steps">
+<img src="figures/ping-steps.svg"
+alt="How a task quota of half a millisecond becomes a PING that takes 3.5 milliseconds, while KEYS runs on the same shard. The reactor polls between the slices of KEYS. Each step of reading the PING is a short task (a dark mark), and each makes the next step ready, which waits in the queue behind KEYS for a whole quota. The reply leaves at the poll after handle_connection() writes it." />
+<figcaption>Figure 5.3: How a task quota of half a millisecond becomes a
+<code>PING</code> that takes 3.5 milliseconds, while <code>KEYS</code>
+runs on the same shard. The reactor polls between the slices of
+<code>KEYS</code>. Each step of reading the <code>PING</code> is a short
+task (a dark mark), and each makes the next step ready, which waits in
+the queue behind <code>KEYS</code> for a whole quota. The reply leaves
+at the poll after <code>handle_connection()</code> writes
+it.</figcaption>
+</figure>
+<p>With <code>--task-quota-ms 0.1</code>, each of these waits is five
+times shorter, and fewer than six <code>PING</code>s in 400,000 took
+more than a millisecond and a half. A better way to protect the latency
+of short requests from long ones is to put them in separate
+<em>scheduling groups</em>, and tell Seastar how to share the CPU
+between them, as <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>
+shows.</p>
+<h3 class="unnumbered" id="a-stall-we-didnt-write">A stall we didn’t
+write</h3>
+<p>The stall detector found one more stall in Shoal, and not in a
+command we would have suspected. In two of three runs, while
+<code>valkey-benchmark</code> loaded the keys, it reported a stall of
+about 70 milliseconds in <code>SET</code>. The backtraces showed where:
+deep inside <code>std::unordered_map</code>, which rehashes all its keys
+in one step whenever it grows. The more keys, the longer each rehash
+takes; with a million keys, it takes tens of milliseconds. Redis avoids
+this with a hash table of its own, which moves the keys to the larger
+table a few at a time, as part of the commands that follow. Shoal will
+live with this stall for now, because it delays very few requests. The
+table grows only when its number of keys doubles, so growing to a
+million keys rehashes about twenty times, and only the last few of those
+rehashes are long. In a server that runs for hours, these stalls add up
+to a fraction of a second, and delay far fewer than one request in a
+thousand: they show in the slowest request, but not in the p99, or even
+the p99.9, latency. <a href="ch-stalls.html#ch-stalls">Chapter 22</a>
+returns to it, and to the general problem of stalls in code you didn’t
+write.</p>
+<h2 class="unnumbered" id="how-the-reactor-talks-to-the-kernel">How the
+reactor talks to the kernel</h2>
+<p>When the reactor polls, it asks the kernel what happened, and when it
+has nothing to do, it asks the kernel to put the thread to sleep until
+something happens. Linux offers several interfaces for both, and Seastar
+can use any of them, through a <em>reactor backend</em>. The first line
+that a Seastar program logs tells which one it uses, and
+<code>--reactor-backend</code> chooses another:</p>
+<ul>
+<li><strong><code>epoll</code></strong>, the oldest, uses the interface
+that event-driven servers have used since 2002. <code>epoll</code> tells
+the reactor which connections are ready to be read or written, and the
+reactor then reads and writes them with ordinary non-blocking system
+calls. But <code>epoll</code> doesn’t work for files on disk: Linux
+refuses to watch an ordinary file with <code>epoll</code>, and a
+“non-blocking” read of a file still waits for the disk. So with this
+backend, disk I/O goes through Linux’s asynchronous I/O interface,
+<em>Linux AIO</em>. A helper thread waits for the task quota’s timer, to
+raise the <code>need_preempt()</code> flag.</li>
+<li><strong><code>linux-aio</code></strong> does everything through
+Linux AIO, which since Linux 4.18 can also report that a connection is
+ready. It collects network and disk events with the same system call,
+and needs no helper thread. Each shard reserves room for many AIO
+requests, and the system-wide limit on them,
+<code>/proc/sys/fs/aio-max-nr</code>, may need raising on machines with
+many cores.</li>
+<li><strong><code>io_uring</code></strong> uses Linux’s newest
+asynchronous interface, which handles both network and disk I/O. It is
+the default when the kernel supports it, and Seastar was built with the
+<code>liburing</code> library, which Seastar’s
+<code>install-dependencies.sh</code> installs.</li>
+<li><strong><code>asymmetric_io_uring</code></strong> also uses
+io_uring, but moves the system calls, and the kernel’s work behind them,
+to dedicated cores, which <code>--async-workers-cpuset</code> names; the
+shards only queue their requests, and collect the results. Several
+shards share each of these cores. It refuses to start without that
+option: this is the backend of exercise 4 of <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>.</li>
+</ul>
+<p>The backend handles reads and writes, of connections and of files.
+Other operations on files, such as opening or removing one, have no
+asynchronous form that Seastar uses, and <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>
+explains how Seastar makes them without stopping the shard.</p>
+<p>Whatever the backend, reading from a connection doesn’t always wait
+for the kernel to say that data has arrived. When a read fills the whole
+buffer it was given, there is probably more data waiting, so the
+reactor’s next read on that connection tries the system call
+immediately. Seastar calls this <em>speculation</em>. The asymmetric
+backend never speculates: all of its I/O goes to the dedicated
+cores.</p>
+<p>Shoal version 2, on one core and measured as in <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>, gave these
+results with each backend, the best of three runs:</p>
+<table>
+<thead>
+<tr>
+<th>Backend</th>
+<th><code>SET</code> per second</th>
+<th><code>GET</code> per second</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>epoll</code></td>
+<td>3,480,000</td>
+<td>4,130,000</td>
+</tr>
+<tr>
+<td><code>linux-aio</code></td>
+<td>3,520,000</td>
+<td>4,180,000</td>
+</tr>
+<tr>
+<td><code>io_uring</code></td>
+<td>3,660,000</td>
+<td>4,360,000</td>
+</tr>
+<tr>
+<td><code>asymmetric_io_uring</code>, with a second core</td>
+<td>3,970,000</td>
+<td>4,850,000</td>
+</tr>
+</tbody>
+</table>
+<p>The three ordinary backends are within 6% of each other, so for a
+server like Shoal, the choice of backend matters less than one might
+expect. The asymmetric backend did 8% to 11% more on one shard, but it
+used a second core to do it, and that core could instead have run a
+second shard. The asymmetric backend is meant for shards that are busy
+with computation rather than I/O, so that moving the kernel’s work
+elsewhere leaves them more time for their own. <a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">Chapter 32</a>
+discusses how to choose.</p>
+<p>Disk I/O deserves a word too. Seastar reads and writes files with
+<em>direct I/O</em>, which bypasses the kernel’s page cache. With Linux
+AIO, this is essential: only direct I/O is truly asynchronous there, and
+an ordinary read of a file may block the shard inside the system call
+that was supposed to start it in the background. Direct I/O also leaves
+the caching to the application, which knows best what is worth keeping
+in memory. <a
+href="ch-files-and-storage.html#ch-files-and-storage">Chapter 17</a>
+explains how to work with it.</p>
+<h2 class="unnumbered" id="exercises-4">Exercises</h2>
+<ol type="1">
+<li><p>Build Shoal with the second attempt at <code>KEYS</code>, the one
+that keeps an iterator across <code>coroutine::maybe_yield()</code>, and
+run its tests a few times with
+<code>./run 2 -k keys_while_changing</code>. How does the test fail? Can
+you tell, from the failures, which of the two problems described above
+happened?</p></li>
+<li><p>Run <code>preemption --work maybe_yield</code> with
+<code>--task-quota-ms 0.1</code>, and with
+<code>--task-quota-ms 5</code>. How late is the most delayed heartbeat,
+and how many beats are there? Explain the numbers. Then measure the
+other side of the compromise: benchmark Shoal as in <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>, with the default
+quota and with <code>--task-quota-ms 0.05</code>. How much throughput
+does the shorter quota cost, and why?</p></li>
+<li><p>Start Shoal on one core (<code>--cpuset 0 --port 6390</code>),
+and watch its CPU use in <code>top</code> while it is idle, and while
+<code>valkey-cli -p 6390 -r 5000 -i 0.001 PING &gt; /dev/null</code>
+sends it a <code>PING</code> every millisecond. Then repeat both with
+<code>--idle-poll-time-us 0</code>. How much CPU time does each
+<code>PING</code> cost, with and without idle polling? What is the rest
+of that time spent on?</p></li>
+<li><p>Load Shoal with 4 million keys
+(<code>-n 4000000 -r 40000000</code>), running it with
+<code>-m4G --blocked-reactor-notify-ms 2 --blocked-reactor-reports-per-minute 1000</code>,
+so that the detector doesn’t stop after five reports. How long are the
+stalls when the hash table grows, and how do they grow with the number
+of keys? (Remember that one long stall is reported several times. And
+not every stall is the hash table’s. To see where a stall was, give the
+addresses of its backtrace to
+<code>addr2line -Cfi -e build/shoal</code>, which prints the functions
+and source lines they belong to.) How would you build a hash table that
+grows without stalling?</p></li>
+<li><p>Redis’s <code>FLUSHALL ASYNC</code> replies immediately, and
+frees the memory in the background. Make Shoal’s
+<code>FLUSHALL ASYNC</code> do the same: reply, and then destroy the old
+data in a coroutine that runs in the background. What must you be
+careful about? (Hint: who owns <code>old</code> now?) <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">Chapter 7</a>
+discusses background work.</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>The source of this version is in
+<code>shoal/v2/</code>.<a href="#fnref1" class="footnote-back"
+role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-coroutines.html">Chapter 4: Coroutines</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-futures-and-promises.html">Chapter 6: Futures and promises</a></span>
+</nav>
+</body>
+</html>

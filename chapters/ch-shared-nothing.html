@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 13: Shared nothing – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="part-many-cores.html" />
+  <link rel="next" href="ch-talking-between-shards.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="part-many-cores.html" accesskey="p">Part III: Many cores</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-talking-between-shards.html" accesskey="n">Chapter 14: Talking between shards</a></span>
+</nav>
+<main>
+<h1 data-number="13" id="ch-shared-nothing"><span
+class="header-section-number">13</span> Shared nothing</h1>
+<p>Until now, Shoal has kept all its data on one shard, and our programs
+that ran on many shards gave each shard work of its own, which never
+needed anything from another. This part of the book uses all the shards
+together. <a
+href="ch-case-for-seastar.html#ch-case-for-seastar">Chapter 1</a>
+explained the idea behind Seastar’s design: data that several cores
+share costs locks, atomic operations and cache lines moving between the
+cores, so in Seastar, each core runs one shard, and each shard owns its
+data, which no other shard touches. When a shard needs something that
+another owns, it sends that shard a message.</p>
+<p>This chapter makes the idea concrete. It shows what a shard owns,
+what happens when code shares anyway, which C++ doesn’t prevent, and how
+one shard hands an object to another. <a
+href="ch-talking-between-shards.html#ch-talking-between-shards">Chapter 14</a>
+then shows how shards talk, and <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+how to divide an application’s data among them.</p>
+<h2 class="unnumbered" id="what-a-shard-owns">What a shard owns</h2>
+<p>A shard is a thread, pinned to one CPU, with a part of the machine’s
+memory. This program asks every shard what it has, with
+<code>smp::invoke_on_all()</code>, which <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+used to run a function on every shard:</p>
+<div class="code-file">
+<code>examples/shared-nothing/owns.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> smp<span class="op">::</span>invoke_on_all<span class="op">([]</span> <span class="op">{</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;shard </span><span class="sc">{}</span><span class="st"> of </span><span class="sc">{}</span><span class="st">: on CPU </span><span class="sc">{}</span><span class="st">, with </span><span class="sc">{}</span><span class="st"> MB of memory&quot;</span><span class="op">,</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>                 this_shard_id<span class="op">(),</span> this_smp_shard_count<span class="op">(),</span> sched_getcpu<span class="op">(),</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>                 memory<span class="op">::</span>stats<span class="op">().</span>total_memory<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">20</span><span class="op">);</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p>With four shards and 4 GB of memory
+(<code>--cpuset 0-3 -m4G</code>):</p>
+<pre><code>shard 0 of 4: on CPU 0, with 1024 MB of memory
+shard 1 of 4: on CPU 1, with 1024 MB of memory
+shard 2 of 4: on CPU 2, with 1024 MB of memory
+shard 3 of 4: on CPU 3, with 1024 MB of memory</code></pre>
+<p>(in an order that changes from run to run).
+<code>this_shard_id()</code>, from
+<code>&lt;seastar/core/smp.hh&gt;</code>, gives the calling shard’s
+number, a <code>shard_id</code>. That’s only another name for
+<code>unsigned</code>, and Seastar’s own functions take shard numbers as
+either, but this book’s code uses <code>shard_id</code> for every shard
+number, as ScyllaDB and Redpanda do, because the name says what the
+number is. <code>this_smp_shard_count()</code> gives the number of
+shards. The shards are numbered from 0, and the range of their numbers
+is <code>this_smp().all_shards()</code>. <code>memory::stats()</code>,
+from <code>&lt;seastar/core/memory.hh&gt;</code>, describes the calling
+shard’s memory.</p>
+<p>Seastar divides the memory that <code>-m</code> gives it equally
+among the shards, and each shard allocates only from its own part, with
+an allocator of its own. Seastar replaces <code>malloc()</code>,
+<code>free()</code>, <code>operator new</code> and
+<code>operator delete</code> for the whole program, so this applies to
+every allocation that a shard makes: Seastar’s, the program’s, and those
+of the libraries it uses, such as <code>std::vector</code>’s. <a
+href="ch-memory.html#ch-memory">Chapter 20</a> describes this allocator.
+Memory that’s free on one shard doesn’t help another. With 1 GB on each
+of four shards, shard 0 couldn’t allocate a vector of 2 GB, though shard
+1 had 1,005 MB free: for a Seastar program, running out of memory means
+one shard running out, and balancing the work among the shards is also
+balancing their memory.</p>
+<p>Seastar divides the rest of the machine equally too. By default, each
+shard accepts its share of the connections, and Seastar assumes that
+every shard can do as much work as any other. On a server, whose cores
+are all alike, that’s true.</p>
+<div class="sidebar">
+<p><strong>Tip: fast and slow cores.</strong> Many laptops, and a few
+servers, mix fast cores with slower, more power-efficient ones, and a
+Seastar program that runs on both is as fast as its shards on the slow
+cores. On the laptop of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>,
+the same computation took 0.98 seconds on a fast core and 1.37 on a slow
+one. <code>lscpu -e</code> lists the cores and their maximum
+frequencies, and <code>--cpuset</code> runs the shards on the cores you
+choose; this book’s measurements use the laptop’s four fast cores, with
+<code>--cpuset 0-3</code>. <a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">Chapter 32</a>
+returns to choosing cores.</p>
+</div>
+<h2 class="unnumbered" id="sharing-anyway">Sharing anyway</h2>
+<p>Nothing in C++ stops shards from sharing. All the shards are threads
+of one process, so a global variable has one copy, which every shard
+sees. A <code>thread_local</code> variable, on the other hand, has a
+copy in every thread, so in a Seastar program, it has one copy in every
+shard. This program has both:</p>
+<div class="code-file">
+<code>examples/shared-nothing/counter.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// One counter for the whole program, which every shard increments, so it</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="co">// must be atomic.</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>atomic<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;</span> shared_counter<span class="op">;</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="co">// One counter for each shard: a thread_local variable has a copy in each</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="co">// thread, and each shard is a thread of its own. Only its own shard uses</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="co">// it, so it needn&#39;t be atomic.</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="at">thread_local</span> <span class="dt">uint64_t</span> own_counter<span class="op">;</span></span></code></pre></div>
+<p>and every shard increments one of them, a hundred million times:</p>
+<div class="code-file">
+<code>examples/shared-nothing/counter.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>variant <span class="op">==</span> <span class="st">&quot;own&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> smp<span class="op">::</span>invoke_on_all<span class="op">([&amp;]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">uint64_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>            <span class="op">++</span>own_counter<span class="op">;</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> smp<span class="op">::</span>invoke_on_all<span class="op">([&amp;]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">uint64_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>            shared_counter<span class="op">.</span>fetch_add<span class="op">(</span><span class="dv">1</span><span class="op">,</span> <span class="bu">std::</span>memory_order_relaxed<span class="op">);</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The shared counter must be <code>std::atomic</code>. Without that,
+two shards that increment it simultaneously are a data race, whose
+behavior C++ leaves undefined. In practice, increments are lost: without
+<code>std::atomic</code>, four shards that each incremented the counter
+a hundred million times left it at 135 million, not 400 million.
+(<code>std::memory_order_relaxed</code> asks only for the increment
+itself to be atomic, the cheapest atomic operation there is.) A shard’s
+own counter needs no such care. No other thread uses it, and a shard
+runs one task at a time, so a plain <code>++</code> is correct. Measured
+on the laptop’s fast cores, with each shard’s time per increment, the
+best of five runs:</p>
+<table>
+<thead>
+<tr>
+<th>Shards</th>
+<th>Per-thread counter</th>
+<th>One shared counter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>0.9 ns</td>
+<td>7.4 ns</td>
+</tr>
+<tr>
+<td>2</td>
+<td>0.9 ns</td>
+<td>26.2 ns</td>
+</tr>
+<tr>
+<td>3</td>
+<td>1.0 ns</td>
+<td>45.0 ns</td>
+</tr>
+<tr>
+<td>4</td>
+<td>1.0 ns</td>
+<td>62.9 ns</td>
+</tr>
+</tbody>
+</table>
+<p>A per-thread counter makes each shard faster in two ways. The first
+shows even with one shard, where no other core touches the shared
+counter: an atomic increment is a slower instruction than a plain one,
+and here it makes each increment eight times slower. The second is
+contention: the more shards increment the same counter, the slower each
+increment gets. That’s the cache-line bouncing that <a
+href="ch-case-for-seastar.html#ch-case-for-seastar">chapter 1</a>
+described: before a core can increment the counter, the cache line that
+holds it must come from the core that incremented it last (<a
+href="#fig:counter-cost">Figure 13.1</a>). A per-thread counter has no
+contention, so each shard keeps its speed, however many shards there
+are. When four shards all increment the same counter, each increment
+takes sixty times as long as an increment of a per-thread counter, and
+the four shards together do fewer increments a second than a single
+shard does alone.</p>
+<figure id="fig:counter-cost">
+<img src="figures/counter-cost.svg"
+alt="The time of an increment on each shard, with a per-thread counter (circles), and with one counter that all the shards share (squares). Even with one shard, the shared counter, which must be atomic, is slower, and the more shards increment it, the slower each increment gets. With a per-thread counter, every shard keeps its speed." />
+<figcaption>Figure 13.1: The time of an increment on each shard, with a
+per-thread counter (circles), and with one counter that all the shards
+share (squares). Even with one shard, the shared counter, which must be
+atomic, is slower, and the more shards increment it, the slower each
+increment gets. With a per-thread counter, every shard keeps its
+speed.</figcaption>
+</figure>
+<p>A global variable that no shard changes, such as the program’s
+configuration, set before the shards start, is safe to share. A variable
+that shards change needs atomic operations, as here, or locks, and pays
+their costs. In Seastar, the answer is neither: each shard keeps its
+own, as with <code>own_counter</code>, and a shard that needs another
+shard’s data asks it, with a message.</p>
+<h3 class="unnumbered" id="reference-counted-pointers">Reference-counted
+pointers</h3>
+<p>A shared pointer, such as <code>std::shared_ptr</code>, is a
+reference-counted pointer: it keeps a count of its copies, and every
+copy and destruction updates the count. What matters here is that count,
+not the object the pointer points to. Shards that copy the same pointer
+all update one count, just as they updated one counter above, so
+reference-counted pointers show the cost of sharing in code that
+programs use all the time. <a
+href="ch-object-lifetime.html#ch-object-lifetime">Chapter 8</a>
+explained why Seastar has pointers of its own. A
+<code>std::shared_ptr</code> may be copied and destroyed on several
+threads simultaneously, so it updates its count with atomic operations.
+Seastar’s <code>shared_ptr</code> and <code>lw_shared_ptr</code> are
+meant for one shard, so they update their counts with ordinary
+instructions. That chapter measured the difference with a call to a
+function that takes a pointer by value, and does nothing with it: the
+copy increments the pointer’s count, and destroying it decrements it. On
+one shard, the best of ten runs took 1.18 nanoseconds with an
+<code>lw_shared_ptr</code>, and 13.57 with a
+<code>std::shared_ptr</code>: an atomic operation is slower than an
+ordinary one even when no other core uses its cache line. Here is the
+same call, with a <code>std::shared_ptr</code>, on four shards
+simultaneously, each passing a pointer of its own, or all passing copies
+of the same pointer, again the best of ten runs:</p>
+<table>
+<thead>
+<tr>
+<th><code>std::shared_ptr&lt;int&gt;</code></th>
+<th>Time per call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>on one shard</td>
+<td>13.57 ns</td>
+</tr>
+<tr>
+<td>on four shards, each passing its own</td>
+<td>15.03 ns</td>
+</tr>
+<tr>
+<td>on four shards, all passing the same one</td>
+<td>198 ns</td>
+</tr>
+</tbody>
+</table>
+<p>That’s slow, but not very slow, as long as each shard passes pointers
+of its own: four shards each pay about what one does. A pointer to the
+same object, passed by four shards simultaneously, cost more than ten
+times as much, and more than a hundred times as much as an
+<code>lw_shared_ptr</code>, for the same reason as the shared counter:
+the counts’ cache lines move from core to core with every call.</p>
+<p>Seastar’s pointers can’t be shared that way at all, slowly or not.
+Here, every shard copies a pointer that belongs to shard 0, a hundred
+times, and then destroys the copies, over and over:</p>
+<div class="code-file">
+<code>examples/shared-nothing/wrong-shard.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> data <span class="op">=</span> make_lw_shared<span class="op">&lt;</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;(</span><span class="dv">1000</span><span class="op">);</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="co">// Wrong: every shard copies data, a pointer that belongs to shard 0.</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> smp<span class="op">::</span>invoke_on_all<span class="op">([&amp;</span>data<span class="op">]</span> <span class="op">()</span> <span class="op">-&gt;</span> future<span class="op">&lt;&gt;</span> <span class="op">{</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>lw_shared_ptr<span class="op">&lt;</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;&gt;</span> copies<span class="op">;</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> round <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> round <span class="op">&lt;</span> <span class="dv">10&#39;000</span><span class="op">;</span> round<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">100</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>            copies<span class="op">.</span>push_back<span class="op">(</span>data<span class="op">);</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>        copies<span class="op">.</span>clear<span class="op">();</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> shards: use count </span><span class="sc">{}</span><span class="st">, should be 1&quot;</span><span class="op">,</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>             this_smp_shard_count<span class="op">(),</span> data<span class="op">.</span>use_count<span class="op">());</span></span></code></pre></div>
+<p>Each copy reads the count, adds one, and writes it back. Two shards
+that do this at the same time may both read the same count, and then one
+increment is lost (<a href="#fig:count-race">Figure 13.2</a>); a lost
+decrement is just as possible. Built against a <code>release</code>
+Seastar, in ten runs on four shards, this program crashed with a
+segmentation fault seven times, and aborted with
+<code>std::bad_alloc</code> twice; the one run that finished printed</p>
+<pre><code>4 shards: use count 5047, should be 1</code></pre>
+<p>A count that drops to zero while copies remain frees the vector they
+point to, and whatever reuses its memory is then corrupted.</p>
+<figure id="fig:count-race">
+<img src="figures/count-race.svg"
+alt="Two shards that copy an lw_shared_ptr at the same time. Each reads the count, adds one, and writes the result, but both read 5 before either writes, so the count becomes 6 instead of 7." />
+<figcaption>Figure 13.2: Two shards that copy an
+<code>lw_shared_ptr</code> at the same time. Each reads the count, adds
+one, and writes the result, but both read 5 before either writes, so the
+count becomes 6 instead of 7.</figcaption>
+</figure>
+<p>Against a <code>debug</code> Seastar, the same program stops
+immediately, the first time that a shard other than shard 0 touches the
+count:</p>
+<pre><code>ERROR ... [shard 1:main] seastar - shared_ptr accessed on non-owner cpu ...</code></pre>
+<p>In <code>debug</code> mode, every <code>lw_shared_ptr</code> and
+<code>shared_ptr</code> remembers the shard that created it, and checks
+it whenever its count changes. That’s one more reason to run tests in
+<code>debug</code> mode, as <a
+href="ch-testing.html#ch-testing">chapter 29</a> does.</p>
+<p>So a pointer to an object that several shards use is either wrong,
+with Seastar’s pointers, or slow, with <code>std::shared_ptr</code>.
+Atomic operations aren’t forbidden in Seastar, and Seastar itself uses a
+few, in its queues between shards; but code that needs them in the path
+of every request has missed the point of shards. An object that several
+shards need is better owned by one of them, which hands it out with a
+<code>foreign_ptr</code>, as the next section shows, or copied, one copy
+on each shard.</p>
+<h3 class="unnumbered"
+id="seastars-objects-belong-to-one-shard">Seastar’s objects belong to
+one shard</h3>
+<p>The pointers are only the most visible case. A shard’s futures and
+promises, its timers, semaphores and gates, its sockets and streams, all
+belong to the shard that made them, and must be used and destroyed
+there: each of them is linked to that shard’s reactor, its queue of
+tasks or its timers. A <code>file</code> object belongs to its shard
+too; to open the same file on another shard, pass that shard a
+<code>file_handle</code>, from
+<code>&lt;seastar/core/file.hh&gt;</code>, which
+<code>file::dup()</code> makes, and which the other shard turns into a
+<code>file</code> object of its own with <code>to_file()</code> (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>
+shows files).</p>
+<h2 class="unnumbered" id="handing-an-object-to-another-shard">Handing
+an object to another shard</h2>
+<p>Sending a value to another shard is easy:
+<code>smp::submit_to()</code> runs a function on another shard, and
+gives the function’s result back to the calling shard, in a future (<a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>
+shows it in full). A result such as a number or an <code>sstring</code>
+is moved to the caller, and the caller owns it from then on. (An
+<code>sstring</code> longer than fourteen characters keeps its
+characters in memory that it allocated on the other shard; the caller
+frees them, which works, but costs more than freeing memory of its own,
+as <a href="ch-memory.html#ch-memory">chapter 20</a> explains.)</p>
+<p>But an object that must stay on its shard can’t be handed over that
+way: one that has timers, for example, or is linked into the shard’s
+data structures, or that its shard wants back. For these, Seastar has
+<code>foreign_ptr</code>, from
+<code>&lt;seastar/core/sharded.hh&gt;</code>. It wraps a smart pointer,
+such as a <code>std::unique_ptr</code> or an <code>lw_shared_ptr</code>,
+and remembers the shard that created it, its owner. Any shard may use
+the object through it, and when the <code>foreign_ptr</code> is
+destroyed, on whatever shard, it sends a message to the owner, which
+destroys the object there. Here, shard 1 builds a table, and gives it to
+shard 0:</p>
+<div class="code-file">
+<code>examples/shared-nothing/foreign.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> table <span class="op">{</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>sstring<span class="op">&gt;</span> rows<span class="op">;</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">~</span>table<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;the table is destroyed on shard </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> this_shard_id<span class="op">());</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a><span class="co">// Builds a table on the given shard, and returns it to the caller&#39;s shard.</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>foreign_ptr<span class="op">&lt;</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>table<span class="op">&gt;&gt;&gt;</span> build_table_on<span class="op">(</span>shard_id shard<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> smp<span class="op">::</span>submit_to<span class="op">(</span>shard<span class="op">,</span> <span class="op">[]</span> <span class="op">{</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> t <span class="op">=</span> <span class="bu">std::</span>make_unique<span class="op">&lt;</span>table<span class="op">&gt;();</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">3</span><span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>            t<span class="op">-&gt;</span>rows<span class="op">.</span>push_back<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;row </span><span class="sc">{}</span><span class="st">, made on shard </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> i<span class="op">,</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>                                          this_shard_id<span class="op">()));</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> make_foreign<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>t<span class="op">));</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>make_foreign()</code> wraps the pointer, on shard 1, which
+therefore becomes its owner. Shard 0 uses the table, and then destroys
+it:</p>
+<div class="code-file">
+<code>examples/shared-nothing/foreign.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> t <span class="op">=</span> <span class="cf">co_await</span> build_table_on<span class="op">(</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;shard </span><span class="sc">{}</span><span class="st"> got a table that belongs to shard </span><span class="sc">{}</span><span class="st">:&quot;</span><span class="op">,</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>             this_shard_id<span class="op">(),</span> t<span class="op">.</span>get_owner_shard<span class="op">());</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> row <span class="op">:</span> t<span class="op">-&gt;</span>rows<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;  </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> row<span class="op">);</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="co">// Destroy the table on its own shard, and wait until it&#39;s done.</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> t<span class="op">.</span>destroy<span class="op">();</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;back on shard </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> this_shard_id<span class="op">());</span></span></code></pre></div>
+<p>With two shards, this prints</p>
+<pre><code>shard 0 got a table that belongs to shard 1:
+  row 0, made on shard 1
+  row 1, made on shard 1
+  row 2, made on shard 1
+the table is destroyed on shard 1
+back on shard 0</code></pre>
+<p>(<a href="#fig:foreign-ptr">Figure 13.3</a>). The table never moved:
+shard 0 read it in shard 1’s memory, through the pointer, and shard 1
+destroyed it. <code>destroy()</code> sends the destruction to the owner,
+and returns a future that is available when it’s done; the destructor of
+a <code>foreign_ptr</code> sends it the same way, but without waiting.
+<code>get_owner_shard()</code> gives the owner.</p>
+<figure id="fig:foreign-ptr">
+<img src="figures/foreign-ptr.svg"
+alt="foreign.cc’s round trip. Shard 0 asks shard 1 for a table; shard 1 builds it in its own memory, and returns a foreign_ptr to it. Shard 0 reads the table where it is, and destroy() sends it back to shard 1 to be destroyed. Messages are solid arrows; the dashed arrow is shard 0 reading shard 1’s memory directly." />
+<figcaption>Figure 13.3: <code>foreign.cc</code>’s round trip. Shard 0
+asks shard 1 for a table; shard 1 builds it in its own memory, and
+returns a <code>foreign_ptr</code> to it. Shard 0 reads the table where
+it is, and <code>destroy()</code> sends it back to shard 1 to be
+destroyed. Messages are solid arrows; the dashed arrow is shard 0
+reading shard 1’s memory directly.</figcaption>
+</figure>
+<p>Doesn’t shard 0’s reading of shard 1’s memory need the memory model
+that <a href="ch-coordination.html#ch-coordination">chapter 10</a> said
+Seastar avoids, with rules about which of one core’s writes another core
+sees, and when? It doesn’t, because of how the pointer arrived. Shard 1
+wrote the table, and only then sent the <code>foreign_ptr</code> to
+shard 0, in a message; and Seastar’s queues of messages between shards
+guarantee that whatever the sender wrote before it sent a message is
+visible to the receiver when the message arrives. What a
+<code>foreign_ptr</code> doesn’t do is make the object safe to change
+while other shards use it: shard 1 handed the table over, and mustn’t
+touch it again until it gets it back, to destroy it. A shard that keeps
+changing an object should answer questions about it, with messages,
+instead of handing it out.</p>
+<p>A <code>foreign_ptr</code> can’t be copied, only moved, because a
+copy would be a second owner. To give another shard a second pointer to
+a shared object, <code>copy()</code> copies the wrapped pointer, an
+<code>lw_shared_ptr</code> or a <code>shared_ptr</code>, on the owner
+shard, where its count may change, and returns a future of a new
+<code>foreign_ptr</code>. And <code>release()</code> takes the wrapped
+pointer out of the <code>foreign_ptr</code>, leaving the caller
+responsible for destroying it on the owner shard, so it’s best called
+there; <code>reset()</code> replaces it, destroying the old one on its
+owner.</p>
+<h2 class="unnumbered" id="exercises-12">Exercises</h2>
+<ol type="1">
+<li><p>Change <code>foreign.cc</code> so that shard 1 returns just the
+rows, a <code>std::vector&lt;sstring&gt;</code>, by value, instead of a
+<code>foreign_ptr</code> to a table. Which shard frees the strings now?
+Compare <code>memory::stats().cross_cpu_frees()</code> on shard 0 before
+and after it destroys the vector: how many frees crossed shards, and why
+that many? Why does the program still work? What would go wrong if shard
+1 returned something that held an <code>lw_shared_ptr</code>, or a
+timer?</p></li>
+<li><p>Make shard 1 build the table in an <code>lw_shared_ptr</code>,
+and give shard 0 a <code>foreign_ptr</code> to it. Shard 0 then makes a
+second <code>foreign_ptr</code> with <code>copy()</code>, and gives it
+to shard 2, and each of the two shards destroys its own pointer. On
+which shard does <code>copy()</code> run, and why must it? When, and
+where, is the table destroyed?</p></li>
+<li><p>Build <code>wrong-shard.cc</code> against a <code>debug</code>
+Seastar, and run it. Which shard reports the error? Then write a program
+in which only shard 0 copies an <code>lw_shared_ptr</code>, into the
+capture of a lambda given to <code>smp::submit_to(1, ...)</code>, and
+shard 1 only reads the vector through it. Is that a bug too? Does a
+<code>debug</code> build object? (<code>submit_to()</code>’s
+documentation says where the lambda is destroyed.) And if the lambda, on
+shard 1, copies the pointer once more?</p></li>
+<li><p>Run <code>owns.cc</code> with <code>-c4 -m4G</code>, and then
+make shard 0 allocate a vector of 512 MB, of 900 MB and of 2 GB. Which
+allocations succeed? How much does <code>memory::stats()</code> say is
+free on each shard afterwards? What does this mean for a program whose
+data isn’t divided evenly among its shards? (<a
+href="ch-memory.html#ch-memory">Chapter 20</a> explains the one result
+that may surprise you.)</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="part-many-cores.html">Part III: Many cores</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-talking-between-shards.html">Chapter 14: Talking between shards</a></span>
+</nav>
+</body>
+</html>

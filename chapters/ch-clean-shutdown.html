@@ -1,0 +1,1104 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 12: Clean shutdown – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-errors.html" />
+  <link rel="next" href="part-many-cores.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-errors.html" accesskey="p">Chapter 11: Errors</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="part-many-cores.html" accesskey="n">Part III: Many cores</a></span>
+</nav>
+<main>
+<h1 data-number="12" id="ch-clean-shutdown"><span
+class="header-section-number">12</span> Clean shutdown</h1>
+<p>So far, every server in this book has stopped by being killed. Ctrl-C
+or <code>kill</code> ended the process immediately, wherever it was: in
+the middle of a request, with replies still in a buffer, with background
+work half done. For Shoal, which keeps everything in memory, little is
+lost that wasn’t going to be lost anyway. But a server that writes to
+disk, as Shoal will in <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>,
+may leave a file half written, and in every server, the clients see
+their connections reset rather than closed, and a reply they were
+waiting for never comes.</p>
+<p>A <em>clean shutdown</em> is the opposite: the server stops taking
+new work, finishes or stops the work in progress, closes what must be
+closed, and exits with a status of 0. Redis does this when it gets the
+<code>SHUTDOWN</code> command, or the signal that Ctrl-C or
+<code>kill</code> sends; its documentation lists the steps: “Stop all
+the clients”, save the data if it’s configured to, “Quit the server”.
+This chapter makes Shoal do the same.</p>
+<p>Every clean shutdown is made of the same three moves. It
+<em>asks</em> the work in progress to stop, with an abort source (<a
+href="ch-time.html#ch-time">chapter 9</a>). It <em>waits</em> for that
+work to end, with a gate (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>). And when
+some work doesn’t end in time, it <em>gives up</em> on it. The chapter
+starts with the signals that start a shutdown, then shows the abort
+source and the gate working together, and builds Shoal’s shutdown from
+them, adding what a shutdown teaches about gates to what <a
+href="ch-coordination.html#ch-coordination">chapter 10</a> said. Then it
+lists the Seastar objects that must be closed before they are destroyed,
+and what happens when you forget. It explains why a clean shutdown
+matters even to a program that is about to exit: LeakSanitizer, a tool
+that finds the memory a program never freed, is useful only in a program
+that shuts down cleanly. It ends with how ScyllaDB and Redpanda order
+the shutdown of dozens of services.</p>
+<h2 class="unnumbered" id="signals">Signals</h2>
+<p>When you press Ctrl-C, the terminal sends the <code>SIGINT</code>
+signal to the program running in it, and <code>kill</code> sends
+<code>SIGTERM</code> by default. A program that doesn’t handle these
+signals is ended by the kernel, immediately. A Seastar program handles
+them by default: when <code>app_template::run()</code> starts, shard 0
+installs handlers for both, which start an orderly shutdown. That
+shutdown stops the reactors, but first it waits for the function given
+to <code>run()</code> to finish.</p>
+<p>This is fine for a program that does a job and ends. But a server’s
+main function ends only when the server stops, so with the default
+handlers, Ctrl-C and <code>kill</code> do nothing visible: Seastar waits
+for a function that never finishes. That’s why the servers of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>,
+and Shoal up to version 6, set <code>auto_handle_sigint_sigterm</code>
+to <code>false</code>: it tells Seastar not to handle these signals at
+all, so that the kernel ends the program immediately. It’s also what you
+saw in exercise 1 of <a href="ch-errors.html#ch-errors">chapter 11</a>,
+whose program waited forever for a promise that was never kept, and
+never destroyed: Seastar’s handler started the shutdown, and the
+shutdown waited, forever, for the program’s main function.</p>
+<h3 class="unnumbered" id="handling-a-signal">Handling a signal</h3>
+<p>A server should handle these signals itself, and treat them as a
+request to stop. Seastar’s <code>handle_signal()</code>, from
+<code>&lt;seastar/core/signal.hh&gt;</code>, installs a handler: a
+function that Seastar calls when the signal arrives. Shoal version 7
+installs the same handler for both signals:</p>
+<div class="code-file">
+<code>shoal/v7/main.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Stop when the user presses Ctrl-C (SIGINT), or kill sends SIGTERM.</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="co">// Seastar can&#39;t remove a signal handler, so before db is destroyed,</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="co">// replace these with handlers that do nothing.</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>handle_signal<span class="op">(</span>SIGINT<span class="op">,</span> <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">{</span> db<span class="op">.</span>stopping<span class="op">.</span>request_abort<span class="op">();</span> <span class="op">});</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>handle_signal<span class="op">(</span>SIGTERM<span class="op">,</span> <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">{</span> db<span class="op">.</span>stopping<span class="op">.</span>request_abort<span class="op">();</span> <span class="op">});</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> forget_signals <span class="op">=</span> defer<span class="op">([]</span> <span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    handle_signal<span class="op">(</span>SIGINT<span class="op">,</span> <span class="op">[]</span> <span class="op">{});</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    handle_signal<span class="op">(</span>SIGTERM<span class="op">,</span> <span class="op">[]</span> <span class="op">{});</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p>The handler only requests an abort from an abort source,
+<code>db.stopping</code>, which the rest of the chapter explains. Unlike
+a handler installed with the C library’s <code>signal()</code>, a
+Seastar handler isn’t called in the middle of whatever the program was
+doing, where almost nothing is safe to call. Seastar’s real signal
+handler, the one the kernel calls, only notes that the signal arrived,
+and the reactor calls your function later, as an ordinary task, when it
+next polls for events, on the shard that installed it. So a Seastar
+signal handler may do anything that other code may. It also means that a
+shard that never polls, because something blocks it, as in exercise 3 of
+<a href="ch-coordination.html#ch-coordination">chapter 10</a>, can’t run
+its handlers either: no signal except <code>SIGKILL</code>
+(<code>kill -9</code>) stops it.</p>
+<p><code>handle_signal()</code> replaces Seastar’s own handlers for
+these two signals, and any handler that was installed for the signal
+before. But Seastar has no function that removes a handler, and Shoal’s
+handlers refer to <code>db</code>, a local variable of the function that
+installed them. If a signal arrived after <code>db</code> was destroyed,
+the handler would use destroyed memory. So before <code>db</code> goes
+away, Shoal replaces its handlers with handlers that do nothing.
+ScyllaDB does exactly this, with a comment: “There’s no way to
+unregister a handler yet, so register a no-op handler instead.” Shoal
+does it with <code>defer()</code>, from
+<code>&lt;seastar/util/defer.hh&gt;</code>, which returns an object, a
+<code>deferred_action</code>, that calls a function when it’s destroyed.
+The function must be <code>noexcept</code>, since it’s called from a
+destructor, which can’t throw. <code>forget_signals</code> is declared
+after <code>db</code>, so it’s destroyed, and its function called,
+before <code>db</code> is.</p>
+<p>A server should handle both signals: <code>SIGINT</code>, which
+Ctrl-C sends, and <code>SIGTERM</code>, which <code>kill</code> sends by
+default, and which system service managers such as systemd send to stop
+a service. The third argument of <code>handle_signal()</code>,
+<code>once</code>, which calls the handler only for the first signal,
+isn’t needed here: requesting an abort twice does no harm.</p>
+<h2 class="unnumbered" id="asking-and-waiting">Asking and waiting</h2>
+<p>Stopping a server means stopping many pieces of work, which run
+concurrently: the loop that accepts connections, a coroutine for each
+connection, background work. Two of Seastar’s tools, which earlier
+chapters introduced, do the two halves of the job.</p>
+<p>An abort source (<a href="ch-time.html#ch-time">chapter 9</a>)
+<em>asks</em> work to stop. The asking side calls
+<code>request_abort()</code>. The work either checks
+<code>abort_requested()</code> between its steps, or
+<code>subscribe()</code>s a function, which <code>request_abort()</code>
+calls immediately. And many of Seastar’s waits take an abort source, and
+end, with an exception, when it’s aborted.</p>
+<p>A gate <em>waits</em> for work to end. As <a
+href="ch-coordination.html#ch-coordination">chapter 10</a> showed, each
+piece of work holds a <code>gate::holder</code>, which it gets from the
+gate’s <code>hold()</code>, and which the gate counts until it’s
+destroyed; the owner of what the work uses calls the gate’s
+<code>close()</code>, which refuses new holders from then on
+(<code>hold()</code> throws a <code>gate_closed_exception</code>), and
+returns a future that is resolved when the last holder is gone.</p>
+<p>Neither can do the other’s job:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th></th>
+<th>Abort source</th>
+<th>Gate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Asks the work to stop</td>
+<td>yes: <code>request_abort()</code></td>
+<td>yes, by <code>close()</code>, if the work checks
+<code>is_closed()</code></td>
+</tr>
+<tr>
+<td>Ends a wait the work is in</td>
+<td>yes, if the wait takes it, or if a function
+<code>subscribe()</code>d to it ends the wait</td>
+<td>no</td>
+</tr>
+<tr>
+<td>Tells when the work has ended</td>
+<td>no</td>
+<td>yes: <code>close()</code>’s future</td>
+</tr>
+<tr>
+<td>Refuses new work</td>
+<td>no</td>
+<td>yes, after <code>close()</code></td>
+</tr>
+<tr>
+<td>Lets the work check, between steps</td>
+<td><code>abort_requested()</code>, <code>check()</code></td>
+<td><code>is_closed()</code>, <code>check()</code></td>
+</tr>
+</tbody>
+</table>
+<p>An abort source alone asks the work to stop, but the code that asked
+can’t know when it did, so it can’t know when it’s safe to destroy what
+the work uses. A gate alone waits until the work ends, but if the work
+is waiting for something that won’t come, it waits forever. So shutdown
+code uses both, one after the other. Here is the pair, from a small
+example program, <code>periodic.cc</code>. It starts some work in the
+background, holding a gate, and a tenth of a second later stops it, and
+measures how long that took:</p>
+<div class="code-file">
+<code>examples/clean-shutdown/periodic.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">typename</span> Work<span class="op">&gt;</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> stop_after_a_while<span class="op">(</span><span class="at">const</span> <span class="dt">char</span><span class="op">*</span> name<span class="op">,</span> Work work<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    abort_source stopping<span class="op">;</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    gate background<span class="op">;</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">(</span><span class="dt">void</span><span class="op">)</span>work<span class="op">(</span>stopping<span class="op">,</span> background<span class="op">.</span>hold<span class="op">());</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">100</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> start <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">();</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    stopping<span class="op">.</span>request_abort<span class="op">();</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> background<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> took <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">()</span> <span class="op">-</span> start<span class="op">;</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st">: stopping took </span><span class="sc">{:.1f}</span><span class="st"> seconds&quot;</span><span class="op">,</span> name<span class="op">,</span> took<span class="op">.</span>count<span class="op">());</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Both large Seastar projects pair them the same way. Of the 196 header
+files of Redpanda that declare a gate as a member of a class, 95 declare
+an abort source too, and in the year before this book was written,
+ScyllaDB’s headers gained 25 new gates, and 10 new abort sources. The
+abort source is not a newer replacement for the gate.</p>
+<h3 class="unnumbered" id="work-that-waits">Work that waits</h3>
+<p>The first piece of work that <code>periodic.cc</code> stops saves a
+snapshot every second, until stopping is requested, and sleeps between
+saves with the <code>sleep()</code> of <a
+href="ch-time.html#ch-time">chapter 9</a>:</p>
+<div class="code-file">
+<code>examples/clean-shutdown/periodic.cc</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Saves a snapshot every second, until stopping is requested.</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> save_periodically_slow<span class="op">(</span>abort_source<span class="op">&amp;</span> stopping<span class="op">,</span> gate<span class="op">::</span>holder<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">1</span><span class="bu">s</span><span class="op">);</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>stopping<span class="op">.</span>abort_requested<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span><span class="op">;</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>        save_snapshot<span class="op">();</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It checks <code>abort_requested()</code> between steps. But a step is
+mostly a sleep, and the check comes only after the sleep. The second
+version gives the abort source to the sleep itself, with
+<code>sleep_abortable()</code>, which fails with
+<code>sleep_aborted</code> as soon as an abort is requested:</p>
+<div class="code-file">
+<code>examples/clean-shutdown/periodic.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The same, but a request to stop ends the wait.</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> save_periodically<span class="op">(</span>abort_source<span class="op">&amp;</span> stopping<span class="op">,</span> gate<span class="op">::</span>holder<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> sleep_abortable<span class="op">(</span><span class="dv">1</span><span class="bu">s</span><span class="op">,</span> stopping<span class="op">);</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>sleep_aborted<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span><span class="op">;</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>        save_snapshot<span class="op">();</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program prints:</p>
+<pre><code>sleep(): stopping took 0.9 seconds
+sleep_abortable(): stopping took 0.0 seconds
+condition_variable: stopping took 0.0 seconds</code></pre>
+<p>The first one waited out the rest of its second. Stopping a server is
+often like this: much of its work is waiting for something, and each
+wait that doesn’t take the abort source adds its remaining time to the
+shutdown. (Catching <code>sleep_aborted</code> is what ends the loop.
+Without the <code>catch</code>, the exception would end the coroutine
+just the same, but in a future that nobody looks at: exercise 2 shows
+what Seastar says about that.)</p>
+<p>Redis has background work of this kind. Besides freeing memory in the
+background, it saves snapshots of its data periodically, and rewrites
+its append-only file, in child processes, and its <code>SHUTDOWN</code>
+stops them rather than waiting: its documentation says that “if there is
+an AOF child process performing an AOF rewrite, Redis will simply kill
+it and exit”. Shoal will have such work too: from <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a> on,
+it rewrites its log on disk in the background, as Redis does, and its
+shutdown must stop the rewrite, not wait for it to finish.</p>
+<p>Not all of Seastar’s waits take an abort source. A semaphore’s
+<code>wait()</code> and <code>get_units()</code> do, and so do an
+<code>rwlock</code>’s locks and a <code>shared_future</code>’s
+<code>get_future()</code>. A condition variable’s <code>wait()</code>
+doesn’t, and neither does a queue’s <code>pop_eventually()</code>. This
+is deliberate. Since 2022, four pull requests have tried to add an abort
+source to the condition variable’s waits, and none was accepted: Avi
+Kivity explained that he was trying to avoid “a matrix of every
+primitive interacting with every other primitive”, and showed how to
+glue the two together instead. The third piece of work in
+<code>periodic.cc</code> does it:</p>
+<div class="code-file">
+<code>examples/clean-shutdown/periodic.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Saves a snapshot whenever there are changes, until stopping is requested.</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co">// A condition variable&#39;s wait doesn&#39;t take an abort source, so a</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="co">// subscription wakes the wait instead.</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> save_changes<span class="op">(</span>abort_source<span class="op">&amp;</span> stopping<span class="op">,</span> gate<span class="op">::</span>holder<span class="op">,</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>                      condition_variable<span class="op">&amp;</span> changed<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> wake <span class="op">=</span> stopping<span class="op">.</span>subscribe<span class="op">([&amp;</span>changed<span class="op">]</span> <span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>        changed<span class="op">.</span>broadcast<span class="op">();</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>stopping<span class="op">.</span>abort_requested<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> changed<span class="op">.</span>wait<span class="op">();</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>stopping<span class="op">.</span>abort_requested<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>            save_snapshot<span class="op">();</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The subscription wakes every waiter when the abort is requested, and
+the loop checks the abort source after each wait, which it must do
+anyway, since a condition variable’s waiters can wake up for other
+reasons. A queue doesn’t need the glue: it has an <code>abort()</code>
+of its own, which fails the waits on it.</p>
+<h3 class="unnumbered" id="gates-and-shutdown">Gates and shutdown</h3>
+<p><a href="ch-coordination.html#ch-coordination">Chapter 10</a> showed
+what a gate does. Here are a few rules for using gates in a shutdown,
+where a server closes several gates while its work is still running:</p>
+<ul>
+<li><strong>Close the gates in the order of their dependencies.</strong>
+When work of one kind can start work of another, as a request can start
+background work, close the gate of the starting work first, and wait for
+it, then close the gate of the work it starts. Shoal does this
+below.</li>
+<li><strong>Work in progress may try to start new work after the
+close.</strong> Then <code>hold()</code> throws. Either check
+<code>is_closed()</code> before starting it, as Shoal’s
+<code>FLUSHALL ASYNC</code> will, or use <code>try_hold()</code>, and do
+the work some other way, or not at all. A holder that already exists can
+still be copied after the close, though, and the copy is counted, so
+work in progress can hand holders to the helpers it starts, and
+<code>close()</code> waits for them too.</li>
+<li><strong>A gate is closed only once.</strong> Calling
+<code>close()</code> a second time fails an assertion
+(“seastar::gate::close() cannot be called more than once”), so the code
+that stops a component must not run twice: a second signal, or a second
+<code>SHUTDOWN</code>, must not stop it again. Shoal’s second request
+only requests an abort that was already requested, which does
+nothing.</li>
+<li><strong>Use the gate to stop work only if the work never
+waits.</strong> Work that runs in steps, and waits only for its turn on
+the CPU, can check <code>is_closed()</code> between steps, and needs no
+abort source. Work that waits for anything else needs the abort source,
+as <code>periodic.cc</code> showed.</li>
+<li><strong>A shutdown that hangs is almost always a
+<code>close()</code> that never returns</strong>, because some work
+never ends. While waiting, log <code>get_count()</code>, the number of
+holders left. In a program with many gates, give each one a name, with
+<code>named_gate</code>. And, as Shoal does below, don’t wait
+forever.</li>
+</ul>
+<h2 class="unnumbered" id="shoal-version-7">Shoal, version 7</h2>
+<p>Version 7 stops cleanly.<a href="#fn1" class="footnote-ref"
+id="fnref1" role="doc-noteref"><sup>1</sup></a> It stops when it gets
+<code>SIGINT</code>, <code>SIGTERM</code>, or Redis’s
+<code>SHUTDOWN</code> command. It then:</p>
+<ol type="1">
+<li>Stops accepting new connections.</li>
+<li>Stops reading requests from the clients, finishes the requests it
+has already read, sends their replies, and closes each connection.</li>
+<li>Waits for the connections to end, but if some haven’t ended after a
+grace period, gives up on them, and closes them.</li>
+<li>Stops its background work, and waits for it.</li>
+<li>Destroys its data, and exits with a status of 0.</li>
+</ol>
+<h3 class="unnumbered" id="stopping-is-a-request">Stopping is a
+request</h3>
+<p>Shoal uses one abort source to ask everything to stop,
+<code>stopping</code>, and two gates to wait: <code>connections</code>,
+a local variable of <code>shoal_main()</code>, which every connection
+holds, and <code>background</code>, which background work holds.
+<code>stopping</code> and <code>background</code> are members of the
+store, next to a second abort source, <code>giving_up</code>, which
+we’ll meet later:</p>
+<div class="code-file">
+<code>shoal/v7/commands.hh</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Requested when Shoal should stop: by a signal, or by SHUTDOWN.</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>abort_source stopping<span class="op">;</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="co">// Requested when Shoal stops waiting for the connections to end.</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>abort_source giving_up<span class="op">;</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="co">// Held by work that goes on in the background, such as FLUSHALL</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a><span class="co">// ASYNC&#39;s, so that stopping can end it, and wait for it.</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>gate background<span class="op">;</span></span></code></pre></div>
+<p>The signal handlers request the abort, as we saw. So does the new
+<code>SHUTDOWN</code> command:</p>
+<div class="code-file">
+<code>shoal/v7/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// SHUTDOWN [NOSAVE | SAVE]</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co">// Shoal keeps nothing on disk, so there&#39;s nothing to save. As in Redis, the</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">// client gets no reply: Shoal closes its connection.</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> shutdown<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">,</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>                  abort_source<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">&gt;</span> <span class="dv">2</span> <span class="op">||</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">2</span> <span class="op">&amp;&amp;</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">!=</span> <span class="st">&quot;nosave&quot;</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>                                           <span class="op">&amp;&amp;</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">!=</span> <span class="st">&quot;save&quot;</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>error_reply<span class="op">(</span><span class="st">&quot;syntax error&quot;</span><span class="op">));</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>stopping<span class="op">.</span>request_abort<span class="op">();</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Redis’s <code>SHUTDOWN</code> accepts <code>NOSAVE</code> and
+<code>SAVE</code>, which say whether to write a snapshot of the data to
+disk before exiting. Shoal accepts them too, but ignores them, because
+this version keeps its data only in memory. Shoal will save its data to
+disk from <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a> on,
+but even then the options will make no difference. Shoal saves its data
+in a log, not in snapshots, and every shutdown commits the log,
+whichever option it was given, as Redis does with its own log.</p>
+<p><code>SHUTDOWN</code> doesn’t reply. Redis’s documentation says that
+“on successful shutdown, nothing is returned because the server quits
+and the connection is closed”, and that’s what Shoal does too: the
+command only requests the abort, and the rest of the shutdown closes
+this client’s connection, as it closes all the others. Shoal’s tests
+found one difference from Valkey here: a <code>SET</code> that a client
+sends just before <code>SHUTDOWN</code>, on the same connection, gets
+its <code>+OK</code> from Shoal, which finishes the requests that it
+already read, but not from Valkey.</p>
+<h3 class="unnumbered" id="stop-accepting">Stop accepting</h3>
+<p>The accept loop of the earlier versions waited for the next client
+forever. Now a subscription ends that wait:</p>
+<div class="code-file">
+<code>shoal/v7/main.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Stopping ends the wait for the next client.</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> stop_accepting <span class="op">=</span> db<span class="op">.</span>stopping<span class="op">.</span>subscribe<span class="op">([&amp;</span>listener<span class="op">]</span> <span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    listener<span class="op">.</span>abort_accept<span class="op">();</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="co">// Every connection holds this gate, until it ends.</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>gate connections<span class="op">;</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>shoal_log<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;Shoal listening on port </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> opts<span class="op">.</span>port<span class="op">);</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> accepted <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>as_future<span class="op">(</span>listener<span class="op">.</span>accept<span class="op">());</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>db<span class="op">.</span>stopping<span class="op">.</span>abort_requested<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>        accepted<span class="op">.</span>ignore_ready_future<span class="op">();</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">break</span><span class="op">;</span></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>accepted<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>        <span class="co">// accept() fails when Shoal lacks something that a new connection</span></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>        <span class="co">// needs, most often a file descriptor (&quot;Too many open files&quot;).</span></span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Clients that leave free it, so wait a moment and try again:</span></span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>        <span class="co">// trying at once would fail at once, and keep the shard busy.</span></span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>        shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;accepting a client failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>                       formattable<span class="op">(</span>accepted<span class="op">.</span>get_exception<span class="op">()));</span></span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="bu">std::</span>chrono::milliseconds<span class="op">(</span><span class="dv">100</span><span class="op">));</span></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>socket<span class="op">,</span> address<span class="op">]</span> <span class="op">=</span> accepted<span class="op">.</span>get<span class="op">();</span></span>
+<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a>    shoal_log<span class="op">.</span>debug<span class="op">(</span><span class="st">&quot;client </span><span class="sc">{}</span><span class="st"> connected&quot;</span><span class="op">,</span> address<span class="op">);</span></span>
+<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> admitted <span class="op">=</span> try_get_units<span class="op">(</span>lim<span class="op">.</span>clients<span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>admitted<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>refuse<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>socket<span class="op">),</span> connections<span class="op">.</span>hold<span class="op">()).</span>handle_exception<span class="op">(</span></span>
+<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a>            <span class="op">[]</span> <span class="op">(</span><span class="bu">std::</span>exception_ptr<span class="op">)</span> <span class="op">{});</span></span>
+<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a>        <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a>    <span class="op">(</span><span class="dt">void</span><span class="op">)</span>handle_connection<span class="op">(</span>db<span class="op">,</span> ps<span class="op">,</span> lim<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>socket<span class="op">),</span></span>
+<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a>                            <span class="bu">std::</span>move<span class="op">(*</span>admitted<span class="op">),</span> connections<span class="op">.</span>hold<span class="op">())</span></span>
+<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a>            <span class="op">.</span>handle_exception<span class="op">([</span>address<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>exception_ptr e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a>        shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;connection with </span><span class="sc">{}</span><span class="st"> failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> address<span class="op">,</span></span>
+<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a>                       formattable<span class="op">(</span>e<span class="op">));</span></span>
+<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb9-38"><a href="#cb9-38" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>abort_accept()</code> makes the <code>accept()</code> that the
+loop waits for fail. The loop already gets its result with
+<code>coroutine::as_future()</code>, to try again after a failure (<a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>), and now it first
+checks whether stopping was requested: an aborted <code>accept()</code>
+fails too, and trying it again would never stop. If stopping was
+requested, the loop ignores the future, whatever it holds (an exception
+from <code>abort_accept()</code>, or, if a client connected at the last
+moment, a connection that the server no longer wants), and leaves the
+loop. The listening socket is closed when <code>listener</code> is
+destroyed, and from then on, new clients are refused by the kernel.</p>
+<p>The loop gives each connection a holder of the
+<code>connections</code> gate. <code>handle_connection()</code> takes it
+by value, as its last parameter, so the gate counts the connection until
+its coroutine ends. <code>refuse()</code>, which tells a client beyond
+the limit of <a
+href="ch-coordination.html#ch-coordination">chapter 10</a> that there
+are too many clients, takes a holder too, so that the shutdown waits for
+that message to be sent as well.</p>
+<h3 class="unnumbered" id="finish-the-connections">Finish the
+connections</h3>
+<p>A connection’s coroutine reads requests, and executes them, until the
+client closes the connection. To end it sooner, Shoal pretends that the
+client did. Each connection subscribes to <code>stopping</code> when it
+starts:</p>
+<div class="code-file">
+<code>shoal/v7/main.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> stop_reading <span class="op">=</span> db<span class="op">.</span>stopping<span class="op">.</span>subscribe<span class="op">([&amp;</span>s<span class="op">]</span> <span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    s<span class="op">.</span>shutdown_input<span class="op">();</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p><code>shutdown_input()</code> shuts down the socket’s receiving side,
+as if the client had closed the connection: the read that
+<code>serve()</code> is waiting for, if any, ends, and
+<code>serve()</code> returns. A request that is being executed when this
+happens isn’t interrupted, and its reply is still sent:
+<code>serve()</code> notices only when it next tries to read. Then the
+connection’s coroutine does what it always did when a client hung up: it
+closes its streams, which sends whatever is still buffered, and ends.
+(The requests that the input stream had already read into its buffer are
+executed first, too.) Two kinds of client don’t send requests while they
+wait, and the earlier versions already knew how to end their wait:</p>
+<ul>
+<li>A client waiting in <code>BLPOP</code> (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>) waits on an
+abort source, <code>hung_up</code>, which is aborted when the client
+hangs up. <code>shutdown_input()</code> triggers it just the same. In
+version 6, <code>BLPOP</code> then replied with a null array, as for a
+timeout. But Valkey sends no reply at all when it shuts down, and now
+Shoal doesn’t either: when <code>hung_up</code> was triggered, there’s
+no one to reply to.</li>
+<li>A Pub/Sub subscriber (<a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>)
+is served by the same loop, which ends the same way.</li>
+</ul>
+<p>One trap hides in <code>subscribe()</code>, as <a
+href="ch-time.html#ch-time">chapter 9</a> explained. If the abort was
+already requested when you subscribe, <code>subscribe()</code> doesn’t
+call the function: it returns an empty subscription, which evaluates to
+<code>false</code>, and the function is never called (exercise 3 checks
+this). A connection that subscribed after the server started stopping
+would go on reading forever. Shoal can’t miss the request: the accept
+loop checks for it after each <code>accept()</code>, and
+<code>handle_connection()</code> subscribes before its first
+<code>co_await</code>, so no other code, and no request, can run in
+between. Code that can’t be sure should check
+<code>abort_requested()</code> right after it subscribes.</p>
+<h3 class="unnumbered" id="wait-but-not-forever">Wait, but not
+forever</h3>
+<p>After the loop, <code>shoal_main()</code> waits for the connections,
+and then for the background work:</p>
+<div class="code-file">
+<code>shoal/v7/main.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>    shoal_log<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;Shoal is stopping&quot;</span><span class="op">);</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Each connection stops reading when stopping is requested, and ends</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// after the requests it has already read. Wait for all of them, but</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// not forever: after the grace period, give up on those that remain.</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Then stop the background work, and wait for it too.</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    timer<span class="op">&lt;&gt;</span> give_up<span class="op">([&amp;</span>db<span class="op">,</span> <span class="op">&amp;</span>connections<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>        shoal_log<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;giving up on the connections still open: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>                       connections<span class="op">.</span>get_count<span class="op">());</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>        db<span class="op">.</span>giving_up<span class="op">.</span>request_abort<span class="op">();</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>    give_up<span class="op">.</span>arm<span class="op">(</span>opts<span class="op">.</span>shutdown_grace<span class="op">);</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> connections<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>    give_up<span class="op">.</span>cancel<span class="op">();</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> db<span class="op">.</span>background<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>    shoal_log<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;Shoal has stopped&quot;</span><span class="op">);</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The order matters. A connection may still be executing a request that
+starts background work, such as <code>FLUSHALL ASYNC</code>, so the
+background gate can’t be closed before the connections are done. And the
+objects that the connections and the background work use are local
+variables of <code>shoal_main()</code> (<code>db</code>,
+<code>ps</code>, <code>lim</code>), which are destroyed when it returns,
+so it may return only when both gates are closed.</p>
+<p>But stopping to read isn’t enough to end every connection. A
+connection may also be waiting to <em>write</em>: when a client sends
+requests but doesn’t read the replies, the socket’s buffers fill up, and
+Shoal’s next write waits for the client to read.
+<code>shutdown_input()</code> doesn’t end that wait, so the connection’s
+coroutine never ends, and neither does <code>connections.close()</code>.
+The first draft of version 7 had this bug, and a test found it: its
+client sent 100 <code>GET</code>s of a value of a megabyte, and read
+none of the replies. After a <code>SHUTDOWN</code> from another client,
+Shoal was still running ten seconds later.</p>
+<p>Valkey doesn’t have this problem, because it doesn’t wait for its
+clients at all: it closes their connections immediately, without sending
+the replies that they haven’t read. Shoal waits, so that a client whose
+requests were already executed gets their replies, and knows that they
+took effect, as the <code>SET</code> sent just before a
+<code>SHUTDOWN</code> did above. But a client can’t be allowed to keep a
+server from stopping, so Shoal waits only for a grace period, 10 seconds
+unless the new <code>--shutdown-grace</code> option says otherwise, and
+then gives up on the connections that remain. Giving up is the job of
+the second abort source, <code>giving_up</code>. A timer requests an
+abort from it when the grace period is over, and each connection
+subscribes to it when it starts:</p>
+<div class="code-file">
+<code>shoal/v7/main.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// When Shoal gives up waiting, stop writing too: a write that waits for</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="co">// a client that doesn&#39;t read fails, and so does every later one.</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> stop_writing <span class="op">=</span> db<span class="op">.</span>giving_up<span class="op">.</span>subscribe<span class="op">([&amp;</span>s<span class="op">]</span> <span class="op">()</span> <span class="kw">noexcept</span> <span class="op">{</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    s<span class="op">.</span>shutdown_output<span class="op">();</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p><code>shutdown_output()</code> shuts down the socket’s sending side.
+The write that was waiting fails, with “Broken pipe”, and so does every
+later write, so the connection’s coroutine ends, with that exception,
+which Shoal logs. With a grace period of a second, the shutdown with
+this client looks like this (shortened):</p>
+<pre><code>INFO  00:37:46,557 shoal - Shoal is stopping
+INFO  00:37:47,557 shoal - giving up on the connections still open: 1
+WARN  00:37:47,557 shoal - connection with 127.0.0.1:59640 failed:
+    std::system_error (error system:32, Broken pipe)
+INFO  00:37:47,557 shoal - Shoal has stopped</code></pre>
+<p>and Shoal exits with a status of 0. <a
+href="#fig:shutdown-timeline">Figure 12.1</a> shows the whole shutdown,
+with four kinds of client connected, and <code>FLUSHALL ASYNC</code>’s
+work in the background.</p>
+<figure id="fig:shutdown-timeline">
+<img src="figures/shutdown-timeline.svg"
+alt="Shoal version 7 stopping. A thick line shows work that is still running or waiting, which its gate counts. A dashed line shows shoal_main() waiting for a gate’s close(). Stopping is requested when SHUTDOWN or a signal arrives. Most connections end right away, one finishes its request first, and the one whose client doesn’t read ends only when the grace period is over. Only then is the background gate closed, which stops the background work at its next step." />
+<figcaption>Figure 12.1: Shoal version 7 stopping. A thick line shows
+work that is still running or waiting, which its gate counts. A dashed
+line shows <code>shoal_main()</code> waiting for a gate’s
+<code>close()</code>. Stopping is requested when <code>SHUTDOWN</code>
+or a signal arrives. Most connections end right away, one finishes its
+request first, and the one whose client doesn’t read ends only when the
+grace period is over. Only then is the background gate closed, which
+stops the background work at its next step.</figcaption>
+</figure>
+<p>This is the third move of a shutdown: giving up. Like asking, it’s
+done with an abort source; unlike asking, it doesn’t wait for the work’s
+cooperation. When the shutdown ends sooner, the timer is canceled, so
+its function, which uses the gate, can’t run after
+<code>shoal_main()</code> has returned.</p>
+<h3 class="unnumbered" id="stopping-the-background-work">Stopping the
+background work</h3>
+<p><code>FLUSHALL ASYNC</code>, as <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+built it, replies immediately, and destroys the old data in the
+background, in a coroutine whose future nobody waits for:
+<code>destroy_gently()</code>, which takes the data by value, so that it
+lives in the coroutine’s frame. That chapter warned that nothing waits
+for such work when the program stops. Version 7 makes it hold the
+<code>background</code> gate, and stop early when the gate is closed. It
+only computes, and never waits, so, as the lessons about gates above
+said, the gate is enough to stop it:</p>
+<div class="code-file">
+<code>shoal/v7/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Destroys data gradually, in the background. The data is a parameter, so</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="co">// it lives in this coroutine&#39;s frame until the coroutine ends. It holds the</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="co">// background gate while it works, and when the gate is closed, which Shoal</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="co">// does when it stops, it stops too: the rest of the data is destroyed at</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="co">// once, with the frame.</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> destroy_gently<span class="op">(</span>gate<span class="op">&amp;</span> background<span class="op">,</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>                        <span class="bu">std::</span>unordered_map<span class="op">&lt;</span>sstring<span class="op">,</span> entry<span class="op">&gt;</span> data<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> working <span class="op">=</span> background<span class="op">.</span>hold<span class="op">();</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(!</span>data<span class="op">.</span>empty<span class="op">()</span> <span class="op">&amp;&amp;</span> <span class="op">!</span>background<span class="op">.</span>is_closed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>        data<span class="op">.</span>erase<span class="op">(</span>data<span class="op">.</span>begin<span class="op">());</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>maybe_yield<span class="op">();</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Instead of calling <code>clear_gently()</code>, as before, it erases
+the entries itself, so that it can check <code>is_closed()</code> after
+each one, at the same place where <code>maybe_yield()</code> may let
+other work run. When Shoal stops, it closes the gate, and the coroutine
+leaves its loop at its next step. Returning destroys its frame, and with
+it the rest of the data, in a single stall: harmless at shutdown, when
+there are no clients left to delay.</p>
+<p><code>flushall()</code> changes too. It mustn’t start new background
+work after the gate was closed, because <code>hold()</code> on a closed
+gate throws, and a <code>FLUSHALL</code> without <code>SYNC</code> that
+arrives while Shoal is stopping (from a request that was already read)
+destroys its data before replying, as <code>SYNC</code> does:</p>
+<div class="code-file">
+<code>shoal/v7/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co">// FLUSHALL [ASYNC | SYNC]</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> flushall<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">,</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>                  abort_source<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">&gt;</span> <span class="dv">2</span> <span class="op">||</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">2</span> <span class="op">&amp;&amp;</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">!=</span> <span class="st">&quot;async&quot;</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>                                           <span class="op">&amp;&amp;</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">!=</span> <span class="st">&quot;sync&quot;</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>error_reply<span class="op">(</span><span class="st">&quot;syntax error&quot;</span><span class="op">));</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Forget all the expiration times, which is quick: the tree only needs</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// to forget its root, because the entries own the records. Then move</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">// all the data out of the store, which is quick too, and destroy it</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>    <span class="co">// gradually.</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>expirations<span class="op">.</span>clear<span class="op">();</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>expiry_timer<span class="op">.</span>cancel<span class="op">();</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> old <span class="op">=</span> <span class="bu">std::</span>exchange<span class="op">(</span>db<span class="op">.</span>data<span class="op">,</span> <span class="op">{});</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">((</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">1</span> <span class="op">||</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">==</span> <span class="st">&quot;async&quot;</span><span class="op">)</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a>            <span class="op">&amp;&amp;</span> <span class="op">!</span>db<span class="op">.</span>background<span class="op">.</span>is_closed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>        <span class="co">// ASYNC, the default: reply immediately, and destroy the old data in</span></span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>        <span class="co">// the background.</span></span>
+<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>destroy_gently<span class="op">(</span>db<span class="op">.</span>background<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>old<span class="op">));</span></span>
+<span id="cb15-20"><a href="#cb15-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb15-21"><a href="#cb15-21" aria-hidden="true" tabindex="-1"></a>        <span class="co">// SYNC, or Shoal is stopping, which closed the gate.</span></span>
+<span id="cb15-22"><a href="#cb15-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> clear_gently<span class="op">(</span>old<span class="op">);</span></span>
+<span id="cb15-23"><a href="#cb15-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-24"><a href="#cb15-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>simple_string_reply<span class="op">(</span><span class="st">&quot;OK&quot;</span><span class="op">));</span></span>
+<span id="cb15-25"><a href="#cb15-25" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Is it worth stopping <code>destroy_gently()</code> early, rather than
+letting it finish while the shutdown waits? We measured it, and it
+isn’t. We loaded 1.9 million keys with <code>valkey-benchmark</code>,
+which <code>FLUSHALL SYNC</code> destroys in about 0.2 seconds, and sent
+<code>FLUSHALL ASYNC</code>, and right after it, <code>SHUTDOWN</code>.
+<code>destroy_gently()</code> stopped early, as designed, with 1,649,317
+entries still left. But Shoal exited 0.22 seconds after the reply to
+<code>FLUSHALL</code>, no sooner than if it had destroyed all the
+entries gently. The remaining entries still had to be freed, when the
+coroutine’s frame was destroyed, and Seastar reported this as two
+stalls, of 65 and 123 milliseconds.</p>
+<p>Work that only frees memory can’t be skipped, so stopping it early
+doesn’t save time. It only changes how the time is spent. Stopping early
+pays off for work that waits, as <code>periodic.cc</code> showed, and
+for work whose result the shutdown doesn’t need. Shoal will have such
+work. From <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a> on,
+it keeps its data on disk, in a log of the changes, and from <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a> on,
+it rewrites the log in the background, to make it smaller. A shutdown
+can stop a rewrite in the middle, and throw away the new log, because
+the old one is still complete. For <code>destroy_gently()</code>, what
+matters is the gate: without it, the program would exit while the
+coroutine was suspended, and its frame and data would never be freed, a
+leak, which <a
+href="ch-memory-leaks.html#ch-memory-leaks">chapter 30</a> shows how to
+catch.</p>
+<h2 class="unnumbered" id="objects-you-must-close">Objects you must
+close</h2>
+<p>Shoal’s connections close their streams before they end, and <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> explained why an
+output stream must be closed: its destructor can’t wait, so it can’t
+send what’s still in its buffer. Many of Seastar’s objects are like
+this: they own work in progress, or resources that can only be released
+by waiting, and they have a <code>close()</code> or <code>stop()</code>
+that returns a future, which you must call, and wait for, before you
+destroy them. To learn what happens if you don’t, we destroyed each kind
+of object without it, in a small program, in a <code>release</code>
+build:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Object</th>
+<th>Ended by</th>
+<th>Destroyed without it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>output_stream</code></td>
+<td><code>close()</code></td>
+<td>aborts, if it holds unsent data</td>
+</tr>
+<tr>
+<td><code>input_stream</code></td>
+<td><code>close()</code></td>
+<td>aborts, if it reads a file ahead, and a read is in flight</td>
+</tr>
+<tr>
+<td><code>file</code></td>
+<td><code>close()</code></td>
+<td>closes synchronously, which may block</td>
+</tr>
+<tr>
+<td><code>gate</code></td>
+<td><code>close()</code></td>
+<td>aborts, if something holds it</td>
+</tr>
+<tr>
+<td><code>sharded&lt;T&gt;</code></td>
+<td><code>stop()</code></td>
+<td>aborts, if it was started</td>
+</tr>
+<tr>
+<td><code>seastar::thread</code></td>
+<td><code>join()</code></td>
+<td>aborts</td>
+</tr>
+<tr>
+<td><code>http::client</code></td>
+<td><code>close()</code></td>
+<td>harmless, when idle</td>
+</tr>
+</tbody>
+</table>
+<p>(<code>sharded&lt;T&gt;</code> comes in <a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>,
+<code>file</code> in <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>,
+<code>seastar::thread</code> in <a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>, and
+the HTTP client in <a href="ch-http.html#ch-http">chapter 26</a>.)</p>
+<p>Five of the seven abort the program, even in a <code>release</code>
+build, which is as loud as a mistake can be: an output stream with
+unsent data with “Was this stream properly closed?”, a gate with “gate
+destroyed with outstanding requests”, and the others with a failed
+assertion. An input stream that reads a file reads ahead (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>),
+and its <code>close()</code> waits for those reads, which would
+otherwise write into memory that was freed. Most of these abort only
+when something is still in progress: an output stream that was flushed,
+or never written to, a gate that nothing holds, and an input stream with
+no read in flight are destroyed quietly. So a program that forgets to
+close them may work in its tests, and abort only under load.</p>
+<p>The other two don’t abort. A <code>file</code>’s <code>close()</code>
+makes the <code>close()</code> system call in a helper thread, which <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>
+explains, so that the shard doesn’t wait for it. The destructor can’t
+wait for a future, so it makes the call itself, in the shard’s thread.
+On a local disk, the call is quick, but, as a comment in Seastar’s code
+warns, “close() can be a blocking operation on NFS”, which first sends
+the file’s unwritten changes to the server, and the whole shard
+waits.</p>
+<p>The <code>close()</code> of an idle HTTP client closes the streams of
+its connections, and the <code>close()</code> of a socket’s input stream
+shuts down the socket’s reading side. Destroying them without it is
+harmless today, since the sockets are closed anyway when they are
+destroyed. But that is how Seastar’s code happens to be written, not a
+promise: <code>close()</code> is how these objects are meant to end.
+Close them all, always.</p>
+<p>A <code>server_socket</code> isn’t in the table, because it has no
+<code>close()</code>. Destroying it closes the listening socket, and
+fails an <code>accept()</code> that is still waiting for it. Its
+<code>abort_accept()</code> is different: it fails that
+<code>accept()</code>, but keeps the object alive. Shoal’s accept loop
+needs that, because it can’t destroy the socket that it’s still waiting
+on.</p>
+<h3 class="unnumbered"
+id="closing-even-when-an-exception-interrupts">Closing, even when an
+exception interrupts</h3>
+<p>Closing is easy to forget when code ends early because of an
+exception. In C++, the usual answer is a destructor (RAII, “resource
+acquisition is initialization”): an object whose destructor cleans up,
+whichever way the scope is left. But a destructor can’t wait for a
+future, so in a coroutine, closing must be explicit. Shoal’s
+<code>handle_connection()</code> shows the pattern: it catches the
+exception into a <code>std::exception_ptr</code>, and closes
+<code>c</code> and <code>out</code>, which need closing, keeping the
+first failure if closing fails too:</p>
+<div class="code-file">
+<code>shoal/v7/main.cc</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>exception_ptr failure<span class="op">;</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> serve<span class="op">(</span>db<span class="op">,</span> ps<span class="op">,</span> lim<span class="op">,</span> c<span class="op">,</span> in<span class="op">,</span> out<span class="op">,</span> hung_up<span class="op">);</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>    failure <span class="op">=</span> <span class="bu">std::</span>current_exception<span class="op">();</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>⋯</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> c<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!</span>failure<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>        failure <span class="op">=</span> <span class="bu">std::</span>current_exception<span class="op">();</span></span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a>⋯</span>
+<span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>failure<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb16-18"><a href="#cb16-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception_ptr<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>failure<span class="op">));</span></span>
+<span id="cb16-19"><a href="#cb16-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The <code>co_await</code> that closes can’t be in the
+<code>catch</code> block, as <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> explained.</p>
+<p>Seastar has helpers for the other styles of code, in
+<code>&lt;seastar/util/closeable.hh&gt;</code>:</p>
+<ul>
+<li><code>with_closeable(obj, func)</code>, for code written with
+continuations, takes the object by value, calls <code>func</code> with a
+reference to it, and closes it when the future that <code>func</code>
+returns is resolved, whether it succeeded or failed: like
+<code>do_with()</code> and <code>finally()</code> (<a
+href="ch-continuations.html#ch-continuations">chapter 23</a>) combined.
+<code>with_stoppable()</code> does the same with <code>stop()</code>.
+Don’t give them a coroutine lambda that captures anything: as <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a> showed,
+its captures die before it does.</li>
+<li><code>deferred_close</code> and <code>deferred_stop</code> are the
+RAII way: an object whose destructor calls <code>close()</code> or
+<code>stop()</code>, and waits for it. Waiting in a destructor is
+possible only in a <code>seastar::thread</code> (<a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>), where
+waiting is a call to <code>get()</code>, so these work only there.
+ScyllaDB uses them almost only in its tests, which it writes as
+<code>seastar::thread</code>s.</li>
+</ul>
+<p><code>defer()</code>, which Shoal used above to replace its signal
+handlers, can’t close anything: its function runs in a destructor, which
+can’t wait for the future that <code>close()</code> returns. It’s only
+for cleanup that doesn’t wait.</p>
+<h2 class="unnumbered" id="why-not-just-exit">Why not just exit?</h2>
+<p>A server that is about to exit could skip all this: why wait for
+background work, close streams, and free memory, when the process is
+about to end and the kernel takes everything back? Partly to finish what
+should be finished: replies that are buffered, and, once Shoal keeps its
+data on disk, files that are half written. But even work that only frees
+memory, like <code>destroy_gently()</code>, is worth waiting for,
+because of the tool that finds memory leaks.</p>
+<p>That tool is LeakSanitizer. It comes with AddressSanitizer, which <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a> used to
+find the use of freed memory, so it’s on in every Seastar program built
+against a <code>debug</code> Seastar. When the program exits,
+LeakSanitizer looks for memory that was allocated, never freed, and that
+nothing points to anymore; it reports each such block, with the place
+where it was allocated, and makes the program exit with a status of 1,
+so that a test that leaks fails. A program that exits while work is
+still running never frees that work’s memory: nothing destroys a
+suspended coroutine from the outside, so its frame, and everything the
+frame owns, stays allocated. So a program that never stops its
+background work is reported to leak every time, and real leaks hide
+among the reports, while a program that stops cleanly exits silently. <a
+href="ch-memory-leaks.html#ch-memory-leaks">Chapter 30</a> shows what
+LeakSanitizer reports, why that matters, and the leaks it can’t
+find.</p>
+<h2 class="unnumbered" id="shutdown-in-large-programs">Shutdown in large
+programs</h2>
+<p>Shoal has three things to stop, in one function. A large server has
+dozens of services, which depend on each other, and they must stop in
+the reverse order of starting: a service that uses another must stop
+before the one it uses. Both large Seastar projects arrived at the same
+pieces.</p>
+<p><strong>A stop signal.</strong> ScyllaDB and Redpanda each have a
+class named <code>stop_signal</code>. In both, the class’s constructor
+installs handlers for <code>SIGINT</code> and <code>SIGTERM</code>, as
+Shoal does. When a signal arrives, the handler requests an abort from an
+abort source, and wakes the main function, which waits on a condition
+variable (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>), so that the
+main function can start the shutdown. The class’s destructor replaces
+the handlers with handlers that do nothing, as Shoal does. ScyllaDB’s
+version keeps one abort source on every shard, and requests an abort on
+all of them, since its services run on all of them, with
+<code>sharded&lt;&gt;</code> (<a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>).
+And while ScyllaDB is still starting, its <code>stop_signal</code>
+doesn’t abort the services, which aren’t ready to stop. Instead,
+ScyllaDB’s startup code calls the <code>stop_signal</code>’s
+<code>check()</code> between steps, which throws if a signal has
+arrived.</p>
+<p><strong>Destruction in reverse order.</strong> ScyllaDB’s main
+function runs in a <code>seastar::thread</code> (<a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>), so it
+can use RAII that waits. After starting each service, it creates an
+object whose destructor stops it, so the services stop, when the
+function ends, in the reverse order of starting, whichever way the
+function ends. It does this with a function of its own,
+<code>defer_verbose_shutdown()</code>, which logs “Shutting down” and
+the service’s name before stopping it, and whether it succeeded after.
+If a stop fails, it aborts the program, to leave a core dump of the bug,
+except after errors of the environment, such as a full disk, after which
+it exits immediately. The logs also say where a shutdown that hangs is
+stuck.</p>
+<p><strong>Stop the input first.</strong> Redpanda’s
+<code>application::shutdown()</code> starts by stopping new requests,
+from its Kafka and internal RPC servers, as Shoal stops accepting and
+reading, before stopping the services that those requests use. It stops
+its services under a watchdog: if the stop takes more than 15 seconds,
+it logs that the service “is taking more than 15 seconds to shutdown”;
+after two minutes, it logs the same as an error, since the stop is most
+likely stuck on a bug.</p>
+<p>A shutdown that hangs is the typical bug of this area, as Shoal’s
+client that never reads showed: without its grace period, Shoal would
+have waited for that client forever. A watchdog only reports such a
+hang. Fixing it means giving up on the work that doesn’t end in time, as
+Shoal does.</p>
+<h2 class="unnumbered" id="exercises-11">Exercises</h2>
+<ol type="1">
+<li><p>Write a shell script that starts Shoal version 6 in the
+background, with <code>&amp;</code>, waits a second, and sends it
+<code>kill -INT</code>. Does it stop? What does the <code>SigIgn</code>
+line of its <code>/proc/PID/status</code> show? Now do the same with
+version 7. Why the difference?</p></li>
+<li><p>In <code>periodic.cc</code>, remove the <code>try</code> and
+<code>catch</code> around <code>sleep_abortable()</code>, so that
+<code>sleep_aborted</code> ends the coroutine. What does the program
+print now? Does the gate still close, and why?</p></li>
+<li><p>Write a program that requests an abort from an abort source, and
+then subscribes a function to it. Is the function called? What does
+<code>subscribe()</code> return? In Shoal’s
+<code>handle_connection()</code>, what would go wrong if the
+subscription came after the first <code>co_await</code>?</p></li>
+<li><p>Many servers stop immediately when Ctrl-C is pressed a second
+time, without waiting for the rest of the shutdown. Make Shoal give up
+on its connections at the second <code>SIGINT</code> or
+<code>SIGTERM</code>, without waiting for the grace period. Test it with
+<code>--shutdown-grace 100</code>, and a client that never reads its
+replies, like <code>test_v7.py</code>’s. How long does Shoal take to
+stop after one signal, and after two?</p></li>
+<li><p>In <code>periodic.cc</code>, remove the subscription from
+<code>save_changes()</code>. What happens when you run the program? Can
+you stop it with Ctrl-C? Why doesn’t the program’s own abort source stop
+it?</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>The source of this version is in
+<code>shoal/v7/</code>.<a href="#fnref1" class="footnote-back"
+role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-errors.html">Chapter 11: Errors</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="part-many-cores.html">Part III: Many cores</a></span>
+</nav>
+</body>
+</html>

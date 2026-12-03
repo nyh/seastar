@@ -1,0 +1,1610 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 4: Coroutines – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="part-one-shard.html" />
+  <link rel="next" href="ch-how-seastar-runs-your-code.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="part-one-shard.html" accesskey="p">Part II: One core</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-how-seastar-runs-your-code.html" accesskey="n">Chapter 5: How Seastar runs your code</a></span>
+</nav>
+<main>
+<h1 data-number="4" id="ch-coroutines"><span
+class="header-section-number">4</span> Coroutines</h1>
+<p><a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">Chapter 2</a>
+used coroutines without explaining them, and you could follow it anyway:
+a coroutine reads almost like ordinary code. This chapter explains what
+they are, how they wait without blocking, how they call each other, how
+they report errors, and how they read from and write to the network.
+Then we use all of that to turn Shoal into a real server, which speaks
+the Redis protocol well enough that the standard Redis tools work with
+it. This is Shoal’s version 1.</p>
+<p>Seastar wasn’t designed around coroutines. When it was born, in 2014,
+C++ had none, and Seastar’s asynchronous code was written as chains of
+<em>continuations</em>: lambdas, each called when the previous step
+finished. Seastar added support for coroutines in 2019, even before
+C++20 made them part of the language, and today they are the normal way
+to write Seastar code. Continuations are still useful, and you will see
+them in older code, so <a
+href="ch-continuations.html#ch-continuations">chapter 23</a> covers
+them; this book starts with coroutines.</p>
+<h2 class="unnumbered" id="futures">Futures</h2>
+<p>A function that may have to wait, for data from the network, for the
+disk, or for a timer, can’t return its result directly, because the
+result doesn’t exist yet. Instead, it returns a <em>future</em>: an
+object that stands for a result that will be available later. Such a
+function is what <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+called an <em>asynchronous function</em>. In Seastar, the type is
+<code>seastar::future&lt;T&gt;</code>, from
+<code>&lt;seastar/core/future.hh&gt;</code>, where <code>T</code> is the
+type of the result. A function that produces no result, but still takes
+time to finish, returns <code>future&lt;&gt;</code>. For example,
+<code>seastar::sleep()</code> returns a <code>future&lt;&gt;</code> that
+becomes available when the time is up, and reading from a network
+connection returns a
+<code>future&lt;temporary_buffer&lt;char&gt;&gt;</code>, which will hold
+the bytes read, in a buffer type that we meet later in this chapter.</p>
+<p>A future is always in one of three states. It may be
+<em>unavailable</em>: the result isn’t there yet. It may be
+<em>available</em>, holding the result. Or it may be <em>failed</em>,
+holding an exception instead of a result, because the operation failed.
+An unavailable future becomes available or failed exactly once, and then
+stays that way.</p>
+<p>Despite the similar name, a <code>seastar::future</code> is not a
+<code>std::future</code>, and the two don’t mix: Seastar’s functions
+return and take only <code>seastar::future</code>, and a Seastar
+coroutine can’t <code>co_await</code> a <code>std::future</code>. A
+Seastar future is also much cheaper: it belongs to one shard, so it
+needs no locks or atomic operations, and getting a result that is
+already available costs almost nothing.</p>
+<div class="corner">
+<p><strong>C++ corner: <code>std::future</code>.</strong> C++11 added
+<code>std::future</code>, with <code>std::promise</code> and
+<code>std::async</code>, for passing a result from one thread to
+another. Its <code>get()</code> blocks the calling thread until the
+result arrives, which is exactly what a Seastar program must never do,
+and because two threads use it, it pays for synchronization between
+them. It has no way to run code when the result arrives: a
+<code>then()</code> method was proposed, and got as far as a Technical
+Specification in 2016, but never into the standard. So
+<code>std::future</code> has no place in a Seastar application: if you
+know it, don’t reach for it, and if you don’t, you don’t need to learn
+it.</p>
+</div>
+<p>So how does a function use a future’s result, if it can’t wait for
+it? It becomes a coroutine.</p>
+<h2 class="unnumbered" id="coroutines">Coroutines</h2>
+<p>A <em>coroutine</em> is a function that can suspend itself in the
+middle, and be resumed later from the same point. In C++, any function
+that uses one of the keywords <code>co_await</code>,
+<code>co_return</code> or <code>co_yield</code> is a coroutine, and in
+Seastar, a coroutine returns a <code>future</code>. Here is one. It
+reads from a client’s connection until the client closes its side, and
+returns the number of bytes that the client sent:</p>
+<div class="code-file">
+<code>examples/coroutines/count-bytes.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads until the client closes its side, and returns how many bytes it sent.</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;</span> count_bytes<span class="op">(</span>input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> in<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> n <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> buf <span class="op">=</span> <span class="cf">co_await</span> in<span class="op">.</span>read<span class="op">();</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>buf<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span> n<span class="op">;</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>        n <span class="op">+=</span> buf<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>in</code> is an <code>input_stream&lt;char&gt;</code>, from
+which a program reads what a client sends, as the echo server of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+did; the section <em>Reading and writing</em>, later in this chapter,
+explains streams fully. <code>in.read()</code> reads from this stream:
+the <code>future&lt;temporary_buffer&lt;char&gt;&gt;</code> it returns
+will hold the data that the client sends next, when it arrives.</p>
+<p><code>co_await</code> waits for that future. If the data has already
+arrived, the coroutine simply continues. If not, the coroutine
+<em>suspends</em>: it returns to its caller immediately, giving it the
+coroutine’s own future, which isn’t available yet. The caller usually
+waits for that future, so it suspends in the same way, and so on, until
+control gets back to the reactor, which goes on to run other work, such
+as serving other clients. When the data arrives, Seastar resumes the
+coroutine where it stopped, and <code>co_await</code> gives it the data.
+If the future failed, <code>co_await</code> throws its exception
+instead, as we will see below.</p>
+<p><code>co_return</code> ends the coroutine and gives its result. The
+coroutine is declared to return <code>future&lt;size_t&gt;</code>, but
+<code>co_return</code> gives a plain <code>size_t</code>: the future
+that the coroutine returned to its caller becomes available with that
+value.</p>
+<p><code>co_return</code> converts its value to the future’s type as
+<code>return</code> converts a function’s value to its return type, and
+only by the conversions that <code>return</code> allows. So a coroutine
+declared to return <code>future&lt;std::chrono::seconds&gt;</code> can’t
+<code>co_return 42;</code>, just as a function declared to return
+<code>std::chrono::seconds</code> can’t <code>return 42;</code>, since
+the constructor of <code>seconds</code> from a number is
+<code>explicit</code>. And <code>co_return {1, 2};</code> makes a
+<code>std::pair&lt;int, int&gt;</code>, as <code>return {1, 2};</code>
+would. If the conversion isn’t allowed, the compiler’s error is
+unhelpful: it found no matching <code>return_value()</code>, a function
+that the program never called by that name. Nor can a coroutine
+<code>co_return</code> another future: to return another coroutine’s
+result, write <code>co_return co_await f();</code>.</p>
+<p>What makes this work is the coroutine’s <em>frame</em>. When a
+coroutine is called, C++ allocates an object on the heap that holds its
+parameters and its local variables, and the point where it is suspended.
+While the coroutine is suspended, nothing of it remains on the thread’s
+stack; the frame keeps its state, and resuming it continues with the
+same local variables. A coroutine is called like any other function. In
+Seastar, its body runs right away, until it first suspends (or until it
+ends, if it never suspends); then the call returns the future, while the
+frame waits for the coroutine to be resumed.</p>
+<p>Waiting at a <code>co_await</code> is what makes a single thread
+serve many clients concurrently: every client is served by its own
+coroutine, and while one of them waits, the others run. It also means
+that while a coroutine is suspended, other code runs on the same shard,
+and may change data that the coroutine uses. <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">Chapter 5</a>
+explains exactly when that can happen, and <a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>
+how to live with it.</p>
+<h3 class="unnumbered" id="coroutines-calling-coroutines">Coroutines
+calling coroutines</h3>
+<p>A coroutine can call another coroutine, and <code>co_await</code> its
+result. This is how larger asynchronous operations are built from
+smaller ones. <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">Chapter 2</a>’s
+tick and tock did this, calling <code>count()</code> twice, and so does
+this coroutine, which tells a client how many bytes it sent:</p>
+<div class="code-file">
+<code>examples/coroutines/count-bytes.cc</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Tells the client how many bytes it sent.</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> report<span class="op">(</span>connected_socket s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> s<span class="op">.</span>input<span class="op">();</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> out <span class="op">=</span> s<span class="op">.</span>output<span class="op">();</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> n <span class="op">=</span> <span class="cf">co_await</span> count_bytes<span class="op">(</span>in<span class="op">);</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;</span><span class="sc">{}</span><span class="st"> bytes</span><span class="sc">\n</span><span class="st">&quot;</span><span class="op">,</span> n<span class="op">));</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each of the two is a coroutine with its own frame. When
+<code>count_bytes()</code> suspends, waiting for the network,
+<code>report()</code>, which is waiting for it, is suspended too, at its
+own <code>co_await</code>, and when <code>count_bytes()</code> returns
+the count, <code>report()</code> resumes with it. A chain can be longer:
+in Shoal, later in this chapter, it is four coroutines long. The code
+reads as if each call simply returned its result.</p>
+<p>Note what this means: a coroutine is itself an asynchronous function,
+since it returns a future. So a function that wants to use the result of
+an asynchronous function must also be asynchronous: it must be a
+coroutine that <code>co_await</code>s it, or return a future of its own
+in some other way (<a
+href="ch-continuations.html#ch-continuations">chapter 23</a> shows
+another). The one exception is code that runs in a <em>Seastar
+thread</em>, which can wait for a future without being asynchronous
+itself (<a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a>). An
+asynchronous operation is built from smaller asynchronous functions,
+like <code>report()</code> and <code>count_bytes()</code>, all the way
+down to the asynchronous functions that Seastar provides, such as
+<code>sleep()</code> and <code>read()</code>.</p>
+<p>Creating a frame means allocating memory, which is cheap with
+Seastar’s memory allocator (<a
+href="ch-memory.html#ch-memory">chapter 20</a>), but not free, so not
+every function should be a coroutine. A function that never waits gains
+nothing from being one. In Shoal, executing a command only looks up or
+changes a table in memory, so <code>execute()</code>, which you will see
+below, is an ordinary function that returns its reply directly. <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">Chapter 6</a>
+shows how functions on very hot paths can avoid frames even when they do
+return futures.</p>
+<p><code>count_bytes()</code> takes its stream by reference, and the
+stream is a local variable of <code>report()</code>. That’s safe here,
+because <code>report()</code> waits for <code>count_bytes()</code> to
+finish before the stream goes away, but a reference parameter of a
+coroutine deserves care:</p>
+<div class="corner">
+<p><strong>C++ corner: coroutine parameters that are
+references.</strong> A coroutine’s frame holds copies of its parameters,
+but the copy of a reference is just another reference: the object it
+refers to stays where it was, and must outlive the coroutine. This is
+easy to get wrong with a temporary object, which C++ destroys at the end
+of the statement that created it. Take this coroutine:</p>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> greet<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>string<span class="op">&amp;</span> name<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> sleep<span class="op">(</span><span class="dv">10</span><span class="bu">ms</span><span class="op">);</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>println<span class="op">(</span><span class="st">&quot;hello, </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> name<span class="op">);</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>co_await greet("Shoal");</code> is safe: the temporary
+<code>std::string</code> made from <code>"Shoal"</code> lives until the
+end of the statement, and the statement includes the whole wait. But
+this is a bug:</p>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> f <span class="op">=</span> greet<span class="op">(</span><span class="st">&quot;Shoal&quot;</span><span class="op">);</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>f<span class="op">);</span></span></code></pre></div>
+<p>The temporary is destroyed at the end of the first line, while
+<code>greet()</code> sleeps, so when <code>greet()</code> wakes up,
+<code>name</code> refers to a string that no longer exists. When we ran
+it, it printed garbage instead of <code>Shoal</code>, and when built
+with GCC, it then crashed. So a coroutine should take its parameters by
+value, as <code>report()</code> takes its socket, unless every caller
+awaits it in the same statement, as <code>report()</code> awaits
+<code>count_bytes()</code>, or the object clearly outlives the
+coroutine. <a
+href="ch-object-lifetime.html#ch-object-lifetime">Chapter 8</a> returns
+to this, and to a similar trap with lambdas.</p>
+</div>
+<h2 class="unnumbered" id="errors">Errors</h2>
+<p>Inside a coroutine, exceptions work as you would expect. If a
+coroutine throws an exception and doesn’t catch it, the exception
+doesn’t escape to its caller as it would from an ordinary function.
+Instead, it is stored in the coroutine’s future, which fails. When the
+caller <code>co_await</code>s a failed future, <code>co_await</code>
+throws the exception again, in the caller, so it can be caught with an
+ordinary <code>try</code> and <code>catch</code>.</p>
+<div class="corner">
+<p><strong>C++ corner: no <code>co_await</code> in a <code>catch</code>
+block.</strong> C++ forbids <code>co_await</code> inside a
+<code>catch</code> block, because a coroutine can’t be suspended while
+an exception is being handled. So when handling an exception needs to
+wait, for example to send an error message to the client, the
+<code>catch</code> block can only record what happened, and the waiting
+must come after it. You will see this in Shoal below.</p>
+</div>
+<h3 class="unnumbered" id="the-cost-of-exceptions">The cost of
+exceptions</h3>
+<p>Exceptions are convenient, but they are slow, because throwing one
+involves the C++ runtime’s machinery for unwinding the stack. That
+doesn’t matter when they are rare. It does matter when they aren’t: when
+a server is overloaded, and many requests fail with timeouts. Then the
+cost of the exceptions makes the overload worse. Large Seastar
+applications learned this the hard way, and Seastar provides ways to
+report errors from coroutines without throwing.</p>
+<p>Here are two versions of a coroutine that parses a number. The first
+throws when its input isn’t a number:</p>
+<div class="code-file">
+<code>examples/coroutines/errors.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> parse_throwing<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> n<span class="op">;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>end<span class="op">,</span> err<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>from_chars<span class="op">(</span>s<span class="op">.</span>data<span class="op">(),</span> s<span class="op">.</span>data<span class="op">()</span> <span class="op">+</span> s<span class="op">.</span>size<span class="op">(),</span> n<span class="op">);</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>err <span class="op">!=</span> <span class="bu">std::</span>errc<span class="op">()</span> <span class="op">||</span> end <span class="op">!=</span> s<span class="op">.</span>data<span class="op">()</span> <span class="op">+</span> s<span class="op">.</span>size<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">throw</span> parse_error<span class="op">(</span><span class="st">&quot;not a number&quot;</span><span class="op">);</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> n<span class="op">;</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The second puts the exception in its future without throwing it:</p>
+<div class="code-file">
+<code>examples/coroutines/errors.cc</code>
+</div>
+<div class="sourceCode" id="cb6"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> parse_returning<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> n<span class="op">;</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>end<span class="op">,</span> err<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>from_chars<span class="op">(</span>s<span class="op">.</span>data<span class="op">(),</span> s<span class="op">.</span>data<span class="op">()</span> <span class="op">+</span> s<span class="op">.</span>size<span class="op">(),</span> n<span class="op">);</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>err <span class="op">!=</span> <span class="bu">std::</span>errc<span class="op">()</span> <span class="op">||</span> end <span class="op">!=</span> s<span class="op">.</span>data<span class="op">()</span> <span class="op">+</span> s<span class="op">.</span>size<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span>parse_error<span class="op">(</span><span class="st">&quot;not a number&quot;</span><span class="op">));</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> n<span class="op">;</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>coroutine::return_exception()</code>, from
+<code>&lt;seastar/coroutine/exception.hh&gt;</code>, ends the coroutine
+immediately, and its future fails with the given exception, which is
+never thrown. (<code>coroutine::return_exception_ptr()</code> does the
+same with an exception you already hold in a
+<code>std::exception_ptr</code>.)</p>
+<div class="corner">
+<p><strong>C++ corner: <code>std::exception_ptr</code>.</strong> An
+exception can be of any type, so code that keeps an exception for later,
+to pass it on or rethrow it, can’t store it in a variable of the
+exception’s own type. C++11 added <code>std::exception_ptr</code> for
+this: a pointer, with shared ownership, to an exception object of any
+type. In a <code>catch</code> block,
+<code>std::current_exception()</code> returns one that points to the
+exception being handled, and <code>std::make_exception_ptr(e)</code>
+makes one holding a copy of the exception object <code>e</code>.
+<code>std::rethrow_exception(p)</code> throws the exception again.
+Copying a <code>std::exception_ptr</code> doesn’t copy the exception,
+and a default-constructed one, like a null pointer, holds no exception.
+A failed Seastar future keeps its exception in a
+<code>std::exception_ptr</code>. Until C++26, the type offered no way to
+look at the exception, or even ask what type it is, without rethrowing
+it; we come back to this below.</p>
+</div>
+<p>On the receiving side, the usual way is to catch the exception:</p>
+<div class="code-file">
+<code>examples/coroutines/errors.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Counts how many of the inputs aren&#39;t numbers, catching the exceptions.</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> count_errors_catching<span class="op">(</span><span class="kw">auto</span> parse<span class="op">,</span> <span class="bu">std::</span>string_view input<span class="op">,</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>                                  <span class="dt">int</span> times<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> errors <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> times<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> parse<span class="op">(</span>input<span class="op">);</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>parse_error<span class="op">&amp;)</span> <span class="op">{</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>            errors<span class="op">++;</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> errors<span class="op">;</span></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>But <code>co_await</code> throws the exception it finds in the
+future, so even if <code>parse</code> didn’t throw, this catches a
+thrown exception. <code>coroutine::as_future()</code>, from
+<code>&lt;seastar/coroutine/as_future.hh&gt;</code>, avoids that.
+Awaiting it gives back the future itself, available or failed, so the
+coroutine can check it without any exception being thrown:</p>
+<div class="code-file">
+<code>examples/coroutines/errors.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The same, checking each future&#39;s result instead of catching.</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> count_errors_checking<span class="op">(</span><span class="kw">auto</span> parse<span class="op">,</span> <span class="bu">std::</span>string_view input<span class="op">,</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>                                  <span class="dt">int</span> times<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> errors <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> times<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> f <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>as_future<span class="op">(</span>parse<span class="op">(</span>input<span class="op">));</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>f<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>            f<span class="op">.</span>ignore_ready_future<span class="op">();</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>            errors<span class="op">++;</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> errors<span class="op">;</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>(<code>ignore_ready_future()</code> tells Seastar that we
+deliberately dropped the failed future’s exception; otherwise, it would
+warn about an exception that nobody handled.)</p>
+<p>Unlike the <code>catch</code>, this counts every failure, not only a
+<code>parse_error</code>. Checking the type of an exception without
+throwing it is harder than it should be. <code>f.get_exception()</code>
+gives the exception, in a <code>std::exception_ptr</code>, but before
+C++26, the only way to ask what is inside one was to rethrow it and
+catch it, which is the very cost we wanted to avoid. ScyllaDB, which
+needed this check on paths where errors are frequent, wrote its own,
+<code>utils::try_catch&lt;T&gt;()</code>, which looks inside the
+<code>std::exception_ptr</code> through the compiler’s internal
+interfaces. C++26 added the same to the standard library, as
+<code>std::exception_ptr_cast</code>:
+<code>std::exception_ptr_cast&lt;parse_error&gt;(e)</code> returns a
+pointer to the exception if it is a <code>parse_error</code>, and a null
+pointer if it isn’t, without throwing. In C++26, the <code>if</code> in
+the loop above can therefore count only the parse errors, and fail with
+any other error, still without throwing:</p>
+<div class="code-file">
+<code>examples/coroutines/errors.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>f<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> e <span class="op">=</span> f<span class="op">.</span>get_exception<span class="op">();</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span><span class="bu">std::</span>exception_ptr_cast<span class="op">&lt;</span>parse_error<span class="op">&gt;(</span>e<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>        errors<span class="op">++;</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception_ptr<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>e<span class="op">));</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The program that contains these functions measures each combination a
+million times. On the laptop, the fastest of three runs:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>The callee</th>
+<th>The caller</th>
+<th>Time per call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>succeeds</td>
+<td></td>
+<td>10 ns</td>
+</tr>
+<tr>
+<td>throws</td>
+<td>catches</td>
+<td>810 ns</td>
+</tr>
+<tr>
+<td><code>return_exception()</code></td>
+<td>catches</td>
+<td>460 ns</td>
+</tr>
+<tr>
+<td><code>return_exception()</code></td>
+<td><code>as_future()</code></td>
+<td>47 ns</td>
+</tr>
+<tr>
+<td><code>return_exception()</code></td>
+<td><code>as_future()</code>, rethrows to check the type</td>
+<td>480 ns</td>
+</tr>
+<tr>
+<td><code>return_exception()</code></td>
+<td><code>as_future()</code>, <code>exception_ptr_cast</code>
+(C++26)</td>
+<td>48 ns</td>
+</tr>
+</tbody>
+</table>
+<p>A failure that is never thrown costs about the same as a few memory
+allocations; one that is thrown and caught costs ten to seventeen times
+as much. This doesn’t mean you should avoid exceptions everywhere: for
+errors that are rare, the simplicity of <code>throw</code> and
+<code>catch</code> is worth it, and that is what most of this book uses.
+But on a path where errors may be frequent, and especially where they
+become frequent exactly when the server is overloaded, use the tools
+above. <a href="ch-errors.html#ch-errors">Chapter 11</a> shows what
+exceptions do to a server under overload, and another way to report
+errors without them: result types, such as
+<code>std::expected</code>.</p>
+<p>An error often has to pass through several coroutines on its way from
+the one that fails to the one that handles it, and each of them would
+normally rethrow it. Seastar’s third tool for errors,
+<code>coroutine::try_future()</code>, from
+<code>&lt;seastar/coroutine/try_future.hh&gt;</code>, avoids that: if
+the awaited future failed, the coroutine ends immediately, with the same
+failure, without throwing. For example, this coroutine parses a number
+and doubles it, and passes a parse error on to its caller:</p>
+<div class="code-file">
+<code>examples/coroutines/errors.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Parses a number and doubles it, passing a parse error on to the caller.</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;</span> parse_and_double<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> n <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>try_future<span class="op">(</span>parse_returning<span class="op">(</span>s<span class="op">));</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="dv">2</span> <span class="op">*</span> n<span class="op">;</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Without <code>try_future()</code>, as
+<code>co_await parse_returning(s)</code>, it would pass the error on
+too, but by throwing it: <code>co_await</code> would throw the
+exception, and the coroutine would catch it and fail its own future with
+it. Here is what each costs, measured as above, with a caller that uses
+<code>as_future()</code>:</p>
+<table>
+<thead>
+<tr>
+<th>The coroutine passes the error on…</th>
+<th>Time per call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>with <code>co_await</code></td>
+<td>500 ns</td>
+</tr>
+<tr>
+<td>with <code>try_future()</code></td>
+<td>57 ns</td>
+</tr>
+</tbody>
+</table>
+<div class="sidebar">
+<p><strong>Exceptions on many cores.</strong> When Seastar was young,
+exceptions had a worse problem than their cost: they didn’t scale. To
+unwind the stack, the C++ runtime must look up information about every
+function it passes, and on Linux, this lookup took a lock shared by the
+whole process. So threads that threw exceptions at the same time waited
+for each other. In a Seastar application, one shard throwing many
+exceptions slowed down the exceptions of all the others. Seastar worked
+around this in 2017 with a lookup of its own, without the lock. In 2022,
+Thomas Neumann’s report to the C++ standards committee, P2544R0, <em>C++
+exceptions are becoming more and more problematic</em>, said that this
+lock “has disastrous consequences for high core counts and makes
+exceptions nearly unusable on such machines”, and a fix came out the
+same year, in glibc 2.35 and GCC 12. Today, exceptions thrown on
+different cores no longer wait for each other. Each one still costs
+about half a microsecond or more, as the table shows, so the advice
+above stands.</p>
+</div>
+<h2 class="unnumbered" id="reading-and-writing">Reading and writing</h2>
+<p><a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">Chapter 2</a>
+showed an echo server, which reads from a connection and writes back.
+Here again is the coroutine that served each connection:</p>
+<div class="code-file">
+<code>examples/tutorial-introduction/echo.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Serves one client until it disconnects.</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> handle_connection<span class="op">(</span>connected_socket s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> s<span class="op">.</span>input<span class="op">();</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> out <span class="op">=</span> s<span class="op">.</span>output<span class="op">();</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> buf <span class="op">=</span> <span class="cf">co_await</span> in<span class="op">.</span>read<span class="op">();</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>buf<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>            <span class="cf">break</span><span class="op">;</span>          <span class="co">// the client closed its side</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>buf<span class="op">));</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> out<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Let’s look more closely at the types it uses.</p>
+<p>A <code>connected_socket</code>, here <code>s</code>, is a network
+connection. Its <code>input()</code> method creates an
+<code>input_stream&lt;char&gt;</code>, from which the program reads what
+the client sends, and <code>output()</code> creates an
+<code>output_stream&lt;char&gt;</code>, to which it writes; the two
+streams come from <code>&lt;seastar/core/iostream.hh&gt;</code>. Each
+call creates a new stream object, and each stream has a buffer of its
+own, so a program must create them once per connection, keep them in
+variables, here <code>in</code> and <code>out</code>, and use those same
+objects throughout:</p>
+<ul>
+<li>The input stream reads ahead. It may receive more than the program
+asks for, such as the beginning of the client’s next request, and keeps
+the rest in its buffer for the next read. A second input stream on the
+same connection wouldn’t see those bytes.</li>
+<li>The output stream collects what the program writes in its buffer,
+and sends it when the buffer is full, or when the program calls
+<code>flush()</code> or <code>close()</code>. So naively writing with
+<code>s.output().write(...)</code> would put the data in the buffer of a
+temporary stream, which C++ destroys right away, before sending it.
+Seastar notices, and stops the program with the message “Was this stream
+properly closed?” Output streams are not the only Seastar objects that
+must be closed before they are destroyed; <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a> lists the
+others, and what happens when you forget.</li>
+</ul>
+<p>Both streams must also stay alive as long as a coroutine uses them,
+across all its <code>co_await</code>s. Here that’s easy, because they
+are local variables of the coroutine, which live in its frame. In
+general, keeping objects alive while asynchronous code uses them is one
+of the main difficulties of asynchronous programming, and the subject of
+<a href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>.</p>
+<p>The input stream’s <code>read()</code> waits until some data has
+arrived, and returns it, in a <code>temporary_buffer&lt;char&gt;</code>,
+or an empty buffer when the client has closed the connection. It
+promises nothing about how much data it returns: whatever the stream has
+in its buffer, or else whatever the connection delivers next, which may
+be part of a request, or several requests. Another method,
+<code>read_exactly(n)</code>, waits until it has <code>n</code> bytes,
+and returns fewer only if the connection was closed.</p>
+<p>A <code>temporary_buffer&lt;T&gt;</code>, from
+<code>&lt;seastar/core/temporary_buffer.hh&gt;</code>, is an object that
+owns a piece of memory, an array of <code>T</code>, and frees it when
+it’s destroyed. It is designed to avoid copying: it can be moved but not
+implicitly copied, its <code>trim_front()</code> drops elements from its
+beginning without moving the rest, and <code>share()</code> makes
+another buffer for part of the same memory. Seastar’s network code fills
+such buffers directly, and Shoal uses them the same way: it keeps the
+data it hasn’t used yet in a
+<code>temporary_buffer&lt;char&gt;</code>.</p>
+<p>The output stream’s <code>write()</code> accepts strings and buffers,
+and returns a <code>future&lt;&gt;</code>: usually it’s available
+immediately, after copying the data into the stream’s buffer, but when
+the buffer is full and the network is slow, it waits.
+<code>flush()</code> makes the stream send what its buffer holds, and
+<code>close()</code> sends the rest and closes the connection.</p>
+<h2 class="unnumbered" id="shoal-version-1">Shoal, version 1</h2>
+<p>We now have everything we need to make Shoal a server.<a href="#fn1"
+class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a>
+Version 1 understands six Redis commands: <code>PING</code>,
+<code>ECHO</code>, <code>GET</code>, <code>SET</code>, <code>DEL</code>
+and <code>EXISTS</code>. It keeps its data in memory, on a single shard,
+and it serves many clients concurrently. That is enough for the standard
+Redis tools to work with it.</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+<th>Reply</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PING [message]</code></td>
+<td>checks that the server answers</td>
+<td><code>PONG</code>, or the message</td>
+</tr>
+<tr>
+<td><code>ECHO message</code></td>
+<td>the same, with a message</td>
+<td>the message</td>
+</tr>
+<tr>
+<td><code>SET key value</code></td>
+<td>stores the value under the key</td>
+<td><code>OK</code></td>
+</tr>
+<tr>
+<td><code>GET key</code></td>
+<td>looks the key up</td>
+<td>its value, or null if there is none</td>
+</tr>
+<tr>
+<td><code>DEL key [key ...]</code></td>
+<td>deletes the keys</td>
+<td>how many keys it deleted</td>
+</tr>
+<tr>
+<td><code>EXISTS key [key ...]</code></td>
+<td>checks whether the keys exist</td>
+<td>how many of them exist</td>
+</tr>
+</tbody>
+</table>
+<p>Version 1 is too large for one file, so it is split into several: the
+Redis protocol (<code>resp.hh</code> and <code>resp.cc</code>), the
+commands (<code>commands.hh</code> and <code>commands.cc</code>), the
+server itself (<code>main.cc</code>), and a small header that they all
+include (<code>shoal.hh</code>). The header holds what every file needs,
+starting with the <code>using</code> directive that <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>
+discussed:</p>
+<div class="code-file">
+<code>shoal/v1/shoal.hh</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Shoal uses Seastar&#39;s names without the seastar:: prefix.</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> <span class="kw">namespace</span> seastar<span class="op">;</span></span></code></pre></div>
+<p>and <code>CMakeLists.txt</code> lists the new source files:</p>
+<div class="code-file">
+<code>shoal/v1/CMakeLists.txt</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cmake"><code class="sourceCode cmake"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">cmake_minimum_required</span>(<span class="ot">VERSION</span> <span class="dt">3.13</span>...<span class="dt">3.30</span>)</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="kw">project</span>(shoal <span class="ot">LANGUAGES</span> <span class="ot">CXX</span>)</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span>(<span class="ot">NOT</span> <span class="dv">CMAKE_BUILD_TYPE</span>)</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">set</span>(<span class="dv">CMAKE_BUILD_TYPE</span> RelWithDebInfo <span class="ot">CACHE</span> <span class="ot">STRING</span> <span class="st">&quot;The build type&quot;</span> <span class="ot">FORCE</span>)</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="cf">endif</span>()</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="kw">find_package</span>(Seastar <span class="ot">REQUIRED</span>)</span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="kw">add_executable</span>(<span class="bn">shoal</span> main.cc resp.cc commands.cc)</span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="kw">target_link_libraries</span>(<span class="bn">shoal</span> <span class="ot">PRIVATE</span> <span class="bn">Seastar::seastar</span>)</span></code></pre></div>
+<h3 class="unnumbered" id="the-redis-protocol">The Redis protocol</h3>
+<p>Redis clients and servers talk in a simple protocol called RESP. A
+client sends each request as an <em>array</em> of strings: the command’s
+name, followed by its arguments. The array starts with a line holding
+<code>*</code> and the number of strings, and each string is a line
+holding <code>$</code> and its length, followed by the string itself and
+a line ending. So the request <code>SET greeting hello</code> is sent
+as:</p>
+<pre><code>*3\r\n$3\r\nSET\r\n$8\r\ngreeting\r\n$5\r\nhello\r\n</code></pre>
+<p>where <code>\r\n</code> is a carriage return and a line feed, the
+line ending that the protocol uses. Because every string comes with its
+length, a value may contain any bytes at all, line endings included.
+Redis servers also accept requests typed by people, with tools like
+<code>nc</code>: a single line of words separated by spaces. Redis calls
+them <em>inline</em> requests.</p>
+<p>Replies are similar, with a different first character for each type:
+a <em>simple string</em> such as <code>+OK\r\n</code>, an <em>error</em>
+such as <code>-ERR unknown command\r\n</code>, an <em>integer</em> such
+as <code>:2\r\n</code>, a <em>bulk string</em>, which carries its length
+like the strings of a request, such as <code>$5\r\nhello\r\n</code>, and
+the <em>null</em> bulk string <code>$-1\r\n</code>, which
+<code>GET</code> returns for a key that doesn’t exist. Shoal formats
+them with five small functions:</p>
+<div class="code-file">
+<code>shoal/v1/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>sstring simple_string_reply<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;+</span><span class="sc">{}\r\n</span><span class="st">&quot;</span><span class="op">,</span> s<span class="op">);</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>sstring error_reply<span class="op">(</span><span class="bu">std::</span>string_view message<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;-ERR </span><span class="sc">{}\r\n</span><span class="st">&quot;</span><span class="op">,</span> message<span class="op">);</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>sstring integer_reply<span class="op">(</span><span class="dt">int64_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;:</span><span class="sc">{}\r\n</span><span class="st">&quot;</span><span class="op">,</span> n<span class="op">);</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>sstring bulk_string_reply<span class="op">(</span><span class="bu">std::</span>string_view s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;$</span><span class="sc">{}\r\n{}\r\n</span><span class="st">&quot;</span><span class="op">,</span> s<span class="op">.</span>size<span class="op">(),</span> s<span class="op">);</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>sstring null_reply<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="st">&quot;$-1</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">;</span></span>
+<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<h3 class="unnumbered" id="reading-requests">Reading requests</h3>
+<p>Shoal’s type <code>request</code> is a <code>std::vector</code> of
+strings, and a client that breaks the protocol causes Shoal’s exception
+<code>protocol_error</code>:</p>
+<div class="code-file">
+<code>shoal/v1/resp.hh</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A request: the command&#39;s name, followed by its arguments.</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> request <span class="op">=</span> <span class="bu">std::</span>vector<span class="op">&lt;</span>sstring<span class="op">&gt;;</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="co">// A request that breaks the protocol.</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> protocol_error <span class="op">:</span> <span class="kw">public</span> <span class="bu">std::</span>runtime_error <span class="op">{</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">using</span> <span class="bu">std::</span>runtime_error::runtime_error<span class="op">;</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The strings are <code>sstring</code>s, Seastar’s own string type,
+from <code>&lt;seastar/core/sstring.hh&gt;</code>. An
+<code>sstring</code> works much like a <code>std::string</code>, and
+converts to and from it and from <code>std::string_view</code>. Shoal
+uses one of its extras: a constructor that creates a string of a given
+length without initializing it,
+<code>sstring(sstring::initialized_later(), n)</code>, for a value that
+Shoal is about to fill from the network anyway.
+(<code>std::string</code> has nothing quite like it. Since C++23, its
+<code>resize_and_overwrite()</code> also adds characters without
+initializing them, but a function that you give it must fill them before
+it returns, so they can’t wait for the network, as Shoal’s do.)</p>
+<div class="sidebar">
+<p><strong>Why Seastar has its own string type.</strong> When Seastar
+was born, in 2014, the <code>std::string</code> of libstdc++, the C++
+library that comes with GCC, and that Clang usually uses too on Linux,
+was a poor fit for it. Copies of a string shared its memory, with a
+reference count that every copy and every destruction updated with an
+atomic operation, which is expensive on a machine with many cores, as <a
+href="ch-case-for-seastar.html#ch-case-for-seastar">chapter 1</a>
+explained. And even a short string was allocated on the heap. So Seastar
+wrote <code>sstring</code>, which keeps strings of up to 14 characters
+inside the object itself, and gives every longer string memory of its
+own. C++11 had already forbidden strings that share memory, but
+libstdc++ kept its old string, for compatibility, until the version that
+came with GCC 5, in 2015. Today’s <code>std::string</code> works much
+like <code>sstring</code>, and the two differ only in details:</p>
+<ul>
+<li>An <code>sstring</code> takes up 16 bytes, and keeps up to 14
+characters inside the object, and the null that ends them, which, as
+with <code>std::string</code>, makes <code>c_str()</code> free. The
+<code>std::string</code> of libstdc++ takes up 32 bytes, because it
+always keeps a pointer to its characters and their length, even when the
+characters are inside the object; the other 16 bytes hold up to 15
+characters and the null that ends them. libc++, the C++ library of the
+LLVM project, packs its <code>std::string</code> tighter: 24 bytes, with
+up to 22 characters inside.</li>
+<li><code>sstring</code> has a few extras: the constructor above,
+<code>release()</code>, which hands its memory over to a
+<code>temporary_buffer&lt;char&gt;</code> without copying, and
+<code>make_sstring()</code>, which concatenates its arguments.</li>
+<li><code>sstring</code> lacks some of <code>std::string</code>’s
+methods, such as <code>push_back()</code>, and its <code>begin()</code>
+returns a plain <code>char*</code>, not an iterator.</li>
+<li>Appending to them costs differently, as exercise 2 shows.</li>
+</ul>
+<p>Seastar can even be built with <code>sstring</code> as just another
+name for <code>std::string</code>, by turning off its CMake option
+<code>Seastar_SSTRING</code>, which is on by default. Seastar issue <a
+href="https://github.com/scylladb/seastar/issues/634"
+class="uri">https://github.com/scylladb/seastar/issues/634</a> discusses
+switching to <code>std::string</code> for good.</p>
+</div>
+<p>Shoal’s class <code>request_reader</code> reads requests from a
+client’s input stream. It holds a reference to the stream, which belongs
+to the coroutine that serves the client, and a buffer of data that it
+has read but not yet used:</p>
+<div class="code-file">
+<code>shoal/v1/resp.hh</code>
+</div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads requests from a client&#39;s input stream.</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> request_reader <span class="op">{</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>    input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> _in<span class="op">;</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> _buf<span class="op">;</span>    <span class="co">// data read from _in, but not used yet</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">explicit</span> request_reader<span class="op">(</span>input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> in<span class="op">)</span> <span class="op">:</span> _in<span class="op">(</span>in<span class="op">)</span> <span class="op">{}</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The next request, or nothing if the client closed the connection.</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span><span class="bu">std::</span>optional<span class="op">&lt;</span>request<span class="op">&gt;&gt;</span> read<span class="op">();</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span><span class="bu">std::</span>optional<span class="op">&lt;</span>sstring<span class="op">&gt;&gt;</span> read_line<span class="op">();</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span>sstring<span class="op">&gt;</span> read_exactly<span class="op">(</span><span class="dt">size_t</span> n<span class="op">);</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;</span> read_more<span class="op">();</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>Its method <code>read_more()</code> adds whatever the client sends
+next to the buffer. When the buffer is empty, the new data simply
+becomes the buffer; otherwise, both are copied into a new buffer:</p>
+<div class="code-file">
+<code>shoal/v1/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Adds to _buf whatever the client sent next. Returns false if the client</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="co">// closed the connection.</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;</span> request_reader<span class="op">::</span>read_more<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> more <span class="op">=</span> <span class="cf">co_await</span> _in<span class="op">.</span>read<span class="op">();</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>more<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>_buf<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>        _buf <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>more<span class="op">);</span></span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>        temporary_buffer<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> joined<span class="op">(</span>_buf<span class="op">.</span>size<span class="op">()</span> <span class="op">+</span> more<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>ranges::copy<span class="op">(</span>_buf<span class="op">,</span> joined<span class="op">.</span>get_write<span class="op">());</span></span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>ranges::copy<span class="op">(</span>more<span class="op">,</span> joined<span class="op">.</span>get_write<span class="op">()</span> <span class="op">+</span> _buf<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a>        _buf <span class="op">=</span> <span class="bu">std::</span>move<span class="op">(</span>joined<span class="op">);</span></span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>This copying is simple, but not free. A read usually ends in the
+middle of a request, especially when the client pipelines its requests,
+so most reads find something left in the buffer, and then their data is
+copied once more. <a
+href="ch-networking.html#ch-networking">Chapter 16</a> shows how to
+parse a request from the stream’s buffers as they are, without this
+copy.</p>
+<p><code>read_line()</code> returns the next line, and calls
+<code>read_more()</code> whenever the buffer doesn’t hold a whole line
+yet. So that a client that never ends its line can’t make Shoal allocate
+an unbounded amount of memory, Shoal gives up when the buffer passes
+<code>max_line</code>, one of three limits that <code>resp.cc</code>
+defines as Redis does:</p>
+<div class="code-file">
+<code>shoal/v1/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Limits, as in Redis: a request&#39;s first line, a request&#39;s number of</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="co">// arguments, and an argument&#39;s size.</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">size_t</span> max_line <span class="op">=</span> <span class="dv">64</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">;</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">int64_t</span> max_arguments <span class="op">=</span> <span class="dv">1024</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">;</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">int64_t</span> max_argument_size <span class="op">=</span> <span class="dv">512</span> <span class="op">*</span> <span class="dv">1024</span> <span class="op">*</span> <span class="dv">1024</span><span class="op">;</span></span></code></pre></div>
+<p>Here is <code>read_line()</code>:</p>
+<div class="code-file">
+<code>shoal/v1/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads a line, without its line ending. Returns nothing if the client</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="co">// closed the connection before a line began.</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="bu">std::</span>optional<span class="op">&lt;</span>sstring<span class="op">&gt;&gt;</span> request_reader<span class="op">::</span>read_line<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> newline <span class="op">=</span> <span class="bu">std::</span>ranges::find<span class="op">(</span>_buf<span class="op">,</span> <span class="ch">&#39;</span><span class="sc">\n</span><span class="ch">&#39;</span><span class="op">);</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>newline <span class="op">!=</span> _buf<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>            <span class="dt">size_t</span> length <span class="op">=</span> newline <span class="op">-</span> _buf<span class="op">.</span>begin<span class="op">();</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>            <span class="dt">bool</span> has_cr <span class="op">=</span> length <span class="op">&gt;</span> <span class="dv">0</span> <span class="op">&amp;&amp;</span> _buf<span class="op">[</span>length <span class="op">-</span> <span class="dv">1</span><span class="op">]</span> <span class="op">==</span> <span class="ch">&#39;</span><span class="sc">\r</span><span class="ch">&#39;</span><span class="op">;</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>            sstring line<span class="op">(</span>_buf<span class="op">.</span>get<span class="op">(),</span> has_cr <span class="op">?</span> length <span class="op">-</span> <span class="dv">1</span> <span class="op">:</span> length<span class="op">);</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a>            _buf<span class="op">.</span>trim_front<span class="op">(</span>length <span class="op">+</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span> line<span class="op">;</span></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>_buf<span class="op">.</span>size<span class="op">()</span> <span class="op">&gt;</span> max_line<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a>                protocol_error<span class="op">(</span><span class="st">&quot;line too long&quot;</span><span class="op">));</span></span>
+<span id="cb20-16"><a href="#cb20-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb20-17"><a href="#cb20-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span><span class="cf">co_await</span> read_more<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb20-18"><a href="#cb20-18" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>_buf<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb20-19"><a href="#cb20-19" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_return</span> <span class="bu">std::</span>nullopt<span class="op">;</span></span>
+<span id="cb20-20"><a href="#cb20-20" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb20-21"><a href="#cb20-21" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb20-22"><a href="#cb20-22" aria-hidden="true" tabindex="-1"></a>                protocol_error<span class="op">(</span><span class="st">&quot;unexpected end of input&quot;</span><span class="op">));</span></span>
+<span id="cb20-23"><a href="#cb20-23" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb20-24"><a href="#cb20-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-25"><a href="#cb20-25" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>read()</code> reads a whole request, calling
+<code>read_line()</code> for each of its lines. For the counts and
+lengths in a request, the numbers after <code>*</code> and
+<code>$</code>, it calls a small function, <code>parse_number()</code>,
+which rejects a number that is malformed, negative, or over the limit it
+is given:</p>
+<div class="code-file">
+<code>shoal/v1/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb21"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Parses the number after the first character of a line such as &quot;*3&quot; or</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="co">// &quot;$5&quot;, or returns nothing if it isn&#39;t a number between 0 and max.</span></span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="at">static</span> <span class="bu">std::</span>optional<span class="op">&lt;</span><span class="dt">int64_t</span><span class="op">&gt;</span> parse_number<span class="op">(</span><span class="at">const</span> sstring<span class="op">&amp;</span> line<span class="op">,</span> <span class="dt">int64_t</span> max<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> n<span class="op">;</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">char</span><span class="op">*</span> line_end <span class="op">=</span> line<span class="op">.</span>data<span class="op">()</span> <span class="op">+</span> line<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>end<span class="op">,</span> error<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>from_chars<span class="op">(</span>line<span class="op">.</span>data<span class="op">()</span> <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> line_end<span class="op">,</span> n<span class="op">);</span></span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>error <span class="op">!=</span> <span class="bu">std::</span>errc<span class="op">()</span> <span class="op">||</span> end <span class="op">!=</span> line_end <span class="op">||</span> n <span class="op">&lt;</span> <span class="dv">0</span> <span class="op">||</span> n <span class="op">&gt;</span> max<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>nullopt<span class="op">;</span></span>
+<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> n<span class="op">;</span></span>
+<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Here is <code>read()</code>:</p>
+<div class="code-file">
+<code>shoal/v1/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb22"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="bu">std::</span>optional<span class="op">&lt;</span>request<span class="op">&gt;&gt;</span> request_reader<span class="op">::</span>read<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> line <span class="op">=</span> <span class="cf">co_await</span> read_line<span class="op">();</span></span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>line<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span> <span class="bu">std::</span>nullopt<span class="op">;</span></span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>line<span class="op">-&gt;</span>starts_with<span class="op">(</span><span class="ch">&#39;*&#39;</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>            <span class="co">// An &quot;inline&quot; request, typed into nc: words separated by spaces.</span></span>
+<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a>            request req<span class="op">;</span></span>
+<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> words <span class="op">=</span> <span class="bu">std::</span>string_view<span class="op">(*</span>line<span class="op">)</span> <span class="op">|</span> <span class="bu">std::</span>views::split<span class="op">(</span><span class="ch">&#39; &#39;</span><span class="op">);</span></span>
+<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span> word <span class="op">:</span> words<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb22-12"><a href="#cb22-12" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="op">(!</span>word<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb22-13"><a href="#cb22-13" aria-hidden="true" tabindex="-1"></a>                    req<span class="op">.</span>emplace_back<span class="op">(</span><span class="bu">std::</span>string_view<span class="op">(</span>word<span class="op">));</span></span>
+<span id="cb22-14"><a href="#cb22-14" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span></span>
+<span id="cb22-15"><a href="#cb22-15" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb22-16"><a href="#cb22-16" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb22-17"><a href="#cb22-17" aria-hidden="true" tabindex="-1"></a>                <span class="cf">continue</span><span class="op">;</span>   <span class="co">// an empty line: wait for the next request</span></span>
+<span id="cb22-18"><a href="#cb22-18" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb22-19"><a href="#cb22-19" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_return</span> req<span class="op">;</span></span>
+<span id="cb22-20"><a href="#cb22-20" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb22-21"><a href="#cb22-21" aria-hidden="true" tabindex="-1"></a>        <span class="co">// An array of &quot;bulk strings&quot;: *&lt;count&gt;, then &lt;count&gt; times</span></span>
+<span id="cb22-22"><a href="#cb22-22" aria-hidden="true" tabindex="-1"></a>        <span class="co">// $&lt;length&gt; followed by the string itself.</span></span>
+<span id="cb22-23"><a href="#cb22-23" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> count <span class="op">=</span> parse_number<span class="op">(*</span>line<span class="op">,</span> max_arguments<span class="op">);</span></span>
+<span id="cb22-24"><a href="#cb22-24" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>count <span class="op">||</span> <span class="op">*</span>count <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb22-25"><a href="#cb22-25" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a>                protocol_error<span class="op">(</span><span class="st">&quot;invalid multibulk length&quot;</span><span class="op">));</span></span>
+<span id="cb22-27"><a href="#cb22-27" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb22-28"><a href="#cb22-28" aria-hidden="true" tabindex="-1"></a>        request req<span class="op">;</span></span>
+<span id="cb22-29"><a href="#cb22-29" aria-hidden="true" tabindex="-1"></a>        req<span class="op">.</span>reserve<span class="op">(*</span>count<span class="op">);</span></span>
+<span id="cb22-30"><a href="#cb22-30" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int64_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="op">*</span>count<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb22-31"><a href="#cb22-31" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> header <span class="op">=</span> <span class="cf">co_await</span> read_line<span class="op">();</span></span>
+<span id="cb22-32"><a href="#cb22-32" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(!</span>header <span class="op">||</span> <span class="op">!</span>header<span class="op">-&gt;</span>starts_with<span class="op">(</span><span class="ch">&#39;$&#39;</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb22-33"><a href="#cb22-33" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb22-34"><a href="#cb22-34" aria-hidden="true" tabindex="-1"></a>                    protocol_error<span class="op">(</span><span class="st">&quot;expected &#39;$&#39;&quot;</span><span class="op">));</span></span>
+<span id="cb22-35"><a href="#cb22-35" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb22-36"><a href="#cb22-36" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> length <span class="op">=</span> parse_number<span class="op">(*</span>header<span class="op">,</span> max_argument_size<span class="op">);</span></span>
+<span id="cb22-37"><a href="#cb22-37" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(!</span>length<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb22-38"><a href="#cb22-38" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb22-39"><a href="#cb22-39" aria-hidden="true" tabindex="-1"></a>                    protocol_error<span class="op">(</span><span class="st">&quot;invalid bulk length&quot;</span><span class="op">));</span></span>
+<span id="cb22-40"><a href="#cb22-40" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb22-41"><a href="#cb22-41" aria-hidden="true" tabindex="-1"></a>            <span class="co">// The string, followed by its \r\n.</span></span>
+<span id="cb22-42"><a href="#cb22-42" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> arg <span class="op">=</span> <span class="cf">co_await</span> read_exactly<span class="op">(*</span>length <span class="op">+</span> <span class="dv">2</span><span class="op">);</span></span>
+<span id="cb22-43"><a href="#cb22-43" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(!</span>arg<span class="op">.</span>ends_with<span class="op">(</span><span class="st">&quot;</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb22-44"><a href="#cb22-44" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb22-45"><a href="#cb22-45" aria-hidden="true" tabindex="-1"></a>                    protocol_error<span class="op">(</span><span class="st">&quot;expected end of line&quot;</span><span class="op">));</span></span>
+<span id="cb22-46"><a href="#cb22-46" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb22-47"><a href="#cb22-47" aria-hidden="true" tabindex="-1"></a>            arg<span class="op">.</span>resize<span class="op">(*</span>length<span class="op">);</span></span>
+<span id="cb22-48"><a href="#cb22-48" aria-hidden="true" tabindex="-1"></a>            req<span class="op">.</span>push_back<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>arg<span class="op">));</span></span>
+<span id="cb22-49"><a href="#cb22-49" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb22-50"><a href="#cb22-50" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> req<span class="op">;</span></span>
+<span id="cb22-51"><a href="#cb22-51" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb22-52"><a href="#cb22-52" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>When a request breaks the protocol, <code>read()</code> and the
+functions it calls fail with <code>coroutine::return_exception()</code>.
+Speed hardly matters here, since a client that breaks the protocol loses
+its connection anyway, but reporting errors without throwing is a good
+habit in code that every request passes through. The other two limits,
+on the number of arguments and on their sizes, protect Shoal from a
+client that announces a string of a petabyte.</p>
+<p><code>read()</code> reads each string of the request with the
+reader’s method <code>read_exactly()</code>. It creates the string
+uninitialized, copies into it what the buffer already holds, and reads
+the rest directly from the stream, with the stream’s own
+<code>read_exactly()</code>. So a long string isn’t copied through the
+buffer, as data that <code>read_more()</code> reads is:</p>
+<div class="code-file">
+<code>shoal/v1/resp.cc</code>
+</div>
+<div class="sourceCode" id="cb23"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads exactly n bytes. Long arguments are read directly from the stream,</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="co">// without copying them through _buf.</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>sstring<span class="op">&gt;</span> request_reader<span class="op">::</span>read_exactly<span class="op">(</span><span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a>    sstring s<span class="op">(</span>sstring<span class="op">::</span>initialized_later<span class="op">(),</span> n<span class="op">);</span></span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> from_buf <span class="op">=</span> <span class="bu">std::</span>min<span class="op">(</span>n<span class="op">,</span> _buf<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>copy_n<span class="op">(</span>_buf<span class="op">.</span>begin<span class="op">(),</span> from_buf<span class="op">,</span> s<span class="op">.</span>begin<span class="op">());</span></span>
+<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a>    _buf<span class="op">.</span>trim_front<span class="op">(</span>from_buf<span class="op">);</span></span>
+<span id="cb23-8"><a href="#cb23-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>from_buf <span class="op">&lt;</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb23-9"><a href="#cb23-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> rest <span class="op">=</span> <span class="cf">co_await</span> _in<span class="op">.</span>read_exactly<span class="op">(</span>n <span class="op">-</span> from_buf<span class="op">);</span></span>
+<span id="cb23-10"><a href="#cb23-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>rest<span class="op">.</span>size<span class="op">()</span> <span class="op">&lt;</span> n <span class="op">-</span> from_buf<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb23-11"><a href="#cb23-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception<span class="op">(</span></span>
+<span id="cb23-12"><a href="#cb23-12" aria-hidden="true" tabindex="-1"></a>                protocol_error<span class="op">(</span><span class="st">&quot;unexpected end of input&quot;</span><span class="op">));</span></span>
+<span id="cb23-13"><a href="#cb23-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb23-14"><a href="#cb23-14" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>ranges::copy<span class="op">(</span>rest<span class="op">,</span> s<span class="op">.</span>begin<span class="op">()</span> <span class="op">+</span> from_buf<span class="op">);</span></span>
+<span id="cb23-15"><a href="#cb23-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb23-16"><a href="#cb23-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> s<span class="op">;</span></span>
+<span id="cb23-17"><a href="#cb23-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<h3 class="unnumbered" id="executing-commands">Executing commands</h3>
+<p>Shoal stores its data in a <code>store</code>, its name for a
+<code>std::unordered_map</code> from keys to values, and executes
+requests with an ordinary function, <code>execute()</code>:</p>
+<div class="code-file">
+<code>shoal/v1/commands.hh</code>
+</div>
+<div class="sourceCode" id="cb24"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The data that Shoal stores: a map from keys to values.</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> store <span class="op">=</span> <span class="bu">std::</span>unordered_map<span class="op">&lt;</span>sstring<span class="op">,</span> sstring<span class="op">&gt;;</span></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a><span class="co">// Executes a request on the store, and returns the reply to send.</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a>sstring execute<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">);</span></span></code></pre></div>
+<p>A table maps each command’s name to the number of words its requests
+must have, counting the command’s name, which Redis calls its
+<em>arity</em>, and to the function that executes the command:</p>
+<div class="code-file">
+<code>shoal/v1/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb25"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A command: how many words its requests have, counting the command&#39;s own</span></span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a><span class="co">// name (a negative number -n means at least n), and the function that</span></span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a><span class="co">// executes it.</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> command <span class="op">{</span></span>
+<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> arity<span class="op">;</span></span>
+<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a>    sstring <span class="op">(*</span>run<span class="op">)(</span>store<span class="op">&amp;,</span> <span class="at">const</span> request<span class="op">&amp;);</span></span>
+<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb25-8"><a href="#cb25-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb25-9"><a href="#cb25-9" aria-hidden="true" tabindex="-1"></a><span class="at">const</span> <span class="bu">std::</span>unordered_map<span class="op">&lt;</span><span class="bu">std::</span>string_view<span class="op">,</span> command<span class="op">&gt;</span> commands <span class="op">=</span> <span class="op">{</span></span>
+<span id="cb25-10"><a href="#cb25-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;ping&quot;</span><span class="op">,</span> <span class="op">{-</span><span class="dv">1</span><span class="op">,</span> ping<span class="op">}},</span></span>
+<span id="cb25-11"><a href="#cb25-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;echo&quot;</span><span class="op">,</span> <span class="op">{</span><span class="dv">2</span><span class="op">,</span> echo<span class="op">}},</span></span>
+<span id="cb25-12"><a href="#cb25-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;get&quot;</span><span class="op">,</span> <span class="op">{</span><span class="dv">2</span><span class="op">,</span> get<span class="op">}},</span></span>
+<span id="cb25-13"><a href="#cb25-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;set&quot;</span><span class="op">,</span> <span class="op">{</span><span class="dv">3</span><span class="op">,</span> set<span class="op">}},</span></span>
+<span id="cb25-14"><a href="#cb25-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;del&quot;</span><span class="op">,</span> <span class="op">{-</span><span class="dv">2</span><span class="op">,</span> del<span class="op">}},</span></span>
+<span id="cb25-15"><a href="#cb25-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span><span class="st">&quot;exists&quot;</span><span class="op">,</span> <span class="op">{-</span><span class="dv">2</span><span class="op">,</span> exists<span class="op">}},</span></span>
+<span id="cb25-16"><a href="#cb25-16" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p><code>execute()</code> looks the command up, checks the number of
+arguments, and calls it. Redis command names are case-insensitive, so it
+converts the name to lowercase first. For a wrong number of arguments,
+it replies with the error that a small helper,
+<code>wrong_arguments()</code>, formats:</p>
+<div class="code-file">
+<code>shoal/v1/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb26"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a>sstring wrong_arguments<span class="op">(</span><span class="bu">std::</span>string_view command<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> error_reply<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span></span>
+<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a>        <span class="st">&quot;wrong number of arguments for &#39;</span><span class="sc">{}</span><span class="st">&#39; command&quot;</span><span class="op">,</span> command<span class="op">));</span></span>
+<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="code-file">
+<code>shoal/v1/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb27"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a>sstring execute<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string name<span class="op">(</span>req<span class="op">[</span><span class="dv">0</span><span class="op">]);</span></span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>ranges::transform<span class="op">(</span>name<span class="op">,</span> name<span class="op">.</span>begin<span class="op">(),</span> <span class="op">[]</span> <span class="op">(</span><span class="dt">unsigned</span> <span class="dt">char</span> c<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">std::</span>tolower<span class="op">(</span>c<span class="op">);</span></span>
+<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> commands<span class="op">.</span>find<span class="op">(</span>name<span class="op">);</span></span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> commands<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> error_reply<span class="op">(</span>fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;unknown command &#39;</span><span class="sc">{}</span><span class="st">&#39;&quot;</span><span class="op">,</span> req<span class="op">[</span><span class="dv">0</span><span class="op">]));</span></span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> cmd <span class="op">=</span> it<span class="op">-&gt;</span>second<span class="op">;</span></span>
+<span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> words <span class="op">=</span> req<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb27-12"><a href="#cb27-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">((</span>cmd<span class="op">.</span>arity <span class="op">&gt;</span> <span class="dv">0</span> <span class="op">&amp;&amp;</span> words <span class="op">!=</span> cmd<span class="op">.</span>arity<span class="op">)</span> <span class="op">||</span></span>
+<span id="cb27-13"><a href="#cb27-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span>cmd<span class="op">.</span>arity <span class="op">&lt;</span> <span class="dv">0</span> <span class="op">&amp;&amp;</span> words <span class="op">&lt;</span> <span class="op">-</span>cmd<span class="op">.</span>arity<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb27-14"><a href="#cb27-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> wrong_arguments<span class="op">(</span>name<span class="op">);</span></span>
+<span id="cb27-15"><a href="#cb27-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb27-16"><a href="#cb27-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> cmd<span class="op">.</span>run<span class="op">(</span>db<span class="op">,</span> req<span class="op">);</span></span>
+<span id="cb27-17"><a href="#cb27-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The error is worded exactly as Redis’s, so clients and tools that
+look at it see what they expect. (For an unknown command, Redis also
+quotes the beginning of its arguments, as in “unknown command ‘FOO’,
+with args beginning with: ‘bar’”; Shoal names only the command.)</p>
+<p>Each command is a small function that takes the store and the
+request, and returns the reply. Since <code>execute()</code> has already
+checked the number of arguments, only <code>ping()</code>, whose
+argument is optional, checks for itself:</p>
+<div class="code-file">
+<code>shoal/v1/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb28"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a><span class="co">// PING [message]</span></span>
+<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a>sstring ping<span class="op">(</span>store<span class="op">&amp;,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">1</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> simple_string_reply<span class="op">(</span><span class="st">&quot;PONG&quot;</span><span class="op">);</span></span>
+<span id="cb28-5"><a href="#cb28-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb28-6"><a href="#cb28-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">2</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-7"><a href="#cb28-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> bulk_string_reply<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb28-8"><a href="#cb28-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb28-9"><a href="#cb28-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> wrong_arguments<span class="op">(</span><span class="st">&quot;ping&quot;</span><span class="op">);</span></span>
+<span id="cb28-10"><a href="#cb28-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-11"><a href="#cb28-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-12"><a href="#cb28-12" aria-hidden="true" tabindex="-1"></a><span class="co">// ECHO message</span></span>
+<span id="cb28-13"><a href="#cb28-13" aria-hidden="true" tabindex="-1"></a>sstring echo<span class="op">(</span>store<span class="op">&amp;,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-14"><a href="#cb28-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> bulk_string_reply<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb28-15"><a href="#cb28-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-16"><a href="#cb28-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-17"><a href="#cb28-17" aria-hidden="true" tabindex="-1"></a><span class="co">// GET key</span></span>
+<span id="cb28-18"><a href="#cb28-18" aria-hidden="true" tabindex="-1"></a>sstring get<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-19"><a href="#cb28-19" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> it <span class="op">=</span> db<span class="op">.</span>find<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb28-20"><a href="#cb28-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> db<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb28-21"><a href="#cb28-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> null_reply<span class="op">();</span></span>
+<span id="cb28-22"><a href="#cb28-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb28-23"><a href="#cb28-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> bulk_string_reply<span class="op">(</span>it<span class="op">-&gt;</span>second<span class="op">);</span></span>
+<span id="cb28-24"><a href="#cb28-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-25"><a href="#cb28-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-26"><a href="#cb28-26" aria-hidden="true" tabindex="-1"></a><span class="co">// SET key value</span></span>
+<span id="cb28-27"><a href="#cb28-27" aria-hidden="true" tabindex="-1"></a>sstring set<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-28"><a href="#cb28-28" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>insert_or_assign<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">],</span> req<span class="op">[</span><span class="dv">2</span><span class="op">]);</span></span>
+<span id="cb28-29"><a href="#cb28-29" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> simple_string_reply<span class="op">(</span><span class="st">&quot;OK&quot;</span><span class="op">);</span></span>
+<span id="cb28-30"><a href="#cb28-30" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-31"><a href="#cb28-31" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-32"><a href="#cb28-32" aria-hidden="true" tabindex="-1"></a><span class="co">// DEL key [key ...]</span></span>
+<span id="cb28-33"><a href="#cb28-33" aria-hidden="true" tabindex="-1"></a>sstring del<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-34"><a href="#cb28-34" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> deleted <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb28-35"><a href="#cb28-35" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> req<span class="op">.</span>size<span class="op">();</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb28-36"><a href="#cb28-36" aria-hidden="true" tabindex="-1"></a>        deleted <span class="op">+=</span> db<span class="op">.</span>erase<span class="op">(</span>req<span class="op">[</span>i<span class="op">]);</span></span>
+<span id="cb28-37"><a href="#cb28-37" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb28-38"><a href="#cb28-38" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> integer_reply<span class="op">(</span>deleted<span class="op">);</span></span>
+<span id="cb28-39"><a href="#cb28-39" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-40"><a href="#cb28-40" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-41"><a href="#cb28-41" aria-hidden="true" tabindex="-1"></a><span class="co">// EXISTS key [key ...]</span></span>
+<span id="cb28-42"><a href="#cb28-42" aria-hidden="true" tabindex="-1"></a>sstring exists<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-43"><a href="#cb28-43" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> found <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb28-44"><a href="#cb28-44" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> req<span class="op">.</span>size<span class="op">();</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb28-45"><a href="#cb28-45" aria-hidden="true" tabindex="-1"></a>        found <span class="op">+=</span> db<span class="op">.</span>contains<span class="op">(</span>req<span class="op">[</span>i<span class="op">]);</span></span>
+<span id="cb28-46"><a href="#cb28-46" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb28-47"><a href="#cb28-47" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> integer_reply<span class="op">(</span>found<span class="op">);</span></span>
+<span id="cb28-48"><a href="#cb28-48" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<h3 class="unnumbered" id="serving-clients">Serving clients</h3>
+<p>The coroutine that serves a client, <code>handle_connection()</code>,
+puts these pieces together:</p>
+<div class="code-file">
+<code>shoal/v1/main.cc</code>
+</div>
+<div class="sourceCode" id="cb29"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Serves one client: reads its requests, executes them on the store, and</span></span>
+<span id="cb29-2"><a href="#cb29-2" aria-hidden="true" tabindex="-1"></a><span class="co">// sends back the replies, until the client disconnects.</span></span>
+<span id="cb29-3"><a href="#cb29-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> handle_connection<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> connected_socket s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb29-4"><a href="#cb29-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Send each reply as soon as it&#39;s flushed (see the text).</span></span>
+<span id="cb29-5"><a href="#cb29-5" aria-hidden="true" tabindex="-1"></a>    s<span class="op">.</span>set_nodelay<span class="op">(</span><span class="kw">true</span><span class="op">);</span></span>
+<span id="cb29-6"><a href="#cb29-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> s<span class="op">.</span>input<span class="op">();</span></span>
+<span id="cb29-7"><a href="#cb29-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> out <span class="op">=</span> s<span class="op">.</span>output<span class="op">();</span></span>
+<span id="cb29-8"><a href="#cb29-8" aria-hidden="true" tabindex="-1"></a>    request_reader reader<span class="op">(</span>in<span class="op">);</span></span>
+<span id="cb29-9"><a href="#cb29-9" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>optional<span class="op">&lt;</span><span class="bu">std::</span>string<span class="op">&gt;</span> error<span class="op">;</span></span>
+<span id="cb29-10"><a href="#cb29-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb29-11"><a href="#cb29-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(</span><span class="kw">auto</span> req <span class="op">=</span> <span class="cf">co_await</span> reader<span class="op">.</span>read<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb29-12"><a href="#cb29-12" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>execute<span class="op">(</span>db<span class="op">,</span> <span class="op">*</span>req<span class="op">));</span></span>
+<span id="cb29-13"><a href="#cb29-13" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> out<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb29-14"><a href="#cb29-14" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb29-15"><a href="#cb29-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>protocol_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb29-16"><a href="#cb29-16" aria-hidden="true" tabindex="-1"></a>        <span class="co">// We can&#39;t co_await in a catch block, so only remember the error.</span></span>
+<span id="cb29-17"><a href="#cb29-17" aria-hidden="true" tabindex="-1"></a>        error <span class="op">=</span> e<span class="op">.</span>what<span class="op">();</span></span>
+<span id="cb29-18"><a href="#cb29-18" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb29-19"><a href="#cb29-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>error<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb29-20"><a href="#cb29-20" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> message <span class="op">=</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;Protocol error: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> <span class="op">*</span>error<span class="op">);</span></span>
+<span id="cb29-21"><a href="#cb29-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>error_reply<span class="op">(</span>message<span class="op">));</span></span>
+<span id="cb29-22"><a href="#cb29-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb29-23"><a href="#cb29-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb29-24"><a href="#cb29-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>It reads requests until the client closes the connection, executes
+each one, writes the reply, and flushes it. The flush is necessary:
+<code>write()</code> only copies the reply into the stream’s buffer, 8
+KB by default for a network connection, and the stream sends the buffer
+only when it fills, or when the program calls <code>flush()</code> or
+<code>close()</code>. Without the flush, a reply of a few bytes would
+stay in the buffer, while the client waits for it, and Shoal waits for
+the client’s next request, which never comes. A server must therefore
+flush whatever it has written before it waits for more input.</p>
+<p>But flushing after every reply looks wasteful. Redis clients may
+<em>pipeline</em> their requests: send many of them first, and only then
+read the replies. Sending each reply in a network packet of its own,
+with a system call of its own, would be slow. But on a network
+connection, Seastar’s <code>flush()</code> doesn’t send anything right
+away. It marks the stream as needing a flush, and returns immediately;
+the reactor sends the data of all the marked streams together, after
+running the tasks that are ready. So when a client sends a batch of
+requests, Shoal executes them one after the other, with each reply
+waiting in the stream’s buffer, and they all leave together. Exercise 3
+shows how effective this is.</p>
+<p>While a client is quiet, its <code>handle_connection()</code> waits
+for <code>reader.read()</code>, which waits for
+<code>read_line()</code>, which waits for <code>read_more()</code>,
+which waits for the network: four suspended coroutines, each with its
+own frame, and none of them on the thread’s stack, so the shard is free
+to serve other clients (<a href="#fig:coroutine-frames">Figure 4.1</a>).
+When the data arrives, they resume in turn.</p>
+<figure id="fig:coroutine-frames">
+<img src="figures/coroutine-frames.svg"
+alt="Shoal’s request reader, waiting for a client’s next request. Each coroutine’s frame, on the heap, holds its parameters and local variables and the co_await where it waits, and the futures link each frame to the one it waits for. The thread’s stack holds none of them, so the reactor is free to run other clients’ coroutines. Written as ordinary functions (right), the same calls would sit on the stack of a thread that waits for the data too." />
+<figcaption>Figure 4.1: Shoal’s request reader, waiting for a client’s
+next request. Each coroutine’s frame, on the heap, holds its parameters
+and local variables and the <code>co_await</code> where it waits, and
+the futures link each frame to the one it waits for. The thread’s stack
+holds none of them, so the reactor is free to run other clients’
+coroutines. Written as ordinary functions (right), the same calls would
+sit on the stack of a thread that waits for the data too.</figcaption>
+</figure>
+<p>The first line of <code>handle_connection()</code> is just as
+important. <code>set_nodelay(true)</code> turns off <em>Nagle’s
+algorithm</em>, a feature of TCP that holds back a small packet while an
+earlier packet on the same connection hasn’t been acknowledged yet,
+hoping to send it together with more data. On its own, that costs
+little, since an acknowledgment normally comes back within a round trip.
+But the client’s TCP has a similar feature, <em>delayed
+acknowledgment</em>: it holds back the acknowledgment of the data it
+receives, by 40 milliseconds or more on Linux, hoping to send it
+together with data of its own. The two can end up waiting for each
+other. Suppose a pipelined batch of requests reaches Shoal in two
+pieces:</p>
+<ol type="1">
+<li>Shoal executes the requests of the first piece, and sends their
+replies.</li>
+<li>The client’s TCP receives the replies, and delays its
+acknowledgment.</li>
+<li>Shoal executes the second piece. Its replies make a small packet,
+and Nagle’s algorithm holds it back, because the first replies haven’t
+been acknowledged.</li>
+<li>The client sends nothing more, because it’s waiting for the rest of
+its replies, so its acknowledgment waits out the whole delay of 40
+milliseconds.</li>
+</ol>
+<p>Only then does Shoal’s second packet leave. Without
+<code>set_nodelay(true)</code>, a test program that sent Shoal pipelines
+of a thousand <code>APPEND</code> requests got the replies to each
+pipeline about 47 milliseconds late, which made it fifteen times slower.
+Redis turns off Nagle’s algorithm on every connection, and a Seastar
+server should too: Seastar leaves the choice to the application.</p>
+<p>If a request breaks the protocol, the <code>catch</code> block
+records the error, and, since it can’t <code>co_await</code>, the error
+reply is written after it. Then Shoal closes the connection, as Redis
+does, because after a protocol error there is no way to know where the
+next request begins. Any other exception, such as an error from the
+network when the client disappears, isn’t caught here, so it fails the
+coroutine’s future.</p>
+<p>Finally, <code>shoal_main()</code> creates the store, listens for
+clients, and serves each one in the background, as the echo server of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+did:</p>
+<div class="code-file">
+<code>shoal/v1/main.cc</code>
+</div>
+<div class="sourceCode" id="cb30"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb30-1"><a href="#cb30-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> shoal_main<span class="op">(</span>options opts<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb30-2"><a href="#cb30-2" aria-hidden="true" tabindex="-1"></a>    store db<span class="op">;</span></span>
+<span id="cb30-3"><a href="#cb30-3" aria-hidden="true" tabindex="-1"></a>    listen_options lo<span class="op">;</span></span>
+<span id="cb30-4"><a href="#cb30-4" aria-hidden="true" tabindex="-1"></a>    lo<span class="op">.</span>reuse_address <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb30-5"><a href="#cb30-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Version 1 keeps all its data on shard 0, so it serves every client</span></span>
+<span id="cb30-6"><a href="#cb30-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// there, whatever the number of shards.</span></span>
+<span id="cb30-7"><a href="#cb30-7" aria-hidden="true" tabindex="-1"></a>    lo<span class="op">.</span>lba <span class="op">=</span> server_socket<span class="op">::</span>load_balancing_algorithm<span class="op">::</span>fixed<span class="op">;</span></span>
+<span id="cb30-8"><a href="#cb30-8" aria-hidden="true" tabindex="-1"></a>    lo<span class="op">.</span>fixed_cpu <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb30-9"><a href="#cb30-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> listener <span class="op">=</span> listen<span class="op">(</span>make_ipv4_address<span class="op">({</span>opts<span class="op">.</span>port<span class="op">}),</span> lo<span class="op">);</span></span>
+<span id="cb30-10"><a href="#cb30-10" aria-hidden="true" tabindex="-1"></a>    shoal_log<span class="op">.</span>info<span class="op">(</span><span class="st">&quot;Shoal listening on port </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> opts<span class="op">.</span>port<span class="op">);</span></span>
+<span id="cb30-11"><a href="#cb30-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb30-12"><a href="#cb30-12" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> accepted <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>as_future<span class="op">(</span>listener<span class="op">.</span>accept<span class="op">());</span></span>
+<span id="cb30-13"><a href="#cb30-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>accepted<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb30-14"><a href="#cb30-14" aria-hidden="true" tabindex="-1"></a>            <span class="co">// accept() fails when Shoal lacks something that a new connection</span></span>
+<span id="cb30-15"><a href="#cb30-15" aria-hidden="true" tabindex="-1"></a>            <span class="co">// needs, most often a file descriptor (&quot;Too many open files&quot;).</span></span>
+<span id="cb30-16"><a href="#cb30-16" aria-hidden="true" tabindex="-1"></a>            <span class="co">// Clients that leave free it, so wait a moment and try again:</span></span>
+<span id="cb30-17"><a href="#cb30-17" aria-hidden="true" tabindex="-1"></a>            <span class="co">// trying at once would fail at once, and keep the shard busy.</span></span>
+<span id="cb30-18"><a href="#cb30-18" aria-hidden="true" tabindex="-1"></a>            shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;accepting a client failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb30-19"><a href="#cb30-19" aria-hidden="true" tabindex="-1"></a>                           formattable<span class="op">(</span>accepted<span class="op">.</span>get_exception<span class="op">()));</span></span>
+<span id="cb30-20"><a href="#cb30-20" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> sleep<span class="op">(</span><span class="bu">std::</span>chrono::milliseconds<span class="op">(</span><span class="dv">100</span><span class="op">));</span></span>
+<span id="cb30-21"><a href="#cb30-21" aria-hidden="true" tabindex="-1"></a>            <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb30-22"><a href="#cb30-22" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb30-23"><a href="#cb30-23" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> <span class="op">[</span>socket<span class="op">,</span> address<span class="op">]</span> <span class="op">=</span> accepted<span class="op">.</span>get<span class="op">();</span></span>
+<span id="cb30-24"><a href="#cb30-24" aria-hidden="true" tabindex="-1"></a>        shoal_log<span class="op">.</span>debug<span class="op">(</span><span class="st">&quot;client </span><span class="sc">{}</span><span class="st"> connected&quot;</span><span class="op">,</span> address<span class="op">);</span></span>
+<span id="cb30-25"><a href="#cb30-25" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>handle_connection<span class="op">(</span>db<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>socket<span class="op">)).</span>handle_exception<span class="op">(</span></span>
+<span id="cb30-26"><a href="#cb30-26" aria-hidden="true" tabindex="-1"></a>            <span class="op">[</span>address<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>exception_ptr e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb30-27"><a href="#cb30-27" aria-hidden="true" tabindex="-1"></a>                shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;connection with </span><span class="sc">{}</span><span class="st"> failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> address<span class="op">,</span></span>
+<span id="cb30-28"><a href="#cb30-28" aria-hidden="true" tabindex="-1"></a>                               formattable<span class="op">(</span>e<span class="op">));</span></span>
+<span id="cb30-29"><a href="#cb30-29" aria-hidden="true" tabindex="-1"></a>            <span class="op">});</span></span>
+<span id="cb30-30"><a href="#cb30-30" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb30-31"><a href="#cb30-31" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Version 1 keeps all its data in one store, on shard 0. So it listens
+with the <code>fixed</code> load-balancing algorithm, which gives every
+connection to the shard named by <code>fixed_cpu</code>, shard 0,
+however many shards Seastar runs. As <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+showed, the default algorithm would give connections to shards that
+don’t listen, and those clients would wait forever. <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">Chapter 15</a>
+makes Shoal use every shard.</p>
+<p>The loop also expects <code>accept()</code> to fail. It fails when
+Shoal lacks something that a new connection needs, most often a file
+descriptor: every connection takes one, and Linux limits how many a
+process may have open, often to 1024 (<a
+href="ch-deploying-and-tuning.html#ch-deploying-and-tuning">chapter 32</a>).
+If the loop let the exception through, <code>shoal_main()</code> would
+fail, and Shoal would exit, dropping all its clients: any client that
+opened enough connections could stop the server. So the loop gets
+<code>accept()</code>’s result with <code>coroutine::as_future()</code>,
+and when it failed, logs the failure, and tries again after 100
+milliseconds, by which time some clients may have left. Trying again at
+once would fail at once, again and again, and keep the shard busy. The
+client that wasn’t accepted isn’t lost: its connection waits in the
+kernel (<a href="ch-networking.html#ch-networking">chapter 16</a>
+explains where), and is accepted when the server can take it.</p>
+<p>Version 1’s <code>main()</code> is version 0’s, with one addition:
+like the servers of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>,
+it sets <code>auto_handle_sigint_sigterm</code> to <code>false</code>,
+so that Ctrl-C and <code>kill</code> end Shoal immediately, since Shoal
+can’t yet stop cleanly (<a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>):</p>
+<div class="code-file">
+<code>shoal/v1/main.cc</code>
+</div>
+<div class="sourceCode" id="cb31"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb31-1"><a href="#cb31-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">**</span> argv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb31-2"><a href="#cb31-2" aria-hidden="true" tabindex="-1"></a>    app_template<span class="op">::</span>config cfg<span class="op">;</span></span>
+<span id="cb31-3"><a href="#cb31-3" aria-hidden="true" tabindex="-1"></a>    cfg<span class="op">.</span>name <span class="op">=</span> <span class="st">&quot;Shoal&quot;</span><span class="op">;</span></span>
+<span id="cb31-4"><a href="#cb31-4" aria-hidden="true" tabindex="-1"></a>    cfg<span class="op">.</span>description <span class="op">=</span> <span class="st">&quot;Shoal, a Redis-compatible key-value server&quot;</span><span class="op">;</span></span>
+<span id="cb31-5"><a href="#cb31-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Shoal can&#39;t yet stop cleanly, so let Ctrl-C and kill end it immediately.</span></span>
+<span id="cb31-6"><a href="#cb31-6" aria-hidden="true" tabindex="-1"></a>    cfg<span class="op">.</span>auto_handle_sigint_sigterm <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb31-7"><a href="#cb31-7" aria-hidden="true" tabindex="-1"></a>    app_template app<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>cfg<span class="op">));</span></span>
+<span id="cb31-8"><a href="#cb31-8" aria-hidden="true" tabindex="-1"></a>    app<span class="op">.</span>add_options<span class="op">()</span></span>
+<span id="cb31-9"><a href="#cb31-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="st">&quot;port&quot;</span><span class="op">,</span> <span class="ex">boost::</span>program_options::value<span class="op">&lt;</span><span class="dt">uint16_t</span><span class="op">&gt;()-&gt;</span>default_value<span class="op">(</span><span class="dv">6379</span><span class="op">),</span></span>
+<span id="cb31-10"><a href="#cb31-10" aria-hidden="true" tabindex="-1"></a>         <span class="st">&quot;TCP port to listen on&quot;</span><span class="op">);</span></span>
+<span id="cb31-11"><a href="#cb31-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> app<span class="op">.</span>run<span class="op">(</span>argc<span class="op">,</span> argv<span class="op">,</span> <span class="op">[&amp;</span>app<span class="op">]</span> <span class="op">{</span></span>
+<span id="cb31-12"><a href="#cb31-12" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> config <span class="op">=</span> app<span class="op">.</span>configuration<span class="op">();</span></span>
+<span id="cb31-13"><a href="#cb31-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> shoal_main<span class="op">(</span>options<span class="op">{</span></span>
+<span id="cb31-14"><a href="#cb31-14" aria-hidden="true" tabindex="-1"></a>            <span class="op">.</span>port <span class="op">=</span> config<span class="op">[</span><span class="st">&quot;port&quot;</span><span class="op">].</span>as<span class="op">&lt;</span><span class="dt">uint16_t</span><span class="op">&gt;(),</span></span>
+<span id="cb31-15"><a href="#cb31-15" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb31-16"><a href="#cb31-16" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb31-17"><a href="#cb31-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The store is a local variable of <code>shoal_main()</code>, and the
+coroutines that serve the clients use it through a reference. That works
+here, because <code>shoal_main()</code> never returns, so the store
+lives as long as the program. This is the other safe case of the C++
+corner on reference parameters, earlier in this chapter: the object
+clearly outlives the coroutines. In general, a background coroutine that
+keeps a reference to an object must not outlive it, a subject we return
+to in <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>.</p>
+<h2 class="unnumbered" id="trying-it-out">Trying it out</h2>
+<p>Build version 1 as you built version 0, and run it, here on two
+shards and on port 6390, with Shoal’s debug messages:</p>
+<pre><code>$ ./build/shoal -c2 -m1G --port 6390 --logger-log-level shoal=debug
+INFO  [shard 0:main] shoal - Shoal listening on port 6390</code></pre>
+<p>In another terminal, use <code>valkey-cli</code>, Valkey’s
+command-line client:</p>
+<pre><code>$ valkey-cli -p 6390 SET greeting hello
+OK
+$ valkey-cli -p 6390 GET greeting
+&quot;hello&quot;
+$ valkey-cli -p 6390 GET nothing
+(nil)
+$ valkey-cli -p 6390 EXISTS greeting nothing
+(integer) 1
+$ valkey-cli -p 6390 DEL greeting
+(integer) 1
+$ valkey-cli -p 6390 INCR counter
+(error) ERR unknown command &#39;INCR&#39;</code></pre>
+<p>Every command is a new connection, which Shoal logs:</p>
+<pre><code>DEBUG [shard 0:main] shoal - client 127.0.0.1:54420 connected</code></pre>
+<p>Run <code>valkey-cli -p 6390</code> without a command, and it lets
+you type commands interactively.</p>
+<h3 class="unnumbered" id="tests">Tests</h3>
+<p>Shoal comes with a test suite, written in Python with
+<code>pytest</code> and the <code>redis</code> client library (on
+Fedora, the packages <code>python3-pytest</code> and
+<code>python3-redis</code>). It checks each command, including values
+with arbitrary bytes and values of several megabytes, and also
+pipelining, inline requests, protocol errors, and many clients
+concurrently. The tests of all the versions of Shoal are in
+<code>shoal/test/</code>, and the script <code>run</code>, next to them,
+starts a Shoal on a free port, runs a version’s tests against it, and
+stops it. Its argument is the version: <code>./run 1</code> tests the
+Shoal built in <code>shoal/v1/build</code>, and <code>--shoal</code>
+gives a different one:</p>
+<pre><code>$ cd shoal/test
+$ ./run 1 -q
+............... [100%]
+15 passed in 0.25s</code></pre>
+<p>(<code>-q</code>, and any other options that <code>run</code> doesn’t
+know, are passed to <code>pytest</code>. For example,
+<code>./run 1 -v -k pipeline</code> runs, verbosely, only the tests
+whose names contain “pipeline”.)</p>
+<p>The tests check what Redis does, not what Shoal happens to do, so
+they can test any Redis-compatible server. Running them against a real
+one checks the tests themselves: a test that fails against Valkey tests
+the wrong thing. <code>./run 1 --valkey</code> starts a
+<code>valkey-server</code> instead of Shoal:</p>
+<pre><code>$ ./run 1 --valkey -q
+............... [100%]
+15 passed in 0.22s</code></pre>
+<p>Writing the tests this way caught a mistake in one of them, before it
+could mislead us about Shoal: it failed against both servers, because
+the <code>redis</code> library interprets the reply to <code>PING</code>
+in a way the test hadn’t expected. <a
+href="ch-testing.html#ch-testing">Chapter 29</a> says more about testing
+Shoal.</p>
+<h3 class="unnumbered" id="how-fast-is-it">How fast is it?</h3>
+<p>As in <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>,
+we measured Shoal with <code>valkey-benchmark</code>, on the laptop. A
+benchmark measures the server only if the client can send more requests
+than the server can answer, so this time we gave the client every
+advantage. The server runs on one fast core, and <code>taskset</code>
+pins it there, with all its threads, so the operating system can’t move
+it to a slower core; Shoal does that itself, with <code>--cpuset</code>.
+The client runs on the other three fast cores, with two threads, 96
+connections, and pipelines of 128 requests, which makes each request
+cheaper for the client to send, and enough requests for each test to
+last half a minute (<a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+explained why):</p>
+<pre><code>$ ./build/shoal --cpuset 0 -m1G --port 6390
+$ taskset -c 1-3 valkey-benchmark -p 6390 -t set,get -n 150000000 -P 128 -c 96 --threads 2 -q</code></pre>
+<p>and then the same with <code>valkey-server</code>, started with
+<code>taskset -c 0 valkey-server --port 6391 --save ''</code>. The best
+of three runs:</p>
+<table>
+<thead>
+<tr>
+<th>Server, on one core</th>
+<th><code>SET</code> per second</th>
+<th><code>GET</code> per second</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>valkey-server</code></td>
+<td>2,930,000</td>
+<td>3,990,000</td>
+</tr>
+<tr>
+<td>Shoal version 1</td>
+<td>3,650,000</td>
+<td>4,330,000</td>
+</tr>
+</tbody>
+</table>
+<p>This time the servers, not the client, were the limit: with the same
+client, Valkey answered 5.4 million <code>GET</code>s per second when
+the keys didn’t exist, which takes less work. On one core, Shoal version
+1 is faster than Valkey, by a quarter for <code>SET</code>. That’s not a
+fair contest, because Valkey does more for each command than Shoal does,
+such as keeping statistics and checking each key’s expiration time. But
+it shows that writing a server with coroutines and futures doesn’t make
+it slow: on one core, Shoal is in the same league as Valkey, a server
+written carefully in C. The interesting comparison comes in <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>,
+when Shoal uses every core, and Valkey still executes its commands on
+one.</p>
+<h2 class="unnumbered" id="exercises-3">Exercises</h2>
+<ol type="1">
+<li><p>Add the <code>INCR</code> command: it adds 1 to the number stored
+at a key, or to 0 if the key doesn’t exist, and replies with the new
+value. If the value isn’t an integer, Redis replies with the error
+<code>value is not an integer or out of range</code>. Add a test for it
+to Shoal’s test suite, and check that the test passes against both Shoal
+and <code>valkey-server</code>. (Careful: the <code>redis</code>
+library’s <code>incr()</code> sends the more general <code>INCRBY</code>
+command; send <code>INCR</code> with
+<code>execute_command('INCR', key)</code>, or implement
+<code>INCRBY</code> too.)</p></li>
+<li><p>Add the <code>APPEND key value</code> command, which appends to
+the value at a key, or sets it if the key doesn’t exist, and replies
+with the new length. Then, from Python, append a single byte to the same
+key 100,000 times, and then a million times, sending the requests in
+pipelines of a thousand (<code>r.pipeline(transaction=False)</code> in
+the <code>redis</code> library). Time it against Shoal and against
+<code>valkey-server</code>. How does the time grow with the number of
+appends, and why? (Hint: what does appending to an <code>sstring</code>
+cost?)</p></li>
+<li><p>Run <code>valkey-benchmark -t set</code> against Shoal twice,
+with <code>-P 16</code> (pipelines of 16 requests) and with
+<code>-P 1</code> (no pipelining). During each run, count Shoal’s calls
+to <code>sendmsg</code>, the system call that sends data on the network,
+with <code>strace -f -c -e trace=sendmsg -p</code> and Shoal’s process
+ID. How many requests does each call answer? Remember that Shoal calls
+<code>flush()</code> after every reply.</p></li>
+<li><p>Run Shoal with <code>-c2 -m1G</code>, and send it a request that
+announces a string of 600 megabytes,
+<code>*2\r\n$3\r\nGET\r\n$600000000\r\n</code>, with <code>printf</code>
+and <code>nc</code>. What happens? Now announce a string of 500
+megabytes, which is under Redis’s limit, and close the connection
+without sending it. What happens now? Look at Shoal’s log. What does
+this say about trusting what a client announces?</p></li>
+<li><p>In <code>errors.cc</code>, the coroutines that succeed cost about
+10 nanoseconds per call, as the table above shows. Write a version of
+<code>parse_returning()</code> that isn’t a coroutine: an ordinary
+function that returns <code>make_ready_future&lt;int&gt;(n)</code> on
+success, and
+<code>make_exception_future&lt;int&gt;(parse_error(...))</code> on
+failure (<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+explains these functions). How much faster is it, on success and on
+failure? What does that say about coroutine frames?</p></li>
+<li><p>Send a million <code>APPEND</code> requests in a <em>single</em>
+pipeline, to <code>valkey-server</code> and then to Shoal. What happens?
+While it happens, look at the connection with <code>ss -tn</code>: how
+much data waits in each direction? Why does Valkey finish, and Shoal
+not? (Hint: what does Shoal do while <code>out.write()</code> waits, and
+what does the client do?)</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>The source of this version is in
+<code>shoal/v1/</code>.<a href="#fnref1" class="footnote-back"
+role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="part-one-shard.html">Part II: One core</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-how-seastar-runs-your-code.html">Chapter 5: How Seastar runs your code</a></span>
+</nav>
+</body>
+</html>

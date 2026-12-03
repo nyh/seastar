@@ -1,0 +1,1442 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 7: Concurrency within a shard – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="ch-futures-and-promises.html" />
+  <link rel="next" href="ch-object-lifetime.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-futures-and-promises.html" accesskey="p">Chapter 6: Futures and promises</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-object-lifetime.html" accesskey="n">Chapter 8: Object lifetime in asynchronous code</a></span>
+</nav>
+<main>
+<h1 data-number="7" id="ch-concurrency-within-a-shard"><span
+class="header-section-number">7</span> Concurrency within a shard</h1>
+<p>So far, Shoal’s coroutines have worked side by side without knowing
+about each other. Each client has its coroutine, which reads a request,
+executes it, writes the reply and waits for the next one; while it
+waits, the shard runs the others. The concurrency came from the clients:
+a hundred clients, a hundred coroutines. In this chapter, code starts
+concurrent work itself. It may start an operation and not wait for it,
+leaving it to run <em>in the background</em>; or it may start many
+operations concurrently and wait for all of them, which is called
+<em>fan-out</em>, and combine their results, which is called
+<em>fan-in</em>. Both are easy to write in Seastar, and both have
+dangers that sequential code doesn’t: work that nobody waits for can
+fail with nobody noticing, outlive the data it uses, or pile up without
+limit; and operations that run at the same time can trip over each
+other.</p>
+<p>Shoal’s version 4 needs all of this. It adds Redis’s
+<em>Pub/Sub</em>, in which clients subscribe to channels, and a command
+of one client sends a message to every client subscribed to a channel,
+by writing to their connections, which may not be ready. And it makes
+<code>FLUSHALL ASYNC</code>, which Shoal has accepted since version 2
+but treated like <code>SYNC</code>, reply immediately, and delete the
+data in the background.</p>
+<h2 class="unnumbered" id="fibers">Fibers</h2>
+<p>Each client’s work, as described above, is sequential. Whenever
+<code>handle_connection()</code> awaits a coroutine, such as
+<code>read_line()</code>, it doesn’t continue until that coroutine is
+done, so reading a request, executing it, writing the reply, and looping
+to read the next one, all run one step at a time, each step starting
+where the one before it stopped. (<a
+href="#fig:ping-steps">Figure 5.3</a> of <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+showed such steps, each a task of its own, reading one <code>PING</code>
+and replying to it.) Seastar calls such a single thread of execution a
+<em>fiber</em>, and Shoal serves each client with one.</p>
+<p>A shard runs many fibers, but only one task at a time, so its fibers
+take turns, at the points where they wait (<a
+href="#fig:fibers">Figure 7.1</a>): they are concurrent, but not
+parallel, the distinction that <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+made between the coroutines of one shard, which only interleave, and the
+shards, which run in parallel. A fiber does what a thread does in a
+multithreaded program, for much less: it costs only the memory of its
+coroutine frames, and switching between fibers costs a function call, so
+a shard can run hundreds of thousands of them.</p>
+<p>Other systems, such as Windows, Boost, Folly, Ruby and PHP, have
+fibers too: threads of execution that the program schedules itself,
+switching from one to another only where it chooses to. But there, each
+fiber has a stack of its own, like a thread. A Seastar fiber has none:
+while it waits, what it must remember is in the frames of its waiting
+coroutines. Seastar keeps the word <em>thread</em> for the kind with a
+stack, <code>seastar::thread</code>, which <a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 24</a> shows.
+A fiber has no type in Seastar: it’s a pattern of execution, not an
+object.</p>
+<figure id="fig:fibers">
+<img src="figures/fibers.svg"
+alt="The fibers of a shard that serves three clients. Each of the top four rows is a fiber. The accept loop is a fiber, and it starts a separate fiber for each client. Each fiber runs until it waits (dashed). The bottom row is the shard’s thread, which runs one fiber at a time, and switches to another only where a fiber waits." />
+<figcaption>Figure 7.1: The fibers of a shard that serves three clients.
+Each of the top four rows is a fiber. The accept loop is a fiber, and it
+starts a separate fiber for each client. Each fiber runs until it waits
+(dashed). The bottom row is the shard’s thread, which runs one fiber at
+a time, and switches to another only where a fiber waits.</figcaption>
+</figure>
+<p>A new fiber starts wherever code calls an asynchronous function and
+doesn’t await it: the operation then goes on by itself, alongside the
+code that started it. The accept loop of <a
+href="ch-tutorial-introduction.html#ch-tutorial-introduction">chapter 2</a>
+started a fiber for every connection this way:
+<code>(void)handle_connection(...)</code> ignored the future that
+<code>handle_connection()</code> returned, instead of awaiting it, and
+went straight back to accepting connections. This chapter is about such
+places, where code splits into several fibers, and where it waits for
+them to join again.</p>
+<h2 class="unnumbered" id="work-in-the-background">Work in the
+background</h2>
+<h3 class="unnumbered" id="starting-it">Starting it</h3>
+<p><code>shoal_main()</code> is still the one that <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> wrote, which
+creates the store, listens for clients, and serves each one in the
+background. The only change is that <code>handle_connection()</code>
+gets one more argument, <code>ps</code>, which holds the Pub/Sub
+subscriptions that this chapter adds; we’ll see it when we get to
+Pub/Sub, below. The loop starts each connection’s fiber:</p>
+<div class="code-file">
+<code>shoal/v4/main.cc</code>
+</div>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="cf">while</span> <span class="op">(</span><span class="kw">true</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> accepted <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>as_future<span class="op">(</span>listener<span class="op">.</span>accept<span class="op">());</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>accepted<span class="op">.</span>failed<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>        <span class="co">// accept() fails when Shoal lacks something that a new connection</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>        <span class="co">// needs, most often a file descriptor (&quot;Too many open files&quot;).</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Clients that leave free it, so wait a moment and try again:</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>        <span class="co">// trying at once would fail at once, and keep the shard busy.</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>        shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;accepting a client failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>                       formattable<span class="op">(</span>accepted<span class="op">.</span>get_exception<span class="op">()));</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> sleep<span class="op">(</span><span class="bu">std::</span>chrono::milliseconds<span class="op">(</span><span class="dv">100</span><span class="op">));</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> <span class="op">[</span>socket<span class="op">,</span> address<span class="op">]</span> <span class="op">=</span> accepted<span class="op">.</span>get<span class="op">();</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    shoal_log<span class="op">.</span>debug<span class="op">(</span><span class="st">&quot;client </span><span class="sc">{}</span><span class="st"> connected&quot;</span><span class="op">,</span> address<span class="op">);</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">(</span><span class="dt">void</span><span class="op">)</span>handle_connection<span class="op">(</span>db<span class="op">,</span> ps<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>socket<span class="op">)).</span>handle_exception<span class="op">(</span></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">[</span>address<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>exception_ptr e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>            shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;connection with </span><span class="sc">{}</span><span class="st"> failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> address<span class="op">,</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>                           formattable<span class="op">(</span>e<span class="op">));</span></span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Calling <code>handle_connection()</code> without a
+<code>co_await</code> before it is all it takes to run it in the
+background. The <code>(void)</code> is there because <code>future</code>
+is declared <code>[[nodiscard]]</code>, and the compiler would otherwise
+warn that we ignored a future, which is usually a mistake (<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>).
+But writing <code>(void)</code> only silences the warning. It doesn’t
+answer the questions that the warning is about: where the operation’s
+errors go, whether the data it uses lives long enough, and who waits for
+it to end.</p>
+<h3 class="unnumbered" id="where-its-errors-go">Where its errors go</h3>
+<p>Suppose <code>handle_connection()</code> fails, because the client
+reset the connection. The accept loop attaches
+<code>handle_exception()</code> to its future, which we’ll come to in a
+moment. Without it, the future would fail, and, since nobody holds that
+future, Seastar would log “Exceptional future ignored” (<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>).
+The warning would tell us that something failed, but not which client,
+and it would look like a bug, which is what it usually means.</p>
+<p>Why not a <code>try</code> and a <code>catch</code> around the
+call?</p>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>handle_connection<span class="op">(</span>db<span class="op">,</span> ps<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>socket<span class="op">));</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Never reached when the connection fails.</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span></code></pre></div>
+<p>Because the call doesn’t fail. A coroutine doesn’t throw to its
+caller: when it fails, its future fails, and the exception is thrown
+only where someone awaits that future (<a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>). The call returns
+a future immediately, before the connection has done anything, so there
+is nothing to catch yet; and the <code>catch</code> block is long gone
+when the connection fails. An error in the background can only be
+handled by something attached to the future itself, or by the background
+operation itself.</p>
+<p><code>handle_exception()</code> is the first way. It’s a method of
+<code>future</code>, which takes a function, and returns a new future.
+When the original future becomes available, the new one gets the same
+value; when it fails, <code>handle_exception()</code> calls the function
+with the exception, as a <code>std::exception_ptr</code>, and the new
+future gets whatever the function returns. For a
+<code>future&lt;&gt;</code>, the function returns nothing, so the new
+future becomes available as if nothing had failed. Shoal’s function logs
+the error with the client’s address, which it captured, and so turns a
+failure into a log message. We still drop the new future, but it can’t
+fail anymore (unless the function itself throws), so nothing is
+ignored.</p>
+<p>The second way is to give the background work a coroutine of its own,
+which awaits the operation and catches its errors:</p>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> serve_in_background<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> pubsub<span class="op">&amp;</span> ps<span class="op">,</span> connected_socket s<span class="op">,</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>                             socket_address address<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> handle_connection<span class="op">(</span>db<span class="op">,</span> ps<span class="op">,</span> <span class="bu">std::</span>move<span class="op">(</span>s<span class="op">));</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;connection with </span><span class="sc">{}</span><span class="st"> failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> address<span class="op">,</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>                       formattable<span class="op">(</span><span class="bu">std::</span>current_exception<span class="op">()));</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>and to call it with <code>(void)serve_in_background(...)</code>.
+That’s a little more code, but it’s an ordinary coroutine, which can do
+anything that a coroutine can, such as clean up with
+<code>co_await</code> after the error (outside the <code>catch</code>
+block). Both ways are common in Seastar code. What matters is that every
+background operation handles its own errors, because nobody else
+will.</p>
+<h3 class="unnumbered" id="who-owns-its-data">Who owns its data</h3>
+<p>A background operation keeps running after the code that started it
+has moved on, so it must not use that code’s local variables.
+<code>FLUSHALL ASYNC</code> shows the danger. Redis’s
+<code>FLUSHALL</code> deletes all the keys, and with <code>ASYNC</code>,
+it replies immediately and frees the memory in the background. Valkey
+does this by default, unless it’s given <code>SYNC</code>, and from this
+version on, so does Shoal. Shoal’s <code>FLUSHALL</code> from <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+already moved the data out of the store with
+<code>std::exchange()</code>, and then destroyed it gradually, to avoid
+a stall. Unless it’s given <code>SYNC</code>, it now hands the data to a
+new coroutine, <code>destroy_gently()</code>, which destroys it in the
+background, and replies without waiting for it:</p>
+<div class="code-file">
+<code>shoal/v4/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Destroys data gradually, in the background. The data is a parameter, so</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="co">// it lives in this coroutine&#39;s frame until the coroutine ends.</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> destroy_gently<span class="op">(</span>store data<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> clear_gently<span class="op">(</span>data<span class="op">);</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="co">// FLUSHALL [ASYNC | SYNC]</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> flushall<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">&gt;</span> <span class="dv">2</span> <span class="op">||</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">2</span> <span class="op">&amp;&amp;</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">!=</span> <span class="st">&quot;async&quot;</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>                                           <span class="op">&amp;&amp;</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">!=</span> <span class="st">&quot;sync&quot;</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>error_reply<span class="op">(</span><span class="st">&quot;syntax error&quot;</span><span class="op">));</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Move all the data out of the store, which is quick, and leaves the</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    <span class="co">// store empty. Then destroy it gradually.</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    store old <span class="op">=</span> <span class="bu">std::</span>exchange<span class="op">(</span>db<span class="op">,</span> store<span class="op">());</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">==</span> <span class="dv">1</span> <span class="op">||</span> lowercase<span class="op">(</span>req<span class="op">[</span><span class="dv">1</span><span class="op">])</span> <span class="op">==</span> <span class="st">&quot;async&quot;</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>        <span class="co">// ASYNC, the default: reply immediately, and destroy the old data in</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>        <span class="co">// the background.</span></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">(</span><span class="dt">void</span><span class="op">)</span>destroy_gently<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>old<span class="op">));</span></span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> clear_gently<span class="op">(</span>old<span class="op">);</span></span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> out<span class="op">.</span>write<span class="op">(</span>simple_string_reply<span class="op">(</span><span class="st">&quot;OK&quot;</span><span class="op">));</span></span>
+<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>destroy_gently()</code> takes the data <em>by value</em>, and
+that matters. The old data is the local variable <code>old</code>, which
+disappears when <code>flushall()</code> returns, long before the
+background work is done. Calling <code>clear_gently(old)</code> in the
+background, which takes a reference, would leave the background
+coroutine with a reference to destroyed memory. Instead,
+<code>std::move(old)</code> moves the data into the parameter
+<code>data</code>, which lives in <code>destroy_gently()</code>’s frame
+for as long as the coroutine runs. The coroutine owns the data, and the
+data dies with it. This is the general rule: a background operation must
+own what it uses, or use what is guaranteed to outlive it. Passing by
+value, as here, is the simplest way; <a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a> shows
+the others, and why references, <code>this</code> and lambda captures
+are so easy to get wrong.</p>
+<p>Why not simply pass <code>std::move(old)</code> to
+<code>clear_gently()</code>? It doesn’t compile:
+<code>clear_gently()</code> takes a <code>Container&amp;</code>, which
+can’t refer to what <code>std::move()</code> returns. And a
+<code>clear_gently()</code> that took a <code>Container&amp;&amp;</code>
+would compile, but be just as wrong. <code>std::move()</code> doesn’t
+move anything: it only marks <code>old</code> as an object that may be
+moved from, so the parameter would still refer to <code>old</code>
+itself. The data moves only when a new object is made from it, as
+<code>destroy_gently()</code>’s parameter <code>data</code> is.</p>
+<p>(Is it safe to drop <code>destroy_gently()</code>’s future? It can’t
+fail: erasing from a hash table doesn’t throw, and neither does
+yielding. If it could, we would need <code>handle_exception()</code>
+here too, or a <code>try</code> and <code>catch</code> inside
+<code>destroy_gently()</code>.)</p>
+<p>Redis’s documentation adds a detail, which Shoal gets right without
+trying: “an asynchronous FLUSHALL command only deletes keys that were
+present at the time the command was invoked. Keys created during an
+asynchronous flush will be unaffected.” Shoal’s store is empty from the
+moment <code>std::exchange()</code> ran, and new keys go into the new,
+empty store, while the background coroutine destroys only the old one. A
+test sets a key right after <code>FLUSHALL ASYNC</code>, and checks that
+it survives.</p>
+<h3 class="unnumbered" id="what-waits-for-it">What waits for it</h3>
+<p>Nothing waits for a background operation, and that has two
+consequences. First, nothing limits how many there are. A client that
+sends <code>FLUSHALL ASYNC</code> over and over, each time after loading
+new data, starts a new background destruction each time, and if it loads
+data faster than they free it, memory grows without limit. Shoal’s
+background destructions are cheap and quick, so this is mostly
+theoretical here, but a server that starts background work in response
+to requests must ask how much of it can pile up. <a
+href="ch-coordination.html#ch-coordination">Chapter 10</a> shows how to
+limit it, with semaphores.</p>
+<p>Second, nothing waits for background operations when the program
+stops. Today, Shoal stops by being killed, which ends everything
+immediately. A server that stops cleanly, as Shoal will in <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a>, must
+first wait for the operations it started: otherwise they go on using
+objects that the shutdown destroys. <a
+href="ch-coordination.html#ch-coordination">Chapter 10</a> introduces
+the gate, which keeps track of background operations, and lets their
+owner wait for them to end, and <a
+href="ch-clean-shutdown.html#ch-clean-shutdown">chapter 12</a> uses it
+to stop Shoal. Until then, every background operation in this book is
+one that Shoal can afford to abandon.</p>
+<h2 class="unnumbered" id="many-operations-concurrently">Many operations
+concurrently</h2>
+<p>The other way to split a fiber is to start several operations, and
+wait until all of them are done. <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">Chapter 6</a>
+showed the idea: a coroutine calls several asynchronous functions, keeps
+their futures, and only then awaits them, so that the operations proceed
+at the same time. Seastar has functions that do this for you, for a few
+operations or for a whole range of them, and that combine their results.
+To show them, this chapter’s example program is a benchmark for Redis’s
+Pub/Sub, which Shoal version 4 adds. So first, what Pub/Sub is.</p>
+<h3 class="unnumbered" id="rediss-pubsub">Redis’s Pub/Sub</h3>
+<p>Pub/Sub, short for <em>publish and subscribe</em>, lets Redis’s
+clients send messages to each other, through the server. A client
+<em>subscribes</em> to channels, named by any string, and from then on
+receives every message that any client <em>publishes</em> to them. The
+first client is called a subscriber, and the second a publisher. Here it
+is, with Shoal version 4 listening on port 6390, as in <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> (with
+<code>valkey-server</code>, it looks the same):</p>
+<pre><code>$ valkey-cli -p 6390 SUBSCRIBE news
+1) &quot;subscribe&quot;
+2) &quot;news&quot;
+3) (integer) 1</code></pre>
+<p>This <code>valkey-cli</code> doesn’t exit: it stays connected, and
+prints each message as it arrives, until you press Ctrl-C. In another
+terminal, a <code>PUBLISH</code> replies and exits, like any other
+command:</p>
+<pre><code>$ valkey-cli -p 6390 PUBLISH news &quot;Shoal 4 is out&quot;
+(integer) 1</code></pre>
+<p>and the first terminal shows the message:</p>
+<pre><code>1) &quot;message&quot;
+2) &quot;news&quot;
+3) &quot;Shoal 4 is out&quot;</code></pre>
+<p><code>SUBSCRIBE</code> confirms each channel with an array of three
+elements: the word <code>subscribe</code>, the channel, and the number
+of channels the client is now subscribed to. A message arrives as a
+similar array, starting with the word <code>message</code>.
+<code>PUBLISH</code> replies with the number of clients that it sent the
+message to. And <code>UNSUBSCRIBE</code>, with channels or, to leave
+them all, without, confirms each channel the way <code>SUBSCRIBE</code>
+does. Channels have nothing to do with the keys: publishing doesn’t
+store anything, and a message published to a channel without subscribers
+is lost.</p>
+<p>So the publishers and the subscribers are all clients of the server,
+which only passes each published message on, to the clients subscribed
+to its channel. A benchmark for Pub/Sub, such as this chapter’s example
+program, <code>pubsub-bench</code>, makes many connections to the
+server: it subscribes many of them to a channel, publishes messages to
+the channel through one or more others, and counts how many messages the
+subscribers receive, and how fast. We use it to measure Shoal below.</p>
+<h3 class="unnumbered" id="a-few-operations">A few operations</h3>
+<p><code>coroutine::all</code>, from
+<code>&lt;seastar/coroutine/all.hh&gt;</code>, runs a few operations
+concurrently, given as functions that return futures, and awaits them
+all. Awaiting it gives back a tuple of their results: one for each
+operation whose future has a value, so none for a
+<code>future&lt;&gt;</code>. <code>pubsub-bench</code> gives it two
+functions, two lambdas, to run the subscribers and the publishers at the
+same time:</p>
+<div class="code-file">
+<code>examples/concurrency-within-a-shard/pubsub-bench.cc</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="dt">size_t</span> expected <span class="op">=</span> <span class="dt">size_t</span><span class="op">(</span>opts<span class="op">.</span>messages<span class="op">)</span> <span class="op">*</span> opts<span class="op">.</span>publishers<span class="op">;</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> <span class="op">[</span>received<span class="op">]</span> <span class="op">=</span> <span class="cf">co_await</span> coroutine<span class="op">::</span>all<span class="op">(</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The subscribers: count the messages they receive.</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Run receive() on every subscriber, and add up what they return.</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> map_reduce<span class="op">(</span>subscribers<span class="op">,</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>                <span class="op">[&amp;]</span> <span class="op">(</span><span class="bu">std::</span>optional<span class="op">&lt;</span>connection<span class="op">&gt;&amp;</span> c<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">return</span> receive<span class="op">(*</span>c<span class="op">,</span> opts<span class="op">.</span>size<span class="op">,</span> expected<span class="op">);</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>                <span class="op">},</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>                <span class="dt">size_t</span><span class="op">(</span><span class="dv">0</span><span class="op">),</span> <span class="bu">std::</span>plus<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;());</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">},</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The publishers: each publishes its messages.</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">[&amp;]</span> <span class="op">{</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> parallel_for_each<span class="op">(</span><span class="bu">std::</span>views::iota<span class="op">(</span><span class="dv">0</span><span class="bu">u</span><span class="op">,</span> opts<span class="op">.</span>publishers<span class="op">),</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>                <span class="op">[&amp;]</span> <span class="op">(</span><span class="dt">unsigned</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">return</span> publish<span class="op">(</span>opts<span class="op">.</span>port<span class="op">,</span> opts<span class="op">.</span>messages<span class="op">,</span> opts<span class="op">.</span>size<span class="op">,</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>                                   opts<span class="op">.</span>pipeline<span class="op">);</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>                <span class="op">});</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span></code></pre></div>
+<p>The first lambda counts what the subscribers receive (we’ll see how
+in a moment), and its future holds a number; the second runs the
+publishers, with <code>parallel_for_each()</code>, and its future holds
+nothing. So the tuple that awaiting <code>coroutine::all</code> gives
+back has one element, the number of messages received, which the
+structured binding <code>auto [received]</code> unpacks. If an operation
+fails, <code>coroutine::all</code> still waits for the others, and then
+throws its exception; if several fail, it throws one of their
+exceptions.</p>
+<p>Seastar’s older functions <code>when_all()</code> and
+<code>when_all_succeed()</code>, from
+<code>&lt;seastar/core/when_all.hh&gt;</code>, do the same, and also
+accept futures directly, instead of functions that return them. They
+differ in how they report failures. <code>when_all_succeed()</code> is
+like <code>coroutine::all</code>: its future holds the values, or fails
+with one of the exceptions. <code>when_all()</code> never fails: its
+future holds a tuple of the original <em>futures</em>, each available or
+failed, for code that needs to know which of the operations failed. In a
+coroutine, <code>coroutine::all</code> is the one to use, and its
+documentation notes that it’s safe to give it lambda coroutines, which
+<a href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>
+explains is not true of every function.</p>
+<p>To wait for the <em>first</em> of a few operations instead of all of
+them, Seastar has <code>when_any()</code>, from
+<code>&lt;seastar/core/when_any.hh&gt;</code>, which also accepts
+futures or functions that return them. Its future is available as soon
+as one of theirs is, with a value or failed, and holds a
+<code>when_any_result</code>: <code>index</code>, which one it was, and
+<code>futures</code>, a tuple of all of them (a vector, when it’s given
+a range). A program uses it to race operations, such as a request sent
+to two servers, when either answer will do. The others aren’t stopped:
+they run on, and their futures are still the program’s, so it must still
+wait for them, or at least handle their failures, or each failure is
+logged as an “Exceptional future ignored”. Stopping them is a job for an
+abort source, which <a href="ch-time.html#ch-time">chapter 9</a>
+shows.</p>
+<p>The two lambdas use two more of Seastar’s functions,
+<code>parallel_for_each()</code> and <code>map_reduce()</code>, which
+run an operation for every element of a range. The next two sections
+explain them.</p>
+<h3 class="unnumbered" id="a-range-of-operations">A range of
+operations</h3>
+<p>The second lambda runs the publishers with Seastar’s function
+<code>parallel_for_each()</code>, from
+<code>&lt;seastar/core/loop.hh&gt;</code>, which runs an operation for
+each element of a range, all concurrently. It calls the function for
+every element, immediately, without waiting, and returns a future that
+is available when all the operations are done. Here, the range is the
+numbers from 0 to the number of publishers, and the function runs one
+publisher.</p>
+<p>In a coroutine, the same is written with
+<code>coroutine::parallel_for_each</code>, from
+<code>&lt;seastar/coroutine/parallel_for_each.hh&gt;</code>:</p>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> coroutine<span class="op">::</span>parallel_for_each<span class="op">(</span>range<span class="op">,</span> <span class="op">[]</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> element<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> an_asynchronous_function<span class="op">(</span>element<span class="op">);</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p>This looks like a function call, but
+<code>coroutine::parallel_for_each</code> is a class, like
+<code>coroutine::all</code>: the expression creates an object, which can
+only be awaited, so it’s only for coroutines. The second lambda isn’t a
+coroutine, and must return a future for <code>coroutine::all</code> to
+await, so it uses the function instead. Shoal uses
+<code>coroutine::parallel_for_each</code> below, to send a message to
+many subscribers simultaneously.</p>
+<p>Starting everything simultaneously is sometimes too much.
+<code>pubsub-bench</code> connects many subscribers to the server, by
+default a hundred. Connecting them one at a time would be slow, since
+every connection takes a round trip to the server. But starting
+thousands simultaneously could overflow the server’s <em>backlog</em>,
+its queue of connections that it hasn’t accepted yet, and a connection
+that doesn’t fit tries again only a second later (<a
+href="ch-networking.html#ch-networking">chapter 16</a>). So
+<code>pubsub-bench</code> sets up only a few at a time, with
+<code>max_concurrent_for_each()</code>, also from
+<code>&lt;seastar/core/loop.hh&gt;</code>:</p>
+<div class="code-file">
+<code>examples/concurrency-within-a-shard/pubsub-bench.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>optional<span class="op">&lt;</span>connection<span class="op">&gt;&gt;</span> subscribers<span class="op">(</span>opts<span class="op">.</span>subscribers<span class="op">);</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// Connect the subscribers, but not all simultaneously: at most max_connecting</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">// connections are being set up at any time.</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> max_concurrent_for_each<span class="op">(</span>subscribers<span class="op">,</span> opts<span class="op">.</span>max_connecting<span class="op">,</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">[</span>port <span class="op">=</span> opts<span class="op">.</span>port<span class="op">]</span> <span class="op">(</span><span class="bu">std::</span>optional<span class="op">&lt;</span>connection<span class="op">&gt;&amp;</span> slot<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> subscribe<span class="op">(</span>port<span class="op">,</span> slot<span class="op">);</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="op">});</span></span></code></pre></div>
+<p>It starts the function for the first <code>opts.max_connecting</code>
+elements (the option <code>--max-connecting</code>, ten by default), and
+then, whenever one of them finishes, starts the next, so that that many
+are in progress at any time, until all have finished. Unlike
+<code>parallel_for_each()</code>, it has only one form, a function that
+returns a future, which a coroutine awaits like any other; so does
+<code>map_reduce()</code>, below.</p>
+<p>The range is the vector <code>subscribers</code>, with one element, a
+slot, for each subscriber, created before any of them connects;
+<code>subscribe()</code> connects one subscriber, and fills its slot.
+Until now, our programs only accepted connections; a client makes one
+with Seastar’s <code>connect()</code>, also from
+<code>&lt;seastar/core/seastar.hh&gt;</code>, which returns a future for
+the <code>connected_socket</code>. <code>pubsub-bench</code> keeps the
+socket together with its two streams, which <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a> explained must be
+created once per connection, in a <code>connection</code>:</p>
+<div class="code-file">
+<code>examples/concurrency-within-a-shard/pubsub-bench.cc</code>
+</div>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A connection to the server, with its two streams.</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> connection <span class="op">{</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    connected_socket socket<span class="op">;</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> in<span class="op">;</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;</span> out<span class="op">;</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">explicit</span> connection<span class="op">(</span>connected_socket s<span class="op">)</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span> socket<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>s<span class="op">)),</span> in<span class="op">(</span>socket<span class="op">.</span>input<span class="op">()),</span> out<span class="op">(</span>socket<span class="op">.</span>output<span class="op">())</span> <span class="op">{}</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span>connection<span class="op">&gt;</span> connect_to<span class="op">(</span><span class="dt">uint16_t</span> port<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> s <span class="op">=</span> <span class="cf">co_await</span> <span class="fu">connect</span><span class="op">(</span>make_ipv4_address<span class="op">({</span><span class="st">&quot;127.0.0.1&quot;</span><span class="op">,</span> port<span class="op">}));</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> connection<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>s<span class="op">));</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>make_ipv4_address()</code> makes the server’s address, here a
+port on this machine. A <code>connection</code> can’t exist without its
+socket, so the vector can’t hold <code>connection</code>s from the
+start: it holds a <code>std::optional&lt;connection&gt;</code> for each
+subscriber, which starts out empty.</p>
+<p><code>subscribe()</code> connects, subscribes, and puts the new
+connection in its slot. It uses two more small helpers from
+<code>pubsub-bench.cc</code>, not shown here. <code>command()</code>
+writes a request in RESP, the protocol of Redis, from its words. And
+<code>expect()</code> reads as many bytes as the reply it expects, and
+throws if they aren’t that reply; here, it’s the confirmation of the
+subscription, the array of <code>subscribe</code>, the channel and 1
+that we saw above, as RESP sends it:</p>
+<div class="code-file">
+<code>examples/concurrency-within-a-shard/pubsub-bench.cc</code>
+</div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Connects a subscriber, and puts its connection in slot.</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> subscribe<span class="op">(</span><span class="dt">uint16_t</span> port<span class="op">,</span> <span class="bu">std::</span>optional<span class="op">&lt;</span>connection<span class="op">&gt;&amp;</span> slot<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span><span class="op">&amp;</span> c <span class="op">=</span> slot<span class="op">.</span>emplace<span class="op">(</span><span class="cf">co_await</span> connect_to<span class="op">(</span>port<span class="op">));</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> c<span class="op">.</span>out<span class="op">.</span>write<span class="op">(</span>command<span class="op">({</span><span class="st">&quot;SUBSCRIBE&quot;</span><span class="op">,</span> channel<span class="op">}));</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> c<span class="op">.</span>out<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> expect<span class="op">(</span>c<span class="op">,</span> <span class="st">&quot;*3</span><span class="sc">\r\n</span><span class="st">$9</span><span class="sc">\r\n</span><span class="st">subscribe</span><span class="sc">\r\n</span><span class="st">$5</span><span class="sc">\r\n</span><span class="st">bench</span><span class="sc">\r\n</span><span class="st">:1</span><span class="sc">\r\n</span><span class="st">&quot;</span><span class="op">);</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The vector <code>subscribers</code> is a local variable of the
+coroutine that awaits all the calls, so it outlives them. That matters,
+because <code>max_concurrent_for_each()</code> keeps iterating over the
+range while the calls run, so the range must exist until the future it
+returns is available. Its documentation warns that “this does not allow
+the range to refer to stack objects”, which, in a coroutine, isn’t a
+problem: the coroutine’s local variables live in its frame, not on the
+stack.</p>
+<h3 class="unnumbered" id="combining-the-results">Combining the
+results</h3>
+<p>When every operation produces a result, and what we want is a
+combination of them, such as their sum, <code>map_reduce()</code>, from
+<code>&lt;seastar/core/map_reduce.hh&gt;</code>, runs a function on
+every element of a range, all concurrently, and combines the results as
+they arrive. <code>pubsub-bench</code> gives every subscriber a fiber
+that receives the messages it expects, and returns how many it got:</p>
+<div class="code-file">
+<code>examples/concurrency-within-a-shard/pubsub-bench.cc</code>
+</div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Receives the expected number of messages, all of the same size, and</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co">// returns how many it received.</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;</span> receive<span class="op">(</span>connection<span class="op">&amp;</span> c<span class="op">,</span> <span class="dt">size_t</span> size<span class="op">,</span> <span class="dt">size_t</span> expected<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    sstring header <span class="op">=</span> seastar<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;*3</span><span class="sc">\r\n</span><span class="st">$7</span><span class="sc">\r\n</span><span class="st">message</span><span class="sc">\r\n</span><span class="st">$5</span><span class="sc">\r\n</span><span class="st">bench</span><span class="sc">\r\n</span><span class="st">$</span><span class="sc">{}\r\n</span><span class="st">&quot;</span><span class="op">,</span> size<span class="op">);</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> count <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> count <span class="op">&lt;</span> expected<span class="op">;</span> count<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> buf <span class="op">=</span> <span class="cf">co_await</span> c<span class="op">.</span>in<span class="op">.</span>read_exactly<span class="op">(</span>header<span class="op">.</span>size<span class="op">()</span> <span class="op">+</span> size <span class="op">+</span> <span class="dv">2</span><span class="op">);</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>buf<span class="op">.</span>size<span class="op">()</span> <span class="op">&lt;</span> header<span class="op">.</span>size<span class="op">()</span> <span class="op">+</span> size <span class="op">+</span> <span class="dv">2</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>            <span class="cf">throw</span> <span class="bu">std::</span>runtime_error<span class="op">(</span><span class="st">&quot;connection closed&quot;</span><span class="op">);</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_return</span> expected<span class="op">;</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>and the first lambda given to <code>coroutine::all</code> above runs
+<code>receive()</code> on every subscriber, and adds up the counts,
+starting from zero, with <code>std::plus</code>. (If a subscriber’s
+connection closes before it receives all its messages, its read fails,
+and so does the whole benchmark.) That’s fan-out and fan-in in one call.
+<code>map_reduce()</code> has other forms, which take a
+<em>reducer</em>, an object that accumulates the results, such as
+Seastar’s <code>adder</code>. Across shards, where mapping and reducing
+is at its most useful, <code>sharded&lt;&gt;</code> has a
+<code>map_reduce0()</code> of its own (<a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>).</p>
+<h3 class="unnumbered" id="when-concurrency-helps">When concurrency
+helps</h3>
+<p>Running operations at the same time makes them faster only if they
+spend time waiting. A shard runs one task at a time, so ten operations
+that only compute take as long together as one after another, or a
+little longer, because of the futures and coroutines involved. But ten
+operations that each wait a millisecond for the network take about a
+millisecond together, instead of ten.</p>
+<p>That’s why Shoal’s version 4 is about Pub/Sub, and not about
+executing each client’s requests concurrently. A client that pipelines
+its requests sends many before reading the replies, and it may seem
+natural to execute them at the same time. But Shoal’s commands never
+wait: on one shard, with its data in memory, every command runs to the
+end as soon as it starts. Executing them concurrently would overlap
+nothing, and would only add the cost of futures, and of keeping the
+replies in the right order. That changes when commands start waiting,
+for other shards or for the disk, in <a
+href="ch-designing-a-sharded-application.html#ch-designing-a-sharded-application">chapter 15</a>
+and <a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>.
+Pub/Sub, on the other hand, waits for something already: for other
+clients’ connections.</p>
+<h2 class="unnumbered" id="shoal-version-4">Shoal, version 4</h2>
+<p>Version 4 adds Pub/Sub, and makes <code>FLUSHALL ASYNC</code> delete
+the data in the background.<a href="#fn1" class="footnote-ref"
+id="fnref1" role="doc-noteref"><sup>1</sup></a> We saw
+<code>FLUSHALL ASYNC</code> above; the rest of this section is about
+Pub/Sub.</p>
+<h3 class="unnumbered" id="publish-and-subscribe">Publish and
+subscribe</h3>
+<p>In Pub/Sub, as explained above, clients subscribe to channels and
+receive every message that other clients publish to them. Two more
+details of Redis’s Pub/Sub matter to Shoal.</p>
+<p>While a client is subscribed to anything, it’s in a mode of its own:
+Redis sends it messages whenever they are published, so it may only send
+commands that are about subscriptions, and <code>PING</code>, whose
+reply in this mode is an array, <code>pong</code> and an empty string,
+so that a client can tell it from a message. Any other command gets an
+error. (Redis’s newer protocol, RESP3, which Shoal doesn’t support, lets
+subscribed clients send any command.)</p>
+<p>Redis’s documentation promises little about delivery. Messages are
+delivered at most once: a message that a subscriber can’t receive, for
+example because it disconnected, is lost. But each subscriber receives
+the messages in the order they were published. And, the documentation
+says, a subscriber that doesn’t read its messages fast enough is
+disconnected: Redis keeps the messages that it couldn’t send yet in
+memory, and once they reach 32 MB, it closes the connection.</p>
+<p>Shoal keeps the subscriptions in a class of their own,
+<code>pubsub</code>, in a new source file, <code>pubsub.cc</code>, with
+a hash table that maps each channel to the set of its subscribers:</p>
+<div class="code-file">
+<code>shoal/v4/pubsub.hh</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// How PUBLISH delivers a message to the subscribers.</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="kw">enum</span> <span class="kw">class</span> delivery <span class="op">{</span> sequential<span class="op">,</span> parallel<span class="op">,</span> background <span class="op">};</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="co">// The channels, and the clients subscribed to each.</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> pubsub <span class="op">{</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unordered_map<span class="op">&lt;</span>sstring<span class="op">,</span> <span class="bu">std::</span>unordered_set<span class="op">&lt;</span>client<span class="op">*&gt;&gt;</span> _channels<span class="op">;</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>    delivery _delivery<span class="op">;</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Limits on the memory used by messages waiting to be written: to one</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// subscriber, and to all of them together.</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> _max_pending<span class="op">;</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> _max_total_pending<span class="op">;</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> _total_pending <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>    pubsub<span class="op">(</span>delivery d<span class="op">,</span> <span class="dt">size_t</span> max_pending<span class="op">,</span> <span class="dt">size_t</span> max_total_pending<span class="op">)</span></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span> _delivery<span class="op">(</span>d<span class="op">),</span> _max_pending<span class="op">(</span>max_pending<span class="op">)</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">,</span> _max_total_pending<span class="op">(</span>max_total_pending<span class="op">)</span> <span class="op">{}</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span><span class="op">&amp;</span> total_pending<span class="op">()</span> <span class="op">{</span> <span class="cf">return</span> _total_pending<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Executes a Pub/Sub command, or any command of a subscribed client.</span></span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> execute<span class="op">(</span>client<span class="op">&amp;</span> c<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">);</span></span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Unsubscribes a client that is going away from all its channels.</span></span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> forget<span class="op">(</span>client<span class="op">&amp;</span> c<span class="op">);</span></span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
+<span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> subscribe<span class="op">(</span>client<span class="op">&amp;</span> c<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">);</span></span>
+<span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> unsubscribe<span class="op">(</span>client<span class="op">&amp;</span> c<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">);</span></span>
+<span id="cb14-25"><a href="#cb14-25" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> publish<span class="op">(</span>client<span class="op">&amp;</span> c<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">);</span></span>
+<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> remove<span class="op">(</span>client<span class="op">&amp;</span> c<span class="op">,</span> <span class="at">const</span> sstring<span class="op">&amp;</span> channel<span class="op">);</span></span>
+<span id="cb14-27"><a href="#cb14-27" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p><code>shoal_main()</code> creates one, next to the store, and passes
+it to the <code>handle_connection()</code> of every client:</p>
+<div class="code-file">
+<code>shoal/v4/main.cc</code>
+</div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>pubsub ps<span class="op">(</span>opts<span class="op">.</span>pubsub_delivery<span class="op">,</span> opts<span class="op">.</span>pubsub_max_pending<span class="op">,</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>          opts<span class="op">.</span>pubsub_max_total_pending<span class="op">);</span></span></code></pre></div>
+<p>The commands of a client that subscribes, or that is subscribed, go
+to <code>pubsub::execute()</code>; everyone else’s go to
+<code>execute()</code>, as before. The class’s enum
+<code>delivery</code> chooses among three ways to send a message to the
+subscribers, <code>sequential</code>, <code>parallel</code> and
+<code>background</code>. We’ll see why there are three, and compare
+them, in “Delivering a message”, below.</p>
+<h3 class="unnumbered"
+id="writing-to-another-clients-connection">Writing to another client’s
+connection</h3>
+<p>Until now, only a client’s own fiber wrote to its connection. Pub/Sub
+changes that: <code>PUBLISH</code> runs in the publisher’s fiber, and
+writes the message to the subscribers’ connections. The obvious way to
+write <code>PUBLISH</code> is a loop over the subscribers, which writes
+the message to each one’s output stream:</p>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span>client<span class="op">*</span> s <span class="op">:</span> subscribers<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> s<span class="op">-&gt;</span>out<span class="op">().</span>write<span class="op">(</span>message<span class="op">);</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> s<span class="op">-&gt;</span>out<span class="op">().</span>flush<span class="op">();</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span></code></pre></div>
+<p>It works, in the simple tests. But the subscriber’s connection now
+has two writers that know nothing about each other: its own fiber, which
+still answers its <code>PING</code>s and its <code>SUBSCRIBE</code>s,
+and the publisher’s. And with many publishers, it has many. If one of
+them waits in <code>write()</code> or <code>flush()</code>, because the
+connection’s buffers are full, another may start writing in the
+meantime. An <code>output_stream&lt;char&gt;</code> doesn’t support
+that: its <code>write()</code> and <code>flush()</code> must not be
+called again before the previous call’s future is available. Doing it is
+a bug, with unpredictable results.</p>
+<p>We tried it. In a copy of Shoal that writes like this, two publishers
+sent 100 KB messages to the same subscriber, which read slowly, and sent
+<code>PING</code>s of its own. Built against a <code>debug</code>-mode
+Seastar, Shoal stopped within a second (shortened here):</p>
+<pre><code>ERROR ... seastar - wrapped_iovecs are re-populated live, at: ...
+==96766==ERROR: AddressSanitizer: heap-use-after-free on address ...
+READ of size 8 at 0x7b58a51f86e8 thread T0
+    #0 ... in std::vector&lt;iovec, std::allocator&lt;iovec&gt; &gt;::clear() ...
+    #1 ... in operator() src/net/posix-stack.cc:108
+...
+==96766==ABORTING</code></pre>
+<p>Seastar’s network code noticed that a write had started while the
+previous one was still sending, and complained; then AddressSanitizer,
+which <a href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>
+shows, found the two writes using memory that one of them had already
+freed, and stopped the program. (<code>debug</code> mode also has an
+assertion made for exactly this, that a write to a stream doesn’t start
+before the previous one has finished. In an earlier run of ours, with
+another build of Seastar and a slightly different copy of Shoal, it was
+the assertion that stopped Shoal.) In <code>release</code> mode, Shoal
+went on running, and only logged the same complaint, and the connections
+failed. Neither mode’s network code is something to rely on: in general,
+overlapping writes are a bug that <code>release</code> mode won’t
+report, and this is exactly the kind of bug that <a
+href="ch-testing.html#ch-testing">chapter 29</a>’s <code>debug</code>
+mode is for.</p>
+<h3 class="unnumbered" id="one-write-at-a-time">One write at a time</h3>
+<p>So every write to a subscriber’s connection must wait until the
+previous one has finished, whoever wrote it. Shoal does this with a
+small class, <code>client</code>, which represents a connection, and
+through which all of its writes go, the client’s own replies and the
+messages of the publishers alike:</p>
+<div class="code-file">
+<code>shoal/v4/pubsub.hh</code>
+</div>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A client&#39;s connection, as seen by Pub/Sub. Both the connection&#39;s own</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="co">// loop and every publisher write to it, so all their writes go through</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="co">// send() or write(), which make each write wait for the previous one.</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> client <span class="op">{</span></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    connected_socket<span class="op">&amp;</span> _socket<span class="op">;</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>    output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> _out<span class="op">;</span></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Becomes available when everything sent so far has been written.</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>    shared_future<span class="op">&lt;&gt;</span> _last_write <span class="op">=</span> make_ready_future<span class="op">&lt;&gt;();</span></span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// The memory used by what was sent but not written yet: this client&#39;s,</span></span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">// and all clients&#39; together.</span></span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> _pending <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span><span class="op">&amp;</span> _total_pending<span class="op">;</span></span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unordered_set<span class="op">&lt;</span>sstring<span class="op">&gt;</span> _channels<span class="op">;</span></span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a>    client<span class="op">(</span>connected_socket<span class="op">&amp;</span> socket<span class="op">,</span> output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">,</span></span>
+<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a>           <span class="dt">size_t</span><span class="op">&amp;</span> total_pending<span class="op">)</span></span>
+<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span> _socket<span class="op">(</span>socket<span class="op">),</span> _out<span class="op">(</span>out<span class="op">),</span> _total_pending<span class="op">(</span>total_pending<span class="op">)</span> <span class="op">{}</span></span>
+<span id="cb18-18"><a href="#cb18-18" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Sends data after everything sent before it, without waiting.</span></span>
+<span id="cb18-19"><a href="#cb18-19" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> send<span class="op">(</span>sstring data<span class="op">);</span></span>
+<span id="cb18-20"><a href="#cb18-20" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Sends data, and waits until it&#39;s written.</span></span>
+<span id="cb18-21"><a href="#cb18-21" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> write<span class="op">(</span>sstring data<span class="op">);</span></span>
+<span id="cb18-22"><a href="#cb18-22" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Waits until everything sent so far is written.</span></span>
+<span id="cb18-23"><a href="#cb18-23" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> drain<span class="op">()</span> <span class="op">{</span> <span class="cf">return</span> _last_write<span class="op">.</span>get_future<span class="op">();</span> <span class="op">}</span></span>
+<span id="cb18-24"><a href="#cb18-24" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Makes the client&#39;s pending and future writes fail, and its reads</span></span>
+<span id="cb18-25"><a href="#cb18-25" aria-hidden="true" tabindex="-1"></a>    <span class="co">// end, so that its connection ends.</span></span>
+<span id="cb18-26"><a href="#cb18-26" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> <span class="fu">disconnect</span><span class="op">();</span></span>
+<span id="cb18-27"><a href="#cb18-27" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> pending<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> _pending<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb18-28"><a href="#cb18-28" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unordered_set<span class="op">&lt;</span>sstring<span class="op">&gt;&amp;</span> channels<span class="op">()</span> <span class="op">{</span> <span class="cf">return</span> _channels<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb18-29"><a href="#cb18-29" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
+<span id="cb18-30"><a href="#cb18-30" aria-hidden="true" tabindex="-1"></a>    future<span class="op">&lt;&gt;</span> write_after<span class="op">(</span>future<span class="op">&lt;&gt;</span> previous<span class="op">,</span> sstring data<span class="op">,</span> <span class="dt">size_t</span> cost<span class="op">);</span></span>
+<span id="cb18-31"><a href="#cb18-31" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>The idea is to make each write wait for the previous one’s future.
+The client keeps the future of its last write, as a
+<code>shared_future</code> from <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>,
+since it may be waited for by more than one: by the next write, and by
+whoever wants to know that the writes are done. <code>send()</code>
+starts a write, which first waits for the previous one, and makes it the
+last:</p>
+<div class="code-file">
+<code>shoal/v4/pubsub.cc</code>
+</div>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="co">// A message waiting to be written costs more memory than its bytes: the</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="co">// frame of write_after(), the shared_future and the allocations, and the</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="co">// allocator&#39;s rounding. We measured Shoal&#39;s memory with a subscriber that</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a><span class="co">// never reads: 613 bytes more than a message of 100, 919 more than one of</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="co">// 1,000. So this is too little, but good enough to keep Shoal alive.</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">size_t</span> write_overhead <span class="op">=</span> <span class="dv">512</span><span class="op">;</span></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> client<span class="op">::</span>send<span class="op">(</span>sstring data<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> cost <span class="op">=</span> data<span class="op">.</span>size<span class="op">()</span> <span class="op">+</span> write_overhead<span class="op">;</span></span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a>    _pending <span class="op">+=</span> cost<span class="op">;</span></span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a>    _total_pending <span class="op">+=</span> cost<span class="op">;</span></span>
+<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a>    _last_write <span class="op">=</span> write_after<span class="op">(</span>_last_write<span class="op">.</span>get_future<span class="op">(),</span> <span class="bu">std::</span>move<span class="op">(</span>data<span class="op">),</span> cost<span class="op">);</span></span>
+<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb19-14"><a href="#cb19-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> client<span class="op">::</span>write_after<span class="op">(</span>future<span class="op">&lt;&gt;</span> previous<span class="op">,</span> sstring data<span class="op">,</span> <span class="dt">size_t</span> cost<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-16"><a href="#cb19-16" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>exception_ptr failure<span class="op">;</span></span>
+<span id="cb19-17"><a href="#cb19-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb19-18"><a href="#cb19-18" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> <span class="bu">std::</span>move<span class="op">(</span>previous<span class="op">);</span></span>
+<span id="cb19-19"><a href="#cb19-19" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> _out<span class="op">.</span>write<span class="op">(</span>data<span class="op">);</span></span>
+<span id="cb19-20"><a href="#cb19-20" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> _out<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb19-21"><a href="#cb19-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb19-22"><a href="#cb19-22" aria-hidden="true" tabindex="-1"></a>        failure <span class="op">=</span> <span class="bu">std::</span>current_exception<span class="op">();</span></span>
+<span id="cb19-23"><a href="#cb19-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb19-24"><a href="#cb19-24" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Written or failed, the message no longer waits.</span></span>
+<span id="cb19-25"><a href="#cb19-25" aria-hidden="true" tabindex="-1"></a>    _pending <span class="op">-=</span> cost<span class="op">;</span></span>
+<span id="cb19-26"><a href="#cb19-26" aria-hidden="true" tabindex="-1"></a>    _total_pending <span class="op">-=</span> cost<span class="op">;</span></span>
+<span id="cb19-27"><a href="#cb19-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>failure<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-28"><a href="#cb19-28" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception_ptr<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>failure<span class="op">));</span></span>
+<span id="cb19-29"><a href="#cb19-29" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb19-30"><a href="#cb19-30" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb19-31"><a href="#cb19-31" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-32"><a href="#cb19-32" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> client<span class="op">::</span>write<span class="op">(</span>sstring data<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb19-33"><a href="#cb19-33" aria-hidden="true" tabindex="-1"></a>    send<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>data<span class="op">));</span></span>
+<span id="cb19-34"><a href="#cb19-34" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> drain<span class="op">();</span></span>
+<span id="cb19-35"><a href="#cb19-35" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>send()</code> doesn’t wait for anything. It calls
+<code>write_after()</code>, which awaits the previous write before it
+writes, and keeps its future, so that the next write waits for this one.
+If the previous write is already done, the new one starts immediately,
+inside <code>send()</code>; otherwise it waits its turn. The writes form
+a chain, which runs in the order the sends were made, so that a
+subscriber gets its messages in the order they were published, as Redis
+promises. <code>write()</code> is <code>send()</code> followed by
+waiting for this write to finish, and <code>drain()</code> waits for all
+the writes sent so far. And <code>_pending</code> and
+<code>_total_pending</code> count the memory used by messages that were
+sent but not written yet, this client’s and all the clients’ together,
+for reasons we’ll see below. Whether the write succeeds or fails,
+<code>write_after()</code> subtracts its message’s cost at the end, so
+that a failed write doesn’t stay counted forever. It then passes the
+failure on with <code>coroutine::return_exception_ptr()</code>, which,
+as <a href="ch-coroutines.html#ch-coroutines">chapter 4</a> showed,
+fails the coroutine without throwing the exception again.</p>
+<p>If a write fails, because the connection broke, the writes chained
+after it fail too, without trying to write, when they await the failed
+future. Nobody needs to handle these failures one by one: they all end
+in the last write’s future, which the connection’s fiber awaits when it
+ends.</p>
+<p>A subscribed client’s own replies go through the same chain.
+<code>pubsub::execute()</code>, not shown, chooses the command, and
+refuses the commands that the subscribed mode doesn’t allow; each
+command writes its replies with <code>write()</code>, or with
+<code>send()</code> and then <code>drain()</code>.
+<code>SUBSCRIBE</code>, for example, sends a confirmation for each
+channel (an array that <code>confirmation()</code> formats), and then
+waits for them all to be written:</p>
+<div class="code-file">
+<code>shoal/v4/pubsub.cc</code>
+</div>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="co">// SUBSCRIBE channel [channel ...]</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> pubsub<span class="op">::</span>subscribe<span class="op">(</span>client<span class="op">&amp;</span> c<span class="op">,</span> <span class="at">const</span> request<span class="op">&amp;</span> req<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>req<span class="op">.</span>size<span class="op">()</span> <span class="op">&lt;</span> <span class="dv">2</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_return</span> <span class="cf">co_await</span> c<span class="op">.</span>write<span class="op">(</span>wrong_arguments<span class="op">(</span><span class="st">&quot;subscribe&quot;</span><span class="op">));</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> req<span class="op">.</span>size<span class="op">();</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>c<span class="op">.</span>channels<span class="op">().</span>insert<span class="op">(</span>req<span class="op">[</span>i<span class="op">]).</span>second<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>            _channels<span class="op">[</span>req<span class="op">[</span>i<span class="op">]].</span>insert<span class="op">(&amp;</span>c<span class="op">);</span></span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a>        c<span class="op">.</span>send<span class="op">(</span>confirmation<span class="op">(</span><span class="st">&quot;subscribe&quot;</span><span class="op">,</span> <span class="op">&amp;</span>req<span class="op">[</span>i<span class="op">],</span> c<span class="op">.</span>channels<span class="op">().</span>size<span class="op">()));</span></span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> c<span class="op">.</span>drain<span class="op">();</span></span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>UNSUBSCRIBE</code> works the same way. A client that isn’t
+subscribed can’t receive messages, so its commands write directly to the
+stream, as before, without the cost of the chain. The connection’s loop
+chooses between the two:</p>
+<div class="code-file">
+<code>shoal/v4/main.cc</code>
+</div>
+<div class="sourceCode" id="cb21"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Reads and executes a client&#39;s commands, until the client closes the</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="co">// connection.</span></span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> serve<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> pubsub<span class="op">&amp;</span> ps<span class="op">,</span> client<span class="op">&amp;</span> c<span class="op">,</span> input_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> in<span class="op">,</span></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>               output_stream<span class="op">&lt;</span><span class="dt">char</span><span class="op">&gt;&amp;</span> out<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>    request_reader reader<span class="op">(</span>in<span class="op">);</span></span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>optional<span class="op">&lt;</span><span class="bu">std::</span>string<span class="op">&gt;</span> error<span class="op">;</span></span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> <span class="op">(</span><span class="kw">auto</span> req <span class="op">=</span> <span class="cf">co_await</span> reader<span class="op">.</span>read<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(!</span>c<span class="op">.</span>channels<span class="op">().</span>empty<span class="op">()</span> <span class="op">||</span> is_pubsub_command<span class="op">(*</span>req<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a>                <span class="co">// Publishers may write to this client too, so its writes</span></span>
+<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a>                <span class="co">// must go through the client.</span></span>
+<span id="cb21-12"><a href="#cb21-12" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_await</span> ps<span class="op">.</span>execute<span class="op">(</span>c<span class="op">,</span> <span class="op">*</span>req<span class="op">);</span></span>
+<span id="cb21-13"><a href="#cb21-13" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="op">(</span>c<span class="op">.</span>channels<span class="op">().</span>empty<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb21-14"><a href="#cb21-14" aria-hidden="true" tabindex="-1"></a>                    <span class="co">// Back to writing directly: first finish the writes</span></span>
+<span id="cb21-15"><a href="#cb21-15" aria-hidden="true" tabindex="-1"></a>                    <span class="co">// of messages published before the client unsubscribed.</span></span>
+<span id="cb21-16"><a href="#cb21-16" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">co_await</span> c<span class="op">.</span>drain<span class="op">();</span></span>
+<span id="cb21-17"><a href="#cb21-17" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span></span>
+<span id="cb21-18"><a href="#cb21-18" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb21-19"><a href="#cb21-19" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_await</span> execute<span class="op">(</span>db<span class="op">,</span> <span class="op">*</span>req<span class="op">,</span> out<span class="op">);</span></span>
+<span id="cb21-20"><a href="#cb21-20" aria-hidden="true" tabindex="-1"></a>                <span class="cf">co_await</span> out<span class="op">.</span>flush<span class="op">();</span></span>
+<span id="cb21-21"><a href="#cb21-21" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb21-22"><a href="#cb21-22" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb21-23"><a href="#cb21-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(</span>protocol_error<span class="op">&amp;</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-24"><a href="#cb21-24" aria-hidden="true" tabindex="-1"></a>        <span class="co">// We can&#39;t co_await in a catch block, so only remember the error.</span></span>
+<span id="cb21-25"><a href="#cb21-25" aria-hidden="true" tabindex="-1"></a>        error <span class="op">=</span> e<span class="op">.</span>what<span class="op">();</span></span>
+<span id="cb21-26"><a href="#cb21-26" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-27"><a href="#cb21-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>error<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb21-28"><a href="#cb21-28" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> message <span class="op">=</span> fmt<span class="op">::</span>format<span class="op">(</span><span class="st">&quot;Protocol error: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> <span class="op">*</span>error<span class="op">);</span></span>
+<span id="cb21-29"><a href="#cb21-29" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> c<span class="op">.</span>write<span class="op">(</span>error_reply<span class="op">(</span>message<span class="op">));</span></span>
+<span id="cb21-30"><a href="#cb21-30" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb21-31"><a href="#cb21-31" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>When a client unsubscribes from its last channel, messages published
+before that may still be on their way to it, in the chain. So before the
+loop goes back to writing directly, it waits for them with
+<code>drain()</code>.</p>
+<h3 class="unnumbered" id="delivering-a-message">Delivering a
+message</h3>
+<p>Now <code>PUBLISH</code> can write to its subscribers safely. After
+checking its arguments, <code>pubsub::publish()</code> copies the list
+of the channel’s subscribers:</p>
+<div class="code-file">
+<code>shoal/v4/pubsub.cc</code>
+</div>
+<div class="sourceCode" id="cb22"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Copy the list of subscribers: while we wait for one of them, others</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="co">// may subscribe or unsubscribe, which changes the set.</span></span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span>client<span class="op">*&gt;</span> subscribers<span class="op">;</span></span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span><span class="kw">auto</span> it <span class="op">=</span> _channels<span class="op">.</span>find<span class="op">(</span>channel<span class="op">);</span> it <span class="op">!=</span> _channels<span class="op">.</span>end<span class="op">())</span> <span class="op">{</span></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>    subscribers<span class="op">.</span>assign<span class="op">(</span>it<span class="op">-&gt;</span>second<span class="op">.</span>begin<span class="op">(),</span> it<span class="op">-&gt;</span>second<span class="op">.</span>end<span class="op">());</span></span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The copy is needed for the same reason as in <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>’s
+<code>KEYS</code>: if we iterated over the set itself, and waited in the
+middle, a client that subscribed or unsubscribed while we waited could
+change the set under our iterator.</p>
+<p>Then it delivers the message, which it has formatted as RESP sends
+it, in <code>message</code>. Shoal can do that in three ways, so that we
+can compare them (<a href="#fig:delivery">Figure 7.2</a>). They are the
+three cases of a <code>switch</code> on <code>_delivery</code>, the
+<code>delivery</code> that we saw in the class, which the option
+<code>--pubsub-delivery</code> sets. After the <code>switch</code>,
+<code>PUBLISH</code> replies with the number of subscribers that it sent
+the message to.</p>
+<figure id="fig:delivery">
+<img src="figures/delivery.svg"
+alt="The three ways to deliver a message, when one of three subscribers never reads. An arrow is a write that PUBLISH started, and a small block is a message waiting in a subscriber’s chain. One after the other, PUBLISH is stuck at the slow subscriber, and the subscribers after it get nothing. All concurrently, the other subscribers get the message, but PUBLISH is still stuck. In the background, PUBLISH replies immediately, and the slow subscriber’s messages pile up until it’s disconnected." />
+<figcaption>Figure 7.2: The three ways to deliver a message, when one of
+three subscribers never reads. An arrow is a write that
+<code>PUBLISH</code> started, and a small block is a message waiting in
+a subscriber’s chain. One after the other, <code>PUBLISH</code> is stuck
+at the slow subscriber, and the subscribers after it get nothing. All
+concurrently, the other subscribers get the message, but
+<code>PUBLISH</code> is still stuck. In the background,
+<code>PUBLISH</code> replies immediately, and the slow subscriber’s
+messages pile up until it’s disconnected.</figcaption>
+</figure>
+<p>The first way, <code>delivery::sequential</code>, writes to the
+subscribers one after the other, and waits for each write before the
+next:</p>
+<div class="code-file">
+<code>shoal/v4/pubsub.cc</code>
+</div>
+<div class="sourceCode" id="cb23"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="cf">case</span> delivery<span class="op">::</span>sequential<span class="op">:</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span>client<span class="op">*</span> s <span class="op">:</span> subscribers<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a>        <span class="co">// While we waited for the previous subscriber, this one may</span></span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a>        <span class="co">// have unsubscribed, and even disconnected.</span></span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> it <span class="op">=</span> _channels<span class="op">.</span>find<span class="op">(</span>channel<span class="op">);</span></span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>it <span class="op">==</span> _channels<span class="op">.</span>end<span class="op">()</span> <span class="op">||</span> <span class="op">!</span>it<span class="op">-&gt;</span>second<span class="op">.</span>contains<span class="op">(</span>s<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb23-8"><a href="#cb23-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb23-9"><a href="#cb23-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb23-10"><a href="#cb23-10" aria-hidden="true" tabindex="-1"></a>            <span class="cf">co_await</span> s<span class="op">-&gt;</span>write<span class="op">(</span>message<span class="op">);</span></span>
+<span id="cb23-11"><a href="#cb23-11" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb23-12"><a href="#cb23-12" aria-hidden="true" tabindex="-1"></a>            <span class="co">// The subscriber&#39;s connection failed; it reports that itself.</span></span>
+<span id="cb23-13"><a href="#cb23-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb23-14"><a href="#cb23-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb23-15"><a href="#cb23-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">break</span><span class="op">;</span></span></code></pre></div>
+<p>Even with the copy, waiting has a consequence: by the time we get to
+a subscriber, it may have disconnected, and its <code>client</code>
+object may have been destroyed. So before writing to a subscriber, the
+loop checks that it’s still subscribed. We’ll see in a moment why a
+client that is still subscribed is safe to write to.</p>
+<p>The second way, <code>delivery::parallel</code>, writes to all the
+subscribers simultaneously, with
+<code>coroutine::parallel_for_each</code>, and then waits for all the
+writes:</p>
+<div class="code-file">
+<code>shoal/v4/pubsub.cc</code>
+</div>
+<div class="sourceCode" id="cb24"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="cf">case</span> delivery<span class="op">::</span>parallel<span class="op">:</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">co_await</span> coroutine<span class="op">::</span>parallel_for_each<span class="op">(</span>subscribers<span class="op">,</span> <span class="op">[&amp;]</span> <span class="op">(</span>client<span class="op">*</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> s<span class="op">-&gt;</span>write<span class="op">(</span>message<span class="op">).</span>handle_exception<span class="op">([]</span> <span class="op">(</span><span class="bu">std::</span>exception_ptr<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a>            <span class="co">// The subscriber&#39;s connection failed; it reports that itself.</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">break</span><span class="op">;</span></span></code></pre></div>
+<p>Here, every subscriber gets its write before
+<code>coroutine::parallel_for_each</code> waits for anything, so the
+problem of the first way doesn’t arise: all the subscribers are still
+subscribed when their writes start. Each write’s errors are handled with
+<code>handle_exception()</code>, as in the accept loop: a subscriber
+whose connection fails reports that itself, when its own fiber finds the
+failed write.</p>
+<p>This starts a write to every subscriber simultaneously, however many
+there are, while <code>pubsub-bench</code> limited its connections with
+<code>max_concurrent_for_each()</code>. Should this be limited too? Each
+write keeps its own copy of the message until it’s done, so with many
+subscribers, a limit would save memory. But it would also make
+subscribers wait for slow ones: with a limit of ten, ten subscribers
+that don’t read would stop the delivery to all the others, as the first
+way did. Exercise 3 measures what a limit costs.</p>
+<p>The third way, <code>delivery::background</code>, is Redis’s: send
+the message to every subscriber, and reply to the publisher without
+waiting for any of the writes, which complete in the background:</p>
+<div class="code-file">
+<code>shoal/v4/pubsub.cc</code>
+</div>
+<div class="sourceCode" id="cb25"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="cf">case</span> delivery<span class="op">::</span>background<span class="op">:</span></span>
+<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span>client<span class="op">*</span> s <span class="op">:</span> subscribers<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Like Redis, disconnect a subscriber that doesn&#39;t read its</span></span>
+<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a>        <span class="co">// messages fast enough, instead of letting them pile up. When</span></span>
+<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a>        <span class="co">// all subscribers together hold too much, disconnect those</span></span>
+<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a>        <span class="co">// that are behind, before the shard runs out of memory.</span></span>
+<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>s<span class="op">-&gt;</span>pending<span class="op">()</span> <span class="op">&gt;</span> _max_pending <span class="op">||</span></span>
+<span id="cb25-8"><a href="#cb25-8" aria-hidden="true" tabindex="-1"></a>                <span class="op">(</span>_total_pending <span class="op">&gt;</span> _max_total_pending <span class="op">&amp;&amp;</span> s<span class="op">-&gt;</span>pending<span class="op">()</span> <span class="op">&gt;</span> <span class="dv">0</span><span class="op">))</span> <span class="op">{</span></span>
+<span id="cb25-9"><a href="#cb25-9" aria-hidden="true" tabindex="-1"></a>            shoal_log<span class="op">.</span>warn<span class="op">(</span><span class="st">&quot;disconnecting a subscriber with </span><span class="sc">{}</span><span class="st"> bytes of &quot;</span></span>
+<span id="cb25-10"><a href="#cb25-10" aria-hidden="true" tabindex="-1"></a>                           <span class="st">&quot;unsent messages&quot;</span><span class="op">,</span> s<span class="op">-&gt;</span>pending<span class="op">());</span></span>
+<span id="cb25-11"><a href="#cb25-11" aria-hidden="true" tabindex="-1"></a>            forget<span class="op">(*</span>s<span class="op">);</span></span>
+<span id="cb25-12"><a href="#cb25-12" aria-hidden="true" tabindex="-1"></a>            s<span class="op">-&gt;</span><span class="fu">disconnect</span><span class="op">();</span></span>
+<span id="cb25-13"><a href="#cb25-13" aria-hidden="true" tabindex="-1"></a>            count<span class="op">--;</span></span>
+<span id="cb25-14"><a href="#cb25-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">continue</span><span class="op">;</span></span>
+<span id="cb25-15"><a href="#cb25-15" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb25-16"><a href="#cb25-16" aria-hidden="true" tabindex="-1"></a>        s<span class="op">-&gt;</span>send<span class="op">(</span>message<span class="op">);</span></span>
+<span id="cb25-17"><a href="#cb25-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb25-18"><a href="#cb25-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">break</span><span class="op">;</span></span></code></pre></div>
+<p>Here, <code>send()</code> only adds the message to each subscriber’s
+chain. Background delivery has the dangers of every background work, and
+this code deals with each of them. The message’s errors end in the
+subscriber’s chain, which its own fiber awaits. The message is owned by
+the chain: <code>send()</code> takes its own copy of the message, by
+value, into <code>write_after()</code>‘s frame. And the messages that
+subscribers haven’t received yet can’t pile up without limit.
+<code>PUBLISH</code> disconnects a subscriber whose unwritten messages
+use more than 32 MB of memory, as Redis does
+(<code>--pubsub-max-pending</code> changes the limit); and when all the
+subscribers’ unwritten messages together use more than a quarter of the
+shard’s memory, it disconnects those that are behind. We’ll see below
+why both limits are needed. <code>forget()</code> removes the subscriber
+from all its channels, and <code>disconnect()</code> shuts down its
+socket, which makes its pending writes fail, and its fiber’s next read
+end, so that the fiber ends, and cleans up after itself.</p>
+<p>How do the three compare? The difference shows with a subscriber that
+never reads. We subscribed a client that read nothing, and another that
+read everything, and published messages of 1 MB:</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>Delivery</th>
+<th><code>PUBLISH</code>es done</th>
+<th>Slowest <code>PUBLISH</code></th>
+<th>The reading subscriber got</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>one after the other</td>
+<td>2, then stuck</td>
+<td>over 3 s, when we gave up</td>
+<td>3 messages</td>
+</tr>
+<tr>
+<td>all concurrently</td>
+<td>2, then stuck</td>
+<td>over 3 s, when we gave up</td>
+<td>3 messages</td>
+</tr>
+<tr>
+<td>in the background</td>
+<td>all 60, in 0.11 s</td>
+<td>19 ms</td>
+<td>all 60</td>
+</tr>
+</tbody>
+</table>
+<p>(the best of three runs each, which agreed).</p>
+<p>With the two ways that wait, one after the other and all
+concurrently, about two messages fit in the kernel’s buffers, and then
+the third <code>PUBLISH</code> waited for the slow subscriber to read,
+which it never did: the publisher was stuck, until our client gave up
+after three seconds. One after the other, the other subscribers would
+also wait for their messages, if they came after the slow one in the
+loop. In the background, <code>PUBLISH</code> never waited; the slow
+subscriber was disconnected after 33 messages, when its unwritten
+messages passed 32 MB, and the other subscriber received all 60.</p>
+<p>Most subscribers do read, and then the difference is speed. We ran
+<code>pubsub-bench</code> with a hundred subscribers, and a publisher
+that sent a million messages of 100 bytes, 1,024 <code>PUBLISH</code>
+requests at a time before reading their replies, with Shoal and the
+benchmark on two of the laptop’s fast cores. The best of three runs
+each:</p>
+<table>
+<thead>
+<tr>
+<th>Delivery</th>
+<th>Messages delivered per second</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>one after the other</td>
+<td>9,680,000</td>
+</tr>
+<tr>
+<td>all concurrently</td>
+<td>11,360,000</td>
+</tr>
+<tr>
+<td>in the background</td>
+<td>11,360,000</td>
+</tr>
+</tbody>
+</table>
+<p>When the subscribers keep up, the three ways are close. The first,
+the only one that waits for each write before starting the next, is the
+slowest, by about 15%. Neither program was the limit: in separate runs
+that measured it, Shoal was busy about four fifths of the time, and the
+benchmark less than half, so what limits these numbers is how the two
+exchange data, not how fast either computes. With one
+<code>PUBLISH</code> at a time instead, every way delivered only about
+480,000 messages a second, and both programs were mostly idle: every
+message then waited for a round trip between the publisher and Shoal. As
+in <a href="ch-coroutines.html#ch-coroutines">chapter 4</a>, pipelining
+matters as much as anything that happens inside the server.</p>
+<p>So is background delivery simply the best of the three? It never gets
+stuck, and it’s the fastest, but it has a price, which these two
+experiments didn’t show. In the two ways that wait, a subscriber that
+reads slowly slows the publisher down to its own pace, because
+<code>PUBLISH</code> waits for its write. Pushing back on the producer
+of work this way, until the consumers catch up, is called
+<em>backpressure</em>, and it’s what keeps a system from accepting more
+work than it can finish. Background delivery has none: the publisher
+never waits, so when subscribers fall behind, their messages pile up in
+Shoal’s memory, and in the end, Shoal has no remedy left but to
+disconnect them, and lose their messages, as the next section shows.
+Redis chose that, and so does Shoal’s version 4, by default. The other
+two ways remain available with <code>--pubsub-delivery</code>, to
+experiment with. Shoal’s version 6, in <a
+href="ch-coordination.html#ch-coordination">chapter 10</a>, will get
+both: it will deliver in the background, but make a publisher wait while
+the messages that are waiting for subscribers use too much memory.</p>
+<h3 class="unnumbered" id="limiting-the-right-thing">Limiting the right
+thing</h3>
+<p>When we first wrote background delivery, for this chapter, it had
+only the limit for each subscriber, and counted only the bytes of the
+messages. With one publisher, as in the measurements above, the hundred
+subscribers kept up with it, and nothing piled up. Then we ran
+<code>pubsub-bench</code> with two publishers, both publishing as fast
+as they could, and Shoal stopped within seconds:</p>
+<pre><code>terminate called after throwing an instance of &#39;std::bad_alloc&#39;
+  what():  std::bad_alloc
+Aborting on shard 0, in scheduling group main. Backtrace: ...</code></pre>
+<p>It had run out of memory. Two publishers sent messages faster than
+the hundred subscribers could read them, so every subscriber fell
+behind, and the limit counted the wrong thing in two ways. First, it
+limited each subscriber, but not all of them together: a hundred
+subscribers, each allowed 32 MB, may hold 3.2 GB, more than the 1 GB we
+gave Shoal. Second, a message waiting to be written costs more than its
+bytes. We published 200,000 messages to a subscriber that read nothing,
+and measured how much Shoal’s memory grew: by 713 bytes for every
+message of 100 bytes, and by 1,919 for every message of 1,000 bytes.
+That’s 613 and 919 bytes more than the messages themselves. Part of the
+difference is the cost of waiting, about the same for every message: the
+frame of <code>write_after()</code>, the <code>shared_future</code>, and
+the allocations behind them. The rest grows with the message: what waits
+is the message in RESP, a few dozen bytes longer, and Seastar’s
+allocator rounds each allocation up to one of its sizes, which can add
+up to a quarter to a large one.</p>
+<p>So version 4 counts each waiting message as its size plus 512 bytes,
+and limits the total, as well as each subscriber. That’s too little, by
+about a hundred bytes for small messages and four hundred for large
+ones, but good enough to keep Shoal alive; <a
+href="ch-coordination.html#ch-coordination">chapter 10</a>’s version 6
+will count the rounding too.</p>
+<p>We ran the same benchmark, with two publishers, against version 4
+with these limits. This time, Shoal didn’t run out of memory: it
+disconnected all the subscribers, which had all fallen behind, and went
+on running. That’s the right outcome for a server that is asked to
+deliver more than its clients can receive, but disconnecting clients is
+a crude way to get it. <a
+href="ch-coordination.html#ch-coordination">Chapter 10</a> has better
+tools: a semaphore that makes publishers wait when too much is pending,
+which slows them to the pace of their subscribers, and a queue, which
+keeps a waiting message without a coroutine frame and a future of its
+own. The lesson stays the same: work that piles up in the background
+must be limited, by what it really costs.</p>
+<h3 class="unnumbered" id="when-a-client-goes-away">When a client goes
+away</h3>
+<p>A subscriber’s <code>client</code> object is used by other fibers,
+the publishers’, whose writes are in its chain. So when its connection
+ends, it must not simply be destroyed: the publishers’ writes, in the
+background, would then write to a stream that no longer exists.
+<code>handle_connection()</code> makes sure that doesn’t happen, however
+the connection ended:</p>
+<div class="code-file">
+<code>shoal/v4/main.cc</code>
+</div>
+<div class="sourceCode" id="cb27"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a>future<span class="op">&lt;&gt;</span> handle_connection<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">,</span> pubsub<span class="op">&amp;</span> ps<span class="op">,</span> connected_socket s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Send each reply as soon as it&#39;s flushed (see the text).</span></span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>    s<span class="op">.</span>set_nodelay<span class="op">(</span><span class="kw">true</span><span class="op">);</span></span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> in <span class="op">=</span> s<span class="op">.</span>input<span class="op">();</span></span>
+<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> out <span class="op">=</span> s<span class="op">.</span>output<span class="op">();</span></span>
+<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a>    client c<span class="op">(</span>s<span class="op">,</span> out<span class="op">,</span> ps<span class="op">.</span>total_pending<span class="op">());</span></span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>exception_ptr failure<span class="op">;</span></span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> serve<span class="op">(</span>db<span class="op">,</span> ps<span class="op">,</span> c<span class="op">,</span> in<span class="op">,</span> out<span class="op">);</span></span>
+<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a>        failure <span class="op">=</span> <span class="bu">std::</span>current_exception<span class="op">();</span></span>
+<span id="cb27-12"><a href="#cb27-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb27-13"><a href="#cb27-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">// However serve() ended, stop sending messages to this client, and wait</span></span>
+<span id="cb27-14"><a href="#cb27-14" aria-hidden="true" tabindex="-1"></a>    <span class="co">// for those already sent, before c and out are destroyed.</span></span>
+<span id="cb27-15"><a href="#cb27-15" aria-hidden="true" tabindex="-1"></a>    ps<span class="op">.</span>forget<span class="op">(</span>c<span class="op">);</span></span>
+<span id="cb27-16"><a href="#cb27-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span> <span class="op">{</span></span>
+<span id="cb27-17"><a href="#cb27-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> c<span class="op">.</span>drain<span class="op">();</span></span>
+<span id="cb27-18"><a href="#cb27-18" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> out<span class="op">.</span>close<span class="op">();</span></span>
+<span id="cb27-19"><a href="#cb27-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">catch</span> <span class="op">(...)</span> <span class="op">{</span></span>
+<span id="cb27-20"><a href="#cb27-20" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>failure<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb27-21"><a href="#cb27-21" aria-hidden="true" tabindex="-1"></a>            failure <span class="op">=</span> <span class="bu">std::</span>current_exception<span class="op">();</span></span>
+<span id="cb27-22"><a href="#cb27-22" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb27-23"><a href="#cb27-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb27-24"><a href="#cb27-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>failure<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb27-25"><a href="#cb27-25" aria-hidden="true" tabindex="-1"></a>        <span class="cf">co_await</span> coroutine<span class="op">::</span>return_exception_ptr<span class="op">(</span><span class="bu">std::</span>move<span class="op">(</span>failure<span class="op">));</span></span>
+<span id="cb27-26"><a href="#cb27-26" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb27-27"><a href="#cb27-27" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>First, <code>forget()</code> removes the client from all its
+channels, so that no publisher sends it anything more. Then
+<code>drain()</code> waits for the writes that were already sent. Only
+then are the client and the stream destroyed. And this happens whether
+<code>serve()</code> ended normally or with an exception, which is why
+the exception is only remembered, and returned at the end, with
+<code>coroutine::return_exception_ptr()</code>.</p>
+<p>When we discussed delivery one after the other,
+<code>delivery::sequential</code>, we said that its loop may write to
+any client that is still listed as subscribed to the channel. Now we can
+see why. A client that is still on the list hasn’t reached
+<code>forget()</code>, so it hasn’t been destroyed; and a client that
+has reached <code>forget()</code> is no longer on the list, so the
+loop’s check skips it. The rule behind all of this is the same as for
+<code>FLUSHALL ASYNC</code>: whatever a background operation uses must
+live until the operation ends. Here, the object is shared by several
+fibers, so it must live until all of them are done with it, and its
+owner waits for them, instead of letting them own it. <a
+href="ch-object-lifetime.html#ch-object-lifetime">Chapter 8</a> shows
+another way, in which the fibers share the ownership, with reference
+counting.</p>
+<h3 class="unnumbered" id="tests-1">Tests</h3>
+<p>Rather than rely on Redis’s documentation, which is sometimes vague,
+Shoal’s tests run the same requests against both Valkey and Shoal, and
+check the exact replies. A test that passes on both shows that the two
+servers behave the same. As in <a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>, the script
+<code>run</code>, in <code>shoal/test/</code>, runs them, given the
+version, 4, against the Shoal built in <code>shoal/v4/build</code>, or,
+with <code>--valkey</code>, against a <code>valkey-server</code>:</p>
+<pre><code>$ cd shoal/test
+$ ./run 4 -q
+...................................... [100%]
+38 passed in 3.14s
+$ ./run 4 --valkey -q
+...................................... [100%]
+38 passed in 3.91s</code></pre>
+<p>The 38 tests include those of the earlier versions, unchanged, in
+<code>test_v1.py</code>, <code>test_v2.py</code> and
+<code>test_v3.py</code>, so that each version is also checked not to
+break what the earlier ones did. Version 4’s 17 new tests, in
+<code>test_v4.py</code>, cover Pub/Sub and <code>FLUSHALL ASYNC</code>.
+Among other things, they check that a subscriber receives a thousand
+messages in the order they were published, and that a subscriber that
+never reads doesn’t hold up the publisher.</p>
+<p>That last test taught us something about Valkey. Its documentation
+says that a subscriber’s unsent messages are limited to 32 MB, and
+Valkey reports this limit when asked
+(<code>CONFIG GET client-output-buffer-limit</code>). But when we
+published a hundred messages of 1 MB to a subscriber that read nothing,
+Valkey (version 9.0.6) didn’t disconnect it, and reported that its
+output buffer held only about 1 MB. Valkey’s source explains why. To
+save copying, Valkey 9 doesn’t copy a message of 16 KB or more into a
+subscriber’s output buffer: it puts there a reference to the message,
+and counts against the limit only the references, and the message that
+it’s writing to the socket. The other 99 messages still wait in memory
+for the subscriber, but the limit doesn’t see them. (With the hidden
+setting <code>min-string-size-avoid-copy-reply</code> at 0, Valkey
+copies the messages, and then it did disconnect the subscriber.) So the
+test requires only what both servers do: that the publisher isn’t held
+up, and that a subscriber that was disconnected isn’t counted
+anymore.</p>
+<h2 class="unnumbered" id="exercises-6">Exercises</h2>
+<ol type="1">
+<li><p>Make a copy of Shoal version 4 in which
+<code>client::write()</code> writes directly to the output stream,
+without the chain, as in the first attempt above. Run version 4’s tests
+against it: do they pass? Then build it against a
+<code>debug</code>-mode Seastar, and write a test that makes two writes
+overlap, with two publishers and a subscriber that reads slowly. What
+happens?</p></li>
+<li><p>Shoal doesn’t implement Redis’s <code>PSUBSCRIBE</code>, which
+subscribes to all the channels that match a pattern, such as
+<code>news.*</code>, with the same patterns as <code>KEYS</code>. Add
+it, and its <code>PUNSUBSCRIBE</code>, using <code>glob_match()</code>
+from <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+(it’s in an anonymous namespace in <code>commands.cc</code>, so you’ll
+need to declare it in a header first). Find out from Valkey what a
+pattern subscriber receives (a <code>pmessage</code>, with the pattern),
+and what <code>PUBLISH</code> counts when a client is subscribed to a
+channel and also to a pattern that matches it. Write the tests first,
+and check them against Valkey.</p></li>
+<li><p><code>PUBLISH</code>’s <code>delivery::parallel</code>, with
+<code>coroutine::parallel_for_each</code>, writes to all the subscribers
+simultaneously. With a hundred thousand subscribers, that’s a hundred
+thousand writes in progress, each holding its own copy of the message.
+Change it to use <code>max_concurrent_for_each()</code>, with at most a
+hundred writes at a time, and compare the two with
+<code>pubsub-bench</code> and many subscribers. Does the limit change
+the time a <code>PUBLISH</code> takes? The memory Shoal uses?</p></li>
+<li><p>Run <code>pubsub-bench</code> with a thousand subscribers, and
+<code>--max-connecting</code> set to 1, 50 and 1,000. How long does
+connecting take in each case? The kernel counts the connections that it
+dropped because the backlog was full in
+<code>TcpExtListenOverflows</code>, which <code>nstat</code> shows. Did
+any overflow, even though Shoal had nothing else to do? Then freeze
+Shoal with <code>kill -STOP</code>, start <code>pubsub-bench</code>, and
+resume Shoal with <code>kill -CONT</code> a third of a second later.
+While it’s frozen, <code>ss -ltn</code> shows the backlog of Shoal’s
+listening socket, in the column <code>Send-Q</code>, and how many
+connections wait in it, in <code>Recv-Q</code>. Now how long does
+connecting take, with 50 connections at a time, and with all 1,000? Why
+so much longer than the third of a second that Shoal was
+frozen?</p></li>
+<li><p>Send <code>FLUSHALL ASYNC</code> to a Shoal that holds a million
+keys, and right away, many <code>SET</code>s, with
+<code>valkey-benchmark</code>. Is the background destruction slowed down
+by the <code>SET</code>s, or the <code>SET</code>s by the destruction?
+(Hint: both run on the same shard, and <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>’s
+task quota decides how they share it.) What happens to memory if a
+client sends <code>FLUSHALL ASYNC</code> again before the previous one
+has finished?</p></li>
+</ol>
+<section id="footnotes" class="footnotes footnotes-end-of-document"
+role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>The source of this version is in
+<code>shoal/v4/</code>.<a href="#fnref1" class="footnote-back"
+role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="ch-futures-and-promises.html">Chapter 6: Futures and promises</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-object-lifetime.html">Chapter 8: Object lifetime in asynchronous code</a></span>
+</nav>
+</body>
+</html>

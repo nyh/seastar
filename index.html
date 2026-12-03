@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asynchronous Programming with Seastar</title>
+<link rel="stylesheet" href="chapters/book.css">
+<style>
+header { text-align: center; margin-bottom: 1rem; }
+h1.title { border: none; margin-bottom: 0.2em; }
+.subtitle { font-size: 1.3rem; color: var(--muted); margin: 0; }
+ul.editions { list-style: none; padding: 0; }
+ul.editions li { margin: 0 0 1em; }
+ul.editions a { font-size: 1.2rem; }
+.note { color: var(--muted); font-size: 0.95rem; }
+.cover-row { display: flex; gap: 2rem; align-items: flex-start; }
+.cover-row img { width: 240px; flex: none; box-shadow: 0 4px 14px rgba(0,0,0,0.3); }
+@media (max-width: 600px) {
+  .cover-row { flex-direction: column; align-items: center; }
+}
+.status { color: var(--muted); font-size: 0.95rem; border-top: 1px solid var(--rule);
+  padding-top: 1em; margin-top: 2.5em; }
+</style>
+</head>
+<body>
+<header>
+<h1 class="title">Asynchronous Programming with Seastar</h1>
+<p class="subtitle">Draft</p>
+</header>
+<div class="cover-row">
+<img src="cover.png" alt="The cover: a shoal of small fish swimming in the shape of a sea star">
+<div>
+<p>A book about <a href="https://seastar.io/">Seastar</a>, the open-source
+C++ framework for high-performance server applications. It is available
+in these editions:</p>
+<ul class="editions">
+<li><a href="chapters/index.html">Read online, a page per chapter</a><br><span class="note">starting from the table of contents</span></li>
+<li><a href="book.html">Read online, the whole book in one page</a><br><span class="note">6.2 MB</span></li>
+<li><a href="book.pdf">PDF, in color</a><br><span class="note">584 pages of 7×10 inches, 2.8 MB, with the cover as its first page; for reading on a screen</span></li>
+<li><a href="book-gray.pdf">PDF for printing the book: the interior</a><br><span class="note">582 pages of 7×10 inches, in grayscale, 2.6 MB; without the cover, which is printed apart</span></li>
+<li><a href="print-cover.pdf">PDF for printing the book: the cover</a><br><span class="note">back, spine and front, 148 kB; or see a <a href="print-cover.jpg">picture of it</a></span></li>
+<li><a href="book-a4.pdf">PDF for printing at home, on A4 pages</a><br><span class="note">549 pages, 2.7 MB; larger type, wider margins</span></li>
+<li><a href="book-letter.pdf">PDF for printing at home, on US Letter pages</a><br><span class="note">590 pages, 2.8 MB; larger type, wider margins</span></li>
+<li><a href="book.epub" download="Asynchronous Programming with Seastar.epub">EPUB</a><br><span class="note">5.3 MB, for e-readers</span></li>
+<li><a href="solutions.pdf">Solutions to the exercises (PDF)</a><br><span class="note">886 kB; a separate book</span></li>
+</ul>
+</div>
+</div>
+<p class="status">This edition was built on December 4, 2026, from commit <a href="https://github.com/nyh/seastar/commit/e0ec0be2b"><code>e0ec0be2b</code></a>.
+This draft is under review in <a href="https://github.com/scylladb/seastar/pull/3802">pull request 3802</a> of Seastar.</p>
+</body>
+</html>

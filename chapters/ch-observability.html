@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Chapter 28: Observability – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="part-production.html" />
+  <link rel="next" href="ch-testing.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    /* CSS for syntax highlighting */
+    html { -webkit-text-size-adjust: 100%; }
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {  background-color: #f2f2f2; }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { } /* Alert */
+    code span.an { color: #3f7f5f; font-style: italic; } /* Annotation */
+    code span.at { } /* Attribute */
+    code span.bn { } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #1a3c8c; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #a31515; } /* Char */
+    code span.cn { } /* Constant */
+    code span.co { color: #3f7f5f; font-style: italic; } /* Comment */
+    code span.cv { color: #3f7f5f; font-style: italic; } /* CommentVar */
+    code span.do { color: #3f7f5f; font-style: italic; } /* Documentation */
+    code span.dt { color: #1a3c8c; font-weight: bold; } /* DataType */
+    code span.dv { } /* DecVal */
+    code span.er { } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { } /* Float */
+    code span.fu { } /* Function */
+    code span.im { color: #1a3c8c; } /* Import */
+    code span.in { color: #3f7f5f; font-style: italic; } /* Information */
+    code span.kw { color: #1a3c8c; font-weight: bold; } /* Keyword */
+    code span.op { } /* Operator */
+    code span.ot { } /* Other */
+    code span.pp { color: #1a3c8c; } /* Preprocessor */
+    code span.re { } /* RegionMarker */
+    code span.sc { color: #a31515; } /* SpecialChar */
+    code span.ss { color: #a31515; } /* SpecialString */
+    code span.st { color: #a31515; } /* String */
+    code span.va { } /* Variable */
+    code span.vs { color: #a31515; } /* VerbatimString */
+    code span.wa { color: #3f7f5f; font-style: italic; } /* Warning */
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="part-production.html" accesskey="p">Part VII: From development to production</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="ch-testing.html" accesskey="n">Chapter 29: Testing</a></span>
+</nav>
+<main>
+<h1 data-number="28" id="ch-observability"><span
+class="header-section-number">28</span> Observability</h1>
+<p>A server in production is a black box that someone must look into: to
+see that it’s healthy, to understand why it got slow last Tuesday, and
+to plan how many machines it will need next year. It answers in three
+ways. Its log tells of the events worth telling. Its <em>metrics</em>
+are numbers that it keeps about itself, such as requests served, bytes
+written or memory used, which a monitoring system collects every few
+seconds and draws as graphs. And tracing is the record of what happened
+to a single request, or to a single disk access. Earlier chapters used
+Shoal’s log since <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>, and
+mentioned some of the metrics that Seastar keeps about itself: the I/O
+scheduler’s, in <a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>, the
+scheduling groups’, in <a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>,
+the memory’s, in <a href="ch-memory.html#ch-memory">chapter 20</a>, and
+the stall detector’s, in <a
+href="ch-stalls.html#ch-stalls">chapter 22</a>. This chapter shows how
+to collect them, and how a program adds metrics of its own; Shoal’s
+version 15 does, and serves them all on its admin API. It also answers a
+question that every new Seastar user asks, sooner or later: why does
+<code>top</code> say that a server that’s hardly busy uses all of its
+CPUs?</p>
+<h2 class="unnumbered" id="metrics">Metrics</h2>
+<p>A metric is a number with a name, such as
+<code>shoal_store_keys</code>, the number of keys in Shoal’s store. It
+can also have <em>labels</em>, each a pair of a name and a value, which
+tell apart several instances of the same metric. One label is always
+there, without the program asking for it: Seastar labels every metric
+with the shard that it comes from, unless the program sums the metric
+over the shards, as below. So Shoal on two shards has two numbers named
+<code>shoal_store_keys</code>, one for each shard. In the text format of
+Prometheus, below, they look like this, where <code>shard</code> is the
+label’s name, and <code>"0"</code> and <code>"1"</code> its values:</p>
+<pre><code>shoal_store_keys{shard=&quot;0&quot;} 0.000000
+shoal_store_keys{shard=&quot;1&quot;} 4.000000</code></pre>
+<p>The number is one of a few kinds:</p>
+<ul>
+<li>A <em>counter</em> only grows, such as the number of requests
+served. What matters is its rate, how much it grew in the last minute,
+which the monitoring system computes.</li>
+<li>A <em>gauge</em> goes up and down, such as the number of open
+connections.</li>
+<li>A <em>histogram</em> counts events in buckets, by a value of each
+event, such as requests by how long they took, from which the monitoring
+system estimates percentiles.</li>
+</ul>
+<p>A metric holds no number of its own. The numbers are the program’s
+ordinary variables, usually one of each on every shard, which it updates
+as it works, a counter with a plain <code>++</code>, as cheap as it can
+be. A metric only exports such a variable, under a name, with a kind and
+labels, so that a monitoring system can read it. Shoal’s store already
+keeps many such variables on each shard: <code>data</code>, its table of
+keys, whose size is the number of keys; <code>used_memory</code> and
+<code>evicted_keys</code>, which <a
+href="ch-memory.html#ch-memory">chapter 20</a> added for
+<code>--maxmemory</code>; and <code>connected_clients</code>,
+<code>blocked_clients</code>, <code>net_input_bytes</code> and
+<code>net_output_bytes</code>, which Shoal 9’s <code>INFO</code> reports
+(<a href="ch-networking.html#ch-networking">chapter 16</a>). Shoal 15
+exports them, so that its operators can watch them, and adds two more
+statistics for its metrics to report.</p>
+<p>A program registers its metrics in a
+<code>metrics::metric_groups</code>, from
+<code>&lt;seastar/core/metrics_registration.hh&gt;</code>, an object
+whose destruction unregisters them, so it’s usually a member of the
+object whose variables the metrics export. Shoal’s is a member of each
+shard’s store, next to the two new statistics:</p>
+<div class="code-file">
+<code>shoal/v15/commands.hh</code>
+</div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Version 15: what the shard&#39;s logs did, how many times each command</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="co">// was called on this shard, and the shard&#39;s metrics, which report</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="co">// these and more. Destroying the store unregisters them.</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>log_stats log_statistics<span class="op">;</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>unordered_map<span class="op">&lt;</span><span class="at">const</span> command<span class="op">*,</span> <span class="dt">uint64_t</span><span class="op">&gt;</span> calls<span class="op">;</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>metrics<span class="op">::</span>metric_groups metrics<span class="op">;</span></span></code></pre></div>
+<p><code>calls</code> counts each command’s calls, as shown below, and
+<code>log_stats</code>, from Shoal’s <code>log.hh</code>, counts what
+the shard’s log did: the bytes that it wrote, and its flushes, how many
+and how long they took. These counts can’t be members of the log object,
+<code>append_only_log</code>, because a rewrite replaces that object
+with a new one, whose counts would start again from zero, while a
+counter metric must never go back. So the store keeps the counts, and
+each log object, the old one and the new one, has a pointer to them, and
+adds to them:</p>
+<div class="code-file">
+<code>shoal/v15/log.hh</code>
+</div>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co">// What the shard&#39;s logs did, for the metrics of version 15: the store</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="co">// keeps it, since a rewrite replaces the log, and each of its logs adds to</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="co">// it.</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> log_stats <span class="op">{</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> bytes_written <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> flushes <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    latency_histogram flush_latency<span class="op">;</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>Shoal’s <code>shoal_main()</code>, after it has started the store on
+every shard, registers each shard’s metrics:</p>
+<div class="code-file">
+<code>shoal/v15/main.cc</code>
+</div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> db<span class="op">.</span>invoke_on_all<span class="op">([]</span> <span class="op">(</span>store<span class="op">&amp;</span> s<span class="op">)</span> <span class="op">{</span> register_metrics<span class="op">(</span>s<span class="op">);</span> <span class="op">});</span></span></code></pre></div>
+<p><code>register_metrics()</code> adds them to the store’s
+<code>metric_groups</code>, with the functions of
+<code>&lt;seastar/core/metrics.hh&gt;</code>:</p>
+<div class="code-file">
+<code>shoal/v15/commands.cc</code>
+</div>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> register_metrics<span class="op">(</span>store<span class="op">&amp;</span> db<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">namespace</span> sm <span class="op">=</span> seastar<span class="op">::</span>metrics<span class="op">;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Each metric&#39;s function, or the variable it reads, is read on this</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// shard, whenever the metrics are collected; Seastar labels them with</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// the shard&#39;s number.</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>metrics<span class="op">.</span>add_group<span class="op">(</span><span class="st">&quot;store&quot;</span><span class="op">,</span> <span class="op">{</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_gauge<span class="op">(</span><span class="st">&quot;keys&quot;</span><span class="op">,</span> <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">{</span> <span class="cf">return</span> db<span class="op">.</span>data<span class="op">.</span>size<span class="op">();</span> <span class="op">},</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>                       sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;The keys on this shard&quot;</span><span class="op">)),</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_gauge<span class="op">(</span><span class="st">&quot;used_memory&quot;</span><span class="op">,</span> db<span class="op">.</span>used_memory<span class="op">,</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>            sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;About how many bytes of memory the shard&#39;s &quot;</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>                            <span class="st">&quot;keys and values take&quot;</span><span class="op">)),</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_counter<span class="op">(</span><span class="st">&quot;evicted_keys&quot;</span><span class="op">,</span> db<span class="op">.</span>evicted_keys<span class="op">,</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>            sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Keys evicted to keep within --maxmemory&quot;</span><span class="op">)),</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>metrics<span class="op">.</span>add_group<span class="op">(</span><span class="st">&quot;clients&quot;</span><span class="op">,</span> <span class="op">{</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_gauge<span class="op">(</span><span class="st">&quot;connected&quot;</span><span class="op">,</span> db<span class="op">.</span>connected_clients<span class="op">,</span></span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>                       sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Clients connected to this shard&quot;</span><span class="op">)),</span></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_gauge<span class="op">(</span><span class="st">&quot;blocked&quot;</span><span class="op">,</span> db<span class="op">.</span>blocked_clients<span class="op">,</span></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>                       sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Clients waiting in BLPOP&quot;</span><span class="op">)),</span></span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_counter<span class="op">(</span><span class="st">&quot;received&quot;</span><span class="op">,</span> db<span class="op">.</span>net_input_bytes<span class="op">,</span></span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a>                         sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Bytes read from clients&quot;</span><span class="op">)),</span></span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_counter<span class="op">(</span><span class="st">&quot;sent&quot;</span><span class="op">,</span> db<span class="op">.</span>net_output_bytes<span class="op">,</span></span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>                         sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Bytes written to clients&quot;</span><span class="op">)),</span></span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>    <span class="co">// A counter of calls for each command, labeled with the command&#39;s</span></span>
+<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a>    <span class="co">// name. Which shard received a call says little, so the counters are</span></span>
+<span id="cb5-27"><a href="#cb5-27" aria-hidden="true" tabindex="-1"></a>    <span class="co">// reported summed over the shards, unless a query asks otherwise; and</span></span>
+<span id="cb5-28"><a href="#cb5-28" aria-hidden="true" tabindex="-1"></a>    <span class="co">// a command that was never called isn&#39;t reported.</span></span>
+<span id="cb5-29"><a href="#cb5-29" aria-hidden="true" tabindex="-1"></a>    sm<span class="op">::</span>label command_label<span class="op">(</span><span class="st">&quot;command&quot;</span><span class="op">);</span></span>
+<span id="cb5-30"><a href="#cb5-30" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>sm<span class="op">::</span>metric_definition<span class="op">&gt;</span> calls<span class="op">;</span></span>
+<span id="cb5-31"><a href="#cb5-31" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>name<span class="op">,</span> cmd<span class="op">]</span> <span class="op">:</span> commands<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-32"><a href="#cb5-32" aria-hidden="true" tabindex="-1"></a>        calls<span class="op">.</span>push_back<span class="op">(</span>sm<span class="op">::</span>make_counter<span class="op">(</span><span class="st">&quot;calls&quot;</span><span class="op">,</span> db<span class="op">.</span>calls<span class="op">[&amp;</span>cmd<span class="op">],</span></span>
+<span id="cb5-33"><a href="#cb5-33" aria-hidden="true" tabindex="-1"></a>                sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Calls of the command&quot;</span><span class="op">),</span></span>
+<span id="cb5-34"><a href="#cb5-34" aria-hidden="true" tabindex="-1"></a>                <span class="op">{</span>command_label<span class="op">(</span>sstring<span class="op">(</span>name<span class="op">))})</span></span>
+<span id="cb5-35"><a href="#cb5-35" aria-hidden="true" tabindex="-1"></a>            <span class="op">.</span>aggregate<span class="op">({</span>sm<span class="op">::</span>shard_label<span class="op">})</span></span>
+<span id="cb5-36"><a href="#cb5-36" aria-hidden="true" tabindex="-1"></a>            <span class="op">.</span>set_skip_when_empty<span class="op">());</span></span>
+<span id="cb5-37"><a href="#cb5-37" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb5-38"><a href="#cb5-38" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>metrics<span class="op">.</span>add_group<span class="op">(</span><span class="st">&quot;commands&quot;</span><span class="op">,</span> calls<span class="op">);</span></span>
+<span id="cb5-39"><a href="#cb5-39" aria-hidden="true" tabindex="-1"></a>    db<span class="op">.</span>metrics<span class="op">.</span>add_group<span class="op">(</span><span class="st">&quot;log&quot;</span><span class="op">,</span> <span class="op">{</span></span>
+<span id="cb5-40"><a href="#cb5-40" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_counter<span class="op">(</span><span class="st">&quot;bytes_written&quot;</span><span class="op">,</span> db<span class="op">.</span>log_statistics<span class="op">.</span>bytes_written<span class="op">,</span></span>
+<span id="cb5-41"><a href="#cb5-41" aria-hidden="true" tabindex="-1"></a>                         sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Bytes written to the log&quot;</span><span class="op">)),</span></span>
+<span id="cb5-42"><a href="#cb5-42" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_counter<span class="op">(</span><span class="st">&quot;flushes&quot;</span><span class="op">,</span> db<span class="op">.</span>log_statistics<span class="op">.</span>flushes<span class="op">,</span></span>
+<span id="cb5-43"><a href="#cb5-43" aria-hidden="true" tabindex="-1"></a>            sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Flushes of the log, each of which made a &quot;</span></span>
+<span id="cb5-44"><a href="#cb5-44" aria-hidden="true" tabindex="-1"></a>                            <span class="st">&quot;commit durable&quot;</span><span class="op">)),</span></span>
+<span id="cb5-45"><a href="#cb5-45" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_histogram<span class="op">(</span><span class="st">&quot;flush_latency&quot;</span><span class="op">,</span></span>
+<span id="cb5-46"><a href="#cb5-46" aria-hidden="true" tabindex="-1"></a>            sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;How long the log&#39;s flushes took, in seconds&quot;</span><span class="op">),</span></span>
+<span id="cb5-47"><a href="#cb5-47" aria-hidden="true" tabindex="-1"></a>            <span class="op">[&amp;</span>db<span class="op">]</span> <span class="op">{</span> <span class="cf">return</span> db<span class="op">.</span>log_statistics<span class="op">.</span>flush_latency<span class="op">.</span>to_metrics<span class="op">();</span> <span class="op">}),</span></span>
+<span id="cb5-48"><a href="#cb5-48" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb5-49"><a href="#cb5-49" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>Each metric is made by a function of its kind:
+<code>make_gauge()</code>, <code>make_counter()</code> or
+<code>make_histogram()</code>. A metric reads a variable, which it is
+given by reference, such as the store’s <code>evicted_keys</code>, or
+calls a function, such as the lambda that returns the size of the
+shard’s table. Either way, the metric reads the number only when the
+metrics are collected, on its shard: until someone asks, it costs
+nothing.</p>
+<p>A metric’s full name is its group’s name and its own, joined by
+<code>_</code>, after a prefix that the program chooses when it serves
+the metrics, as the section “Prometheus” will show: here,
+<code>shoal</code>. Its kind is in the line before its values,
+<code># TYPE</code>. With one client connected, which sent
+<code>MSET a 1 b 2 c 3 d 4</code> and <code>GET a</code>, the
+<code>clients</code> group looks like this, in the text format of
+Prometheus, without the descriptions:</p>
+<pre><code># TYPE shoal_clients_blocked gauge
+shoal_clients_blocked{shard=&quot;0&quot;} 0.000000
+shoal_clients_blocked{shard=&quot;1&quot;} 0.000000
+# TYPE shoal_clients_connected gauge
+shoal_clients_connected{shard=&quot;0&quot;} 1.000000
+shoal_clients_connected{shard=&quot;1&quot;} 0.000000
+# TYPE shoal_clients_received counter
+shoal_clients_received{shard=&quot;0&quot;} 90
+shoal_clients_received{shard=&quot;1&quot;} 0
+# TYPE shoal_clients_sent counter
+shoal_clients_sent{shard=&quot;0&quot;} 12
+shoal_clients_sent{shard=&quot;1&quot;} 0</code></pre>
+<p>The client’s connection is on shard 0, which counted its bytes,
+though its four keys are all on shard 1.</p>
+<p>The calls of all the commands are a single counter,
+<code>commands_calls</code>, whose label <code>command</code> is the
+command’s name, rather than a counter of its own for each command, such
+as <code>get_calls</code>. With one name, a query can add up the calls
+of all the commands, or pick some of them, by the label. In
+<code>register_metrics()</code>, the object <code>command_label</code>,
+of the class <code>metrics::label</code>, stands for the label’s name,
+<code>command</code>, and calling it with a value, as
+<code>command_label(sstring(name))</code> does, gives a metric the label
+with that value. Every call of a command adds one to its shard’s entry
+of the store’s <code>calls</code>:</p>
+<div class="code-file">
+<code>shoal/v15/main.cc</code>
+</div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>cmd<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    _db<span class="op">.</span>local<span class="op">().</span>calls<span class="op">[</span>cmd<span class="op">]++;</span>       <span class="co">// for the metrics</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>set_skip_when_empty()</code> leaves out a counter that is still
+0, so a command that nobody called isn’t reported at all, and
+<code>aggregate()</code> sums the counters of all the shards into one,
+when they are collected, since which shard received a call says
+little.</p>
+<p>Labels have a cost, though: each value of a label is another number
+to collect, on every shard, and to store in the monitoring system.
+Shoal’s commands are a few dozen, but a label whose values are a
+server’s tables, or its clients, can multiply the metrics without limit.
+ScyllaDB has metrics for each table, labeled with its keyspace and
+table, and by default reports only a few of them, each summed over the
+shards, so that a table adds one number for each of them rather than one
+for each shard; the full set must be enabled in its configuration.</p>
+<p>Shoal has one histogram, <code>log_flush_latency</code>, of how long
+the log’s flushes took. Its <code>make_histogram()</code> takes a
+function that returns a <code>metrics::histogram</code>, from
+<code>&lt;seastar/core/metrics_types.hh&gt;</code>. That is a plain
+struct of the histogram’s current numbers: how many events there were,
+their sum, and the buckets, each an upper bound and how many events were
+up to it. It has no way to record an event: the program must keep a
+histogram of its own, add each event to it, and convert it to a
+<code>metrics::histogram</code> only when the metrics are collected.</p>
+<p>Seastar has no public class for keeping a histogram, so programs
+write their own. ScyllaDB’s <code>approx_exponential_histogram</code>
+has finer buckets: it divides the range between each power of two and
+the next into a few buckets of equal width. Its histograms of latencies
+have four in each range, so their buckets’ upper bounds are 640, 768,
+896, 1024, 1280, 1536 microseconds, and so on. Seastar keeps a copy of
+ScyllaDB’s class, which it uses for the <code>reactor_stalls</code>
+histogram of <a href="ch-stalls.html#ch-stalls">chapter 22</a>, but in
+the namespace <code>seastar::metrics::internal</code>, which a program
+shouldn’t use. Shoal’s histogram, like Redpanda’s <code>log_hist</code>,
+has buckets of powers of two. It counts the flushes’ latencies, in
+microseconds, with one increment for each flush:</p>
+<div class="code-file">
+<code>shoal/v15/latency.hh</code>
+</div>
+<div class="sourceCode" id="cb8"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Counts latencies in buckets of powers of two of microseconds: up to 1 µs,</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co">// up to 2 µs, up to 4 µs, and so on, up to about 4 s, and the last bucket</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">// for anything longer, which Prometheus counts only in the total. Adding a</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co">// latency is a few instructions, and only a collection of the metrics,</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="co">// every few seconds, builds the histogram that Prometheus wants, in which</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="co">// each bucket counts the latencies up to its bound, the earlier buckets&#39;</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="co">// too, and the bounds are in seconds.</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> latency_histogram <span class="op">{</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">static</span> <span class="kw">constexpr</span> <span class="dt">size_t</span> buckets <span class="op">=</span> <span class="dv">24</span><span class="op">;</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>array<span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">,</span> buckets<span class="op">&gt;</span> _counts<span class="op">{};</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> _count <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> _sum <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>            <span class="co">// in seconds</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> add<span class="op">(</span><span class="bu">std::</span>chrono::steady_clock::duration d<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> us <span class="op">=</span> <span class="bu">std::</span>chrono::duration_cast<span class="op">&lt;</span><span class="bu">std::</span>chrono::microseconds<span class="op">&gt;(</span>d<span class="op">)</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>                      <span class="op">.</span>count<span class="op">();</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>        <span class="co">// The bucket whose bound is the smallest power of two &gt;= us.</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>        <span class="dt">size_t</span> i <span class="op">=</span> us <span class="op">&lt;=</span> <span class="dv">1</span> <span class="op">?</span> <span class="dv">0</span> <span class="op">:</span> <span class="bu">std::</span>bit_width<span class="op">(</span><span class="dt">uint64_t</span><span class="op">(</span>us <span class="op">-</span> <span class="dv">1</span><span class="op">));</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>        _counts<span class="op">[</span><span class="bu">std::</span>min<span class="op">(</span>i<span class="op">,</span> buckets <span class="op">-</span> <span class="dv">1</span><span class="op">)]++;</span></span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>        _count<span class="op">++;</span></span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>        _sum <span class="op">+=</span> <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>d<span class="op">).</span>count<span class="op">();</span></span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>    seastar<span class="op">::</span>metrics<span class="op">::</span>histogram to_metrics<span class="op">()</span> <span class="at">const</span> <span class="op">{</span></span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>        seastar<span class="op">::</span>metrics<span class="op">::</span>histogram h<span class="op">;</span></span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>        h<span class="op">.</span>sample_count <span class="op">=</span> _count<span class="op">;</span></span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>        h<span class="op">.</span>sample_sum <span class="op">=</span> _sum<span class="op">;</span></span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> below <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">+</span> <span class="dv">1</span> <span class="op">&lt;</span> buckets<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>            below <span class="op">+=</span> _counts<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a>            h<span class="op">.</span>buckets<span class="op">.</span>push_back<span class="op">({</span>below<span class="op">,</span> <span class="dt">double</span><span class="op">(</span><span class="dt">uint64_t</span><span class="op">(</span><span class="dv">1</span><span class="op">)</span> <span class="op">&lt;&lt;</span> i<span class="op">)</span> <span class="op">/</span> <span class="fl">1e6</span><span class="op">});</span></span>
+<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> h<span class="op">;</span></span>
+<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<h3 class="unnumbered" id="metrics-that-must-agree">Metrics that must
+agree</h3>
+<p>Seastar reads each metric separately when it collects them, so two
+metrics that describe the same thing may disagree, if the thing changes
+between their reads. Shoal’s replication has such metrics. In <a
+href="ch-rpc.html#ch-rpc">chapter 27</a>, a replica keeps a copy of the
+keys of another server, its primary, by fetching the changes that each
+of the primary’s shards keeps in its feed. On the primary, each shard
+reports how many bytes of changes its feed has received,
+<code>replication_feed_bytes</code>, and how many of those the replica
+hasn’t fetched yet, <code>replication_lag_bytes</code>. A change that
+arrives between the two reads counts in one number but not in the
+other.</p>
+<p>A <code>collector</code> avoids this. It copies the state once, when
+the shard’s metrics are collected, before any of them is read, and every
+metric made from it reads that copy. Shoal’s collector copies three of
+the feed’s numbers, the third being how many times a replica asked for a
+copy of all the shard’s keys:</p>
+<div class="code-file">
+<code>shoal/v15/replication.cc</code>
+</div>
+<div class="sourceCode" id="cb9"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// The shard&#39;s feed, as its metrics see it.</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> feed_state <span class="op">{</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> end<span class="op">;</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> fetched<span class="op">;</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> snapshots<span class="op">;</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> primary<span class="op">::</span>register_metrics<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">namespace</span> sm <span class="op">=</span> seastar<span class="op">::</span>metrics<span class="op">;</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">// One look at the feed, which each collection of the metrics takes</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>    <span class="co">// before it reads them, so that they all describe the same moment.</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> state <span class="op">=</span> sm<span class="op">::</span>make_collector<span class="op">([</span><span class="kw">this</span><span class="op">]</span> <span class="op">{</span></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span><span class="op">&amp;</span> feed <span class="op">=</span> <span class="op">*</span>_db<span class="op">.</span>local<span class="op">().</span>feed<span class="op">;</span></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> feed_state<span class="op">{</span>feed<span class="op">.</span>end<span class="op">(),</span> feed<span class="op">.</span>fetched<span class="op">(),</span> feed<span class="op">.</span>snapshots<span class="op">()};</span></span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>    _metrics<span class="op">.</span>add_group<span class="op">(</span><span class="st">&quot;replication&quot;</span><span class="op">,</span> <span class="op">{</span></span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_counter<span class="op">(</span><span class="st">&quot;feed_bytes&quot;</span><span class="op">,</span> state<span class="op">,</span> <span class="op">&amp;</span>feed_state<span class="op">::</span>end<span class="op">,</span></span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>            sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Bytes of changes that the shard&#39;s feed &quot;</span></span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>                            <span class="st">&quot;received&quot;</span><span class="op">)),</span></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_gauge<span class="op">(</span><span class="st">&quot;lag_bytes&quot;</span><span class="op">,</span> state<span class="op">,</span> <span class="op">[]</span> <span class="op">(</span><span class="at">const</span> feed_state<span class="op">&amp;</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> s<span class="op">.</span>end <span class="op">-</span> s<span class="op">.</span>fetched<span class="op">;</span></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a>        <span class="op">},</span> sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Bytes of changes that the replica hasn&#39;t &quot;</span></span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a>                           <span class="st">&quot;fetched yet&quot;</span><span class="op">)),</span></span>
+<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a>        sm<span class="op">::</span>make_counter<span class="op">(</span><span class="st">&quot;snapshots&quot;</span><span class="op">,</span> state<span class="op">,</span> <span class="op">&amp;</span>feed_state<span class="op">::</span>snapshots<span class="op">,</span></span>
+<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a>            sm<span class="op">::</span>description<span class="op">(</span><span class="st">&quot;Snapshots of the shard&#39;s keys started for &quot;</span></span>
+<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a>                            <span class="st">&quot;replicas&quot;</span><span class="op">)),</span></span>
+<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">});</span></span>
+<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<h2 class="unnumbered" id="prometheus">Prometheus</h2>
+<p>Seastar exports the metrics for Prometheus, the monitoring system
+that ScyllaDB and Redpanda both use. Monitoring with it has three
+parts:</p>
+<ol type="1">
+<li>The program, such as Shoal, answers an HTTP request with the
+<em>current</em> values of all its metrics. It keeps no history of
+them.</li>
+<li>Prometheus is a database of numbers over time. It sends that request
+to each server that it monitors, periodically, once a minute by default,
+and keeps the history of every metric.</li>
+<li>Prometheus answers queries about that history, in its own query
+language, from its web page or over HTTP. Grafana, a separate program,
+draws such queries as graphs, on dashboards. ScyllaDB’s monitoring stack
+comes with Prometheus, Grafana and dashboards for ScyllaDB’s
+metrics.</li>
+</ol>
+<p>Seastar doesn’t serve the metrics by itself. The program must run an
+HTTP server, and add the route <code>/metrics</code> to it with
+<code>prometheus::add_prometheus_routes()</code>, from
+<code>&lt;seastar/core/prometheus.hh&gt;</code>. ScyllaDB runs an HTTP
+server just for its metrics, on port 9180 by default. Shoal adds the
+route to the admin API server that it already runs (<a
+href="ch-http.html#ch-http">chapter 26</a>):</p>
+<div class="code-file">
+<code>shoal/v15/main.cc</code>
+</div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// GET /metrics: the metrics of all the shards, in Prometheus&#39;s</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// format. Every name starts with &quot;shoal_&quot;, Seastar&#39;s own too.</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>prometheus<span class="op">::</span>config metrics_config<span class="op">;</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>metrics_config<span class="op">.</span>prefix <span class="op">=</span> <span class="st">&quot;shoal&quot;</span><span class="op">;</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="cf">co_await</span> prometheus<span class="op">::</span>add_prometheus_routes<span class="op">(</span>admin<span class="op">.</span>server<span class="op">(),</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>                                           metrics_config<span class="op">);</span></span></code></pre></div>
+<p>The prefix goes before every metric’s name, Seastar’s own too, so
+that all the metrics of a program are told apart from those of the
+others that the same Prometheus collects: ScyllaDB’s begin with
+<code>scylla_</code>, and Shoal’s with <code>shoal_</code>. A query
+returns the metrics of all the shards, which the shard that serves it
+collects from the others. Without parameters, it returns all of them,
+hundreds of lines even for Shoal on two shards, mostly of Seastar’s own
+metrics:</p>
+<pre><code>$ shoal -c2 --admin-port 8080 &amp;
+$ redis-cli MSET a 1 b 2 c 3 d 4
+OK
+$ redis-cli GET a
+&quot;1&quot;
+$ redis-cli GET b
+&quot;2&quot;
+$ curl localhost:8080/metrics
+...
+# HELP shoal_commands_calls Calls of the command
+# TYPE shoal_commands_calls counter
+shoal_commands_calls{command=&quot;mset&quot;} 1
+shoal_commands_calls{command=&quot;get&quot;} 2
+...
+# HELP shoal_store_keys The keys on this shard
+# TYPE shoal_store_keys gauge
+shoal_store_keys{shard=&quot;0&quot;} 0.000000
+shoal_store_keys{shard=&quot;1&quot;} 4.000000
+...</code></pre>
+<p>The query can ask for less, as Seastar’s
+<code>doc/prometheus.md</code> describes. <code>__name__</code> selects
+metrics by name, or by the beginning of their name, with a
+<code>*</code>, and may be given several times. A label’s name selects
+by that label’s value, a regular expression. <code>__help__=false</code>
+leaves out the descriptions, and <code>__aggregate__=false</code> shows
+each shard’s own values of the metrics that are summed:</p>
+<pre><code>$ curl &#39;localhost:8080/metrics?__name__=store*&amp;__help__=false&#39;
+# TYPE shoal_store_evicted_keys counter
+shoal_store_evicted_keys{shard=&quot;0&quot;} 0
+shoal_store_evicted_keys{shard=&quot;1&quot;} 0
+# TYPE shoal_store_keys gauge
+shoal_store_keys{shard=&quot;0&quot;} 0.000000
+shoal_store_keys{shard=&quot;1&quot;} 4.000000
+# TYPE shoal_store_used_memory gauge
+shoal_store_used_memory{shard=&quot;0&quot;} 0.000000
+shoal_store_used_memory{shard=&quot;1&quot;} 400.000000</code></pre>
+<p>Prometheus itself asks for all of them, and adds a label of its own,
+<code>instance</code>, the address that it collected them from, so that
+one Prometheus can collect the metrics of many servers and tell them
+apart. Its configuration can also give it the query’s parameters:</p>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">scrape_configs</span><span class="kw">:</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">job_name</span><span class="kw">:</span><span class="at"> shoal</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">static_configs</span><span class="kw">:</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="kw">-</span><span class="at"> </span><span class="fu">targets</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&#39;localhost:8080&#39;</span><span class="kw">]</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">params</span><span class="kw">:</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">__name__</span><span class="kw">:</span><span class="at"> </span><span class="kw">[</span><span class="st">&#39;commands*&#39;</span><span class="kw">,</span><span class="at"> </span><span class="st">&#39;reactor_utilization&#39;</span><span class="kw">]</span></span></code></pre></div>
+<p>A program with many shards has many metrics: Seastar alone registers
+109 for each shard of Shoal’s, besides Shoal’s own. Asking only for
+those that a dashboard draws makes each collection cheaper, for the
+program and for Prometheus.</p>
+<p>Prometheus’s query language, PromQL, filters, adds up and
+differentiates the histories of the numbers:
+<code>rate(shoal_commands_calls[1m])</code> is each command’s calls per
+second, over the last minute; <code>sum(shoal_store_keys)</code> is the
+keys of all the shards, of all the servers; and
+<code>sum by (instance) (shoal_store_keys)</code> is the keys of each
+server.</p>
+<p>The program can also change its metrics while it runs, as
+Prometheus’s own <em>relabeling</em> does:
+<code>metrics::set_relabel_configs()</code>, from
+<code>&lt;seastar/core/metrics_api.hh&gt;</code>, takes a list of rules,
+each of which matches metrics by their names and labels, with a regular
+expression, and drops them, keeps them, changes a label’s value, or
+removes a label. ScyllaDB reads such rules from a file that its
+configuration names, so that its operators can drop the metrics that
+they don’t collect. A label whose name begins with two underscores isn’t
+exported at all, but rules can still match it: ScyllaDB marks the
+per-table metrics that it sums over the shards with
+<code>__per_table="node"</code>, so that rules can pick them out.</p>
+<h3 class="unnumbered" id="grafana">Grafana</h3>
+<p><a href="#fig:grafana-calls">Figure 28.1</a> is a Grafana panel of
+Shoal’s <code>GET</code> and <code>SET</code> calls per second, over
+seven minutes in which <code>valkey-benchmark</code> sent first 3,000
+<code>SET</code>s a second, then 8,000 <code>GET</code>s and 1,000
+<code>SET</code>s, then nothing, and then 2,000 <code>GET</code>s and
+4,000 <code>SET</code>s.</p>
+<figure id="fig:grafana-calls">
+<img src="figures/grafana-calls.svg"
+alt="Grafana’s panel of the calls per second of Shoal’s GET and SET commands, as Prometheus collected them every 5 seconds, under a changing load." />
+<figcaption>Figure 28.1: Grafana’s panel of the calls per second of
+Shoal’s <code>GET</code> and <code>SET</code> commands, as Prometheus
+collected them every 5 seconds, under a changing load.</figcaption>
+</figure>
+<p>We ran Shoal, Prometheus and Grafana on one machine, the last two in
+Docker containers, as the script <code>figures/grafana/run.sh</code>, in
+the book’s sources, does. Prometheus collected Shoal’s metrics every 5
+seconds, with a configuration like the one above. Grafana is usually
+configured from its web pages, but it can also read its data sources and
+dashboards from files, its <em>provisioning</em>, when it starts. Its
+only data source was that Prometheus, and <code>timeInterval</code>
+tells Grafana how often Prometheus collects, so that its queries don’t
+ask for points closer together than that:</p>
+<div class="code-file">
+<code>figures/grafana/provisioning/datasources/prometheus.yaml</code>
+</div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Grafana&#39;s data source: the Prometheus that collects Shoal&#39;s metrics.</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="fu">apiVersion</span><span class="kw">:</span><span class="at"> </span><span class="dv">1</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="fu">datasources</span><span class="kw">:</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> </span><span class="fu">name</span><span class="kw">:</span><span class="at"> Prometheus</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">uid</span><span class="kw">:</span><span class="at"> prometheus</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">type</span><span class="kw">:</span><span class="at"> prometheus</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">url</span><span class="kw">:</span><span class="at"> http://localhost:19090</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">isDefault</span><span class="kw">:</span><span class="at"> </span><span class="ch">true</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="at">    </span><span class="fu">jsonData</span><span class="kw">:</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a><span class="at">      </span><span class="fu">timeInterval</span><span class="kw">:</span><span class="at"> 5s</span><span class="co">    # how often Prometheus collects</span></span></code></pre></div>
+<p>A dashboard is a JSON document, which Grafana can also export from
+its web pages. Ours has one panel, a time series, whose query is the
+PromQL expression to draw, and whose <code>legendFormat</code> names
+each of the lines that the query returns, by its <code>command</code>
+label. Its <code>rate()</code> looks back only 15 seconds, three
+collections, so that the lines follow a change of the load within
+seconds, rather than over a minute:</p>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="st">&quot;targets&quot;</span><span class="er">:</span> <span class="ot">[</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">{</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;refId&quot;</span><span class="fu">:</span> <span class="st">&quot;A&quot;</span><span class="fu">,</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;expr&quot;</span><span class="fu">:</span> <span class="st">&quot;rate(shoal_commands_calls{command=~</span><span class="ch">\&quot;</span><span class="st">get|set</span><span class="ch">\&quot;</span><span class="st">}[15s])&quot;</span><span class="fu">,</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;legendFormat&quot;</span><span class="fu">:</span> <span class="st">&quot;{{command}}&quot;</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a><span class="ot">]</span></span></code></pre></div>
+<p>The rest of the panel’s JSON gives the lines colors, and draws
+<code>set</code> dashed, so that the two can be told apart in gray too.
+Grafana showed the panel with a warning, from Prometheus: the name of a
+counter should end with <code>_total</code>, so <code>rate()</code>
+can’t tell that <code>shoal_commands_calls</code> is a counter. Seastar
+doesn’t add <code>_total</code> to the names of counters, so most of
+them, Seastar’s own too, get this warning, but their rates are right all
+the same. We cropped the warning out of the figure, and darkened
+Grafana’s faint grid lines, for print.</p>
+<h2 class="unnumbered" id="how-much-cpu-is-seastar-using">How much CPU
+is Seastar using?</h2>
+<p>As <a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>
+explained, a shard that runs out of work doesn’t sleep immediately: it
+polls for new work for a while first, 200 microseconds by default,
+because waking a sleeping thread takes longer than that. A shard that
+gets a little work every 100 microseconds therefore never sleeps, and to
+the operating system, and to <code>top</code>, it uses its whole core,
+however little work it does. Seastar’s own metrics tell the two
+apart:</p>
+<ul>
+<li><code>reactor_utilization</code>, a gauge: the share of the last
+five seconds in which the shard had work. A shard counts as idle from
+the moment that a poll finds no work, so polling while idle doesn’t
+count.</li>
+<li><code>reactor_cpu_busy_ms</code>, a counter of the same: the
+milliseconds in which the shard had work.</li>
+<li><code>reactor_cpu_used_time_ms</code>, a counter of the CPU time of
+the shard’s thread, as the operating system counts it, polling and all:
+what <code>top</code> shows.</li>
+<li><code>reactor_sleep_time_ms_total</code> and
+<code>reactor_awake_time_ms_total</code>, the wall-clock time asleep and
+awake, and <code>reactor_cpu_steal_time_ms</code>, the time that the
+shard wanted to run while something else ran on its core, which on a
+virtual machine includes the hypervisor’s other guests.</li>
+</ul>
+<p>We ran Shoal with two shards, on two cores of their own, and a client
+on another core, which sent <code>GET</code> requests for 1,000 keys, so
+that both shards had work: the shard that holds the client’s connection
+reads every request, executes those of its own keys, and sends the
+others to the other shard. Over ten seconds, <code>top</code>, as
+computed from the thread’s CPU time, and Shoal’s metrics said, in the
+best of three runs, for shard A, which has the client’s connection, and
+shard B, the other:</p>
+<table>
+<colgroup>
+<col style="width: 14%" />
+<col style="width: 11%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+</colgroup>
+<thead>
+<tr>
+<th style="text-align: right;">Clients</th>
+<th>Idle polling</th>
+<th style="text-align: right;">Requests/s</th>
+<th style="text-align: right;">A: <code>top</code></th>
+<th style="text-align: right;">A: utilization</th>
+<th style="text-align: right;">B: <code>top</code></th>
+<th style="text-align: right;">B: utilization</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0</td>
+<td>default</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">1</td>
+<td>default</td>
+<td style="text-align: right;">98,580</td>
+<td style="text-align: right;">87%</td>
+<td style="text-align: right;">48%</td>
+<td style="text-align: right;">100%</td>
+<td style="text-align: right;">5%</td>
+</tr>
+<tr>
+<td style="text-align: right;">1</td>
+<td>none</td>
+<td style="text-align: right;">62,624</td>
+<td style="text-align: right;">45%</td>
+<td style="text-align: right;">31%</td>
+<td style="text-align: right;">13%</td>
+<td style="text-align: right;">6%</td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td>default</td>
+<td style="text-align: right;">258,148</td>
+<td style="text-align: right;">85%</td>
+<td style="text-align: right;">65%</td>
+<td style="text-align: right;">85%</td>
+<td style="text-align: right;">65%</td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td>none</td>
+<td style="text-align: right;">252,040</td>
+<td style="text-align: right;">70%</td>
+<td style="text-align: right;">62%</td>
+<td style="text-align: right;">70%</td>
+<td style="text-align: right;">62%</td>
+</tr>
+</tbody>
+</table>
+<p>An idle Shoal uses no CPU at all. With one client, shard B received a
+message every 20 microseconds or so, did 5% of real work, and polled the
+rest of the time: <code>top</code> said 100%. With
+<code>--idle-poll-time-us 0</code>, the shards sleep as soon as they run
+out of work, <code>top</code> agrees with the metrics, give or take the
+cost of going to sleep and waking up, and that cost shows elsewhere: the
+one client got 36% fewer replies a second, since each of its requests
+now waited for a shard to wake up. With eight clients, the shards had
+work two thirds of the time, and polled through much of the rest:
+<code>top</code> said 85%, and without idle polling 70%, for 2% fewer
+requests.</p>
+<p>So to know how much CPU a Seastar server really needs, look at
+<code>reactor_utilization</code>, not at <code>top</code>. The
+difference between them is idle polling: CPU time that the server takes
+only because nothing else wants that core, and that costs nothing on a
+machine dedicated to the server. On a machine shared with other
+programs, idle polling takes CPU time from them, which is what
+<code>--overprovisioned</code>, which sets the idle polling to zero
+among other things, and <code>--idle-poll-time-us</code> are for.
+<code>perf stat</code>, as <a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>
+used it, counts what the CPU really did, in instructions and cycles,
+which is the measure to compare two versions of a server by, for a given
+load.</p>
+<h2 class="unnumbered" id="logging-again">Logging, again</h2>
+<p>Shoal has logged since <a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>, with a
+<code>seastar::logger</code>, whose level
+<code>--logger-log-level</code> and <code>--default-log-level</code>
+set. A few more things matter in production.</p>
+<p><strong>Where the log goes.</strong> By default to the standard
+error, with each line’s time and shard;
+<code>--logger-ostream-type stdout</code> sends it to the standard
+output instead, <code>--log-to-syslog</code> to the system’s log, and
+<code>--logger-stdout-timestamps</code> chooses between real time, the
+time since the machine booted, and none, for a log that a service
+manager such as systemd stamps itself.</p>
+<p><strong>A level that changes while the program runs.</strong> A
+logger is one object, which all the shards share, and its level is an
+atomic variable, so changing it on any shard changes it on all of them,
+and <code>global_logger_registry()</code>, from
+<code>&lt;seastar/util/log.hh&gt;</code>, finds a logger by its name.
+ScyllaDB’s REST API has an operation that sets a logger’s level, which
+operators use to turn on <code>debug</code> for a while without
+restarting a node; exercise 1 adds one to Shoal’s admin API.</p>
+<p><strong>A message that may come in floods.</strong> A server that
+logs every failed connection logs thousands of lines a second when the
+network fails, and the log then hides more than it shows, and costs the
+CPU that the server needs. A <code>logger::rate_limit</code> lets one
+message through each interval, and counts the others, which it reports
+with the next message that it lets through:</p>
+<div class="code-file">
+<code>shoal/v15/main.cc</code>
+</div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Many connections may fail simultaneously, when the network does: log</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="co">// one failure every 10 seconds, with the number dropped since.</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="at">static</span> <span class="at">thread_local</span> logger<span class="op">::</span>rate_limit rate<span class="op">(</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>chrono::seconds<span class="op">(</span><span class="dv">10</span><span class="op">));</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>shoal_log<span class="op">.</span>log<span class="op">(</span>log_level<span class="op">::</span>warn<span class="op">,</span> rate<span class="op">,</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>              <span class="st">&quot;connection with </span><span class="sc">{}</span><span class="st"> failed: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> address<span class="op">,</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>              formattable<span class="op">(</span>e<span class="op">));</span></span></code></pre></div>
+<p>Each message needs a rate limit of its own: two messages that shared
+one would share its interval, so a flood of one would hide the other,
+and the count of dropped messages would mix them. A <code>static</code>
+variable in the function gives this message its own rate limit, kept
+between calls, and <code>thread_local</code> gives each shard its own,
+since a shard’s messages are its own business, and a
+<code>rate_limit</code> isn’t safe to share between threads.</p>
+<p>A message whose level is off costs little: the logger checks the
+level before it formats anything, so when <code>debug</code> is off, a
+<code>debug()</code> call costs only a comparison. But C++ evaluates a
+function’s arguments before calling it, so an argument that takes work
+to compute, such as a summary of all the keys, is computed even when the
+message isn’t logged. Such a call is better guarded with the logger’s
+<code>is_enabled()</code>:</p>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode cpp"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="op">(</span>shoal_log<span class="op">.</span>is_enabled<span class="op">(</span>log_level<span class="op">::</span>debug<span class="op">))</span> <span class="op">{</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>    shoal_log<span class="op">.</span>debug<span class="op">(</span><span class="st">&quot;keys: </span><span class="sc">{}</span><span class="st">&quot;</span><span class="op">,</span> summarize_keys<span class="op">());</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<h2 class="unnumbered" id="tracing">Tracing</h2>
+<p>Metrics count, and a log tells of events, but neither shows what
+happened to one request. A <em>trace</em> records events as they happen,
+each with its time, so that we can follow a single request, or see what
+happened at the moment that something went wrong. Seastar does not
+provide a mechanism for tracing an application’s requests. ScyllaDB, for
+example, traces a CQL request, when asked to, with tracing of its own,
+which writes each step to tables that the user can read.</p>
+<p>What Seastar does have is tracepoints of LTTng, Linux’s tracer for
+programs, in its I/O scheduler, which Seastar is built with by default.
+They record every disk request at three moments: when the program queued
+it, when Seastar’s I/O scheduler dispatched it to the kernel, and when
+it completed. The time between the first two is how long the scheduler
+held the request back, behind the requests of other classes, so as not
+to overload the disk; the time between the last two is how long the disk
+took. Metrics such as <code>io_queue_delay</code> (<a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>) give only
+one number for each class, but a trace shows every request, so it can
+tell why a particular write was slow: because the disk was slow, or
+because Seastar made it wait.</p>
+<p><code>io_queue_queued</code> records the request’s file descriptor,
+an identifier, its direction (0 for a write), its class, which is the
+number of its scheduling group, its offset and its length.
+<code>io_queue_dispatched</code>, <code>io_queue_completed</code> and
+<code>io_queue_cancelled</code> record only the identifier, which a
+later request may reuse once this one is done. When nobody traces, a
+tracepoint is a load, a test and a branch that isn’t taken: we timed one
+in a loop, on the laptop, at less than a nanosecond. While a session
+records it, it took about 60 nanoseconds, and each event took about 40
+bytes. A session records every disk request of the programs that it
+traces, which a busy server can afford for the seconds or minutes around
+a problem. For a problem that comes rarely, LTTng’s <em>snapshot</em>
+mode keeps only the latest events, in memory, and writes them out when
+asked, such as right after a slow request was noticed. LTTng’s session
+daemon, <code>lttng-sessiond</code>, must run before the program starts,
+and then a <em>session</em> records the tracepoints of any program,
+which <code>babeltrace2</code> prints. With
+<code>--appendfsync always</code>, each <code>SET</code> waits for a
+write to the disk; where does its time go?</p>
+<pre><code>$ lttng-sessiond --daemonize
+$ lttng create shoal-io --output=/tmp/trace
+$ lttng enable-event -u &#39;seastar_io:*&#39;
+$ lttng add-context -u -t procname
+$ lttng start
+$ shoal -c2 --appendfsync always &amp;
+$ redis-cli SET a 1
+$ redis-cli SET b 2
+$ lttng stop
+$ babeltrace2 /tmp/trace
+[12:57:34.871359827] (+?.?????????) host seastar_io:io_queue_queued:
+  { cpu_id = 0 }, { procname = &quot;shoal&quot; }, { fd = 43,
+  req_id = 0x60000018BB80, direction = 0, pclass = 0, offset = 0,
+  length = 4096 }
+[12:57:34.871370556] (+0.000010729) host seastar_io:io_queue_dispatched: ...
+[12:57:34.871491264] (+0.000120708) host seastar_io:io_queue_completed: ...
+[12:57:35.440848310] (+0.569357046) host seastar_io:io_queue_queued:
+  { cpu_id = 1 }, { procname = &quot;reactor-1&quot; }, { fd = 44,
+  req_id = 0x601000155B80, direction = 0, pclass = 0, offset = 0,
+  length = 4096 }
+[12:57:35.440871770] (+0.000023460) host seastar_io:io_queue_dispatched: ...
+[12:57:35.441506605] (+0.000634835) host seastar_io:io_queue_completed: ...
+[12:57:35.453387412] (+0.011880807) host seastar_io:io_queue_queued:
+  { cpu_id = 1 }, { procname = &quot;reactor-1&quot; }, { fd = 44,
+  req_id = 0x601000155B80, direction = 0, pclass = 0, offset = 4096,
+  length = 4096 }
+[12:57:35.453394076] (+0.000006664) host seastar_io:io_queue_dispatched: ...
+[12:57:35.453691311] (+0.000297235) host seastar_io:io_queue_completed: ...</code></pre>
+<p>Shard 0, whose thread keeps the program’s name, wrote the file in
+which Shoal records its number of shards, as it started. Then each
+<code>SET</code>, both of keys on shard 1, wrote a block of shard 1’s
+log, at offsets 0 and 4,096, since each commit pads its last block, as
+<a href="ch-files-and-storage.html#ch-files-and-storage">chapter 17</a>
+explained. The first write waited 23 microseconds in Seastar’s queue,
+and the disk took 635 microseconds; the second waited 7, and the disk
+took 297. A <code>SET</code>’s time is the disk’s: Seastar’s queue adds
+only microseconds.</p>
+<p>A trace shows more when two kinds of work compete for the disk.
+<code>BGREWRITEAOF</code> writes the whole store into a new log, as fast
+as it can, in the scheduling group <code>rewrite</code> (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 19</a>),
+while clients’ changes go on being written to the old log. We traced
+Shoal on one shard, with about 50 MB of keys and
+<code>--appendfsync always</code>, while a client sent 200
+<code>SET</code>s a second, and <code>BGREWRITEAOF</code> ran. Our disk
+is fast: the rewrite took 0.3 seconds, and Seastar’s queue held no
+request back, since Seastar, told nothing about the disk, sends it every
+request immediately (<a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 18</a>). But the
+disk itself, busy with the rewrite’s writes of 128 KB, took twice as
+long for each <code>SET</code>’s write, a median of 311 microseconds
+instead of 144.</p>
+<p>Then we told Seastar, with <code>--io-properties</code>, that the
+disk writes only 20 MB a second, so that its scheduler had to choose,
+and the rewrite took 3.1 seconds. Here are a few events from the middle
+of it:</p>
+<pre><code>[14:36:22.110778549] (+0.000025692) host seastar_io:io_queue_queued:
+  { cpu_id = 0 }, { fd = 40, req_id = 0x6000001BDC00, direction = 0,
+  pclass = 3, offset = 17170432, length = 65536 }
+[14:36:22.110779354] (+0.000000805) host seastar_io:io_queue_queued:
+  { cpu_id = 0 }, { fd = 40, req_id = 0x6000001BDB80, direction = 0,
+  pclass = 3, offset = 17235968, length = 65536 }
+[14:36:22.111112941] (+0.000333587) host seastar_io:io_queue_queued:
+  { cpu_id = 0 }, { fd = 19, req_id = 0x6000001BDB00, direction = 0,
+  pclass = 0, offset = 232853504, length = 4096 }
+[14:36:22.111113930] (+0.000000989) host seastar_io:io_queue_dispatched:
+  { cpu_id = 0 }, { req_id = 0x6000001BDB00 }
+[14:36:22.111188655] (+0.000074725) host seastar_io:io_queue_completed:
+  { cpu_id = 0 }, { req_id = 0x6000001BDB00 }
+[14:36:22.114485079] (+0.003296424) host seastar_io:io_queue_dispatched:
+  { cpu_id = 0 }, { req_id = 0x6000001BDC00 }
+[14:36:22.114607380] (+0.000122301) host seastar_io:io_queue_completed:
+  { cpu_id = 0 }, { req_id = 0x6000001BDC00 }</code></pre>
+<p>The rewrite queued two writes of 64 KB to the new log, file
+descriptor 40, in class 3, its scheduling group. A third of a
+millisecond later, a <code>SET</code> queued a write of 4 KB to the old
+log, descriptor 19, in class 0, the main group: the scheduler dispatched
+it within a microsecond, and the disk wrote it in 75 microseconds. The
+rewrite’s first write waited 3.7 milliseconds before the scheduler
+dispatched it. Over the whole rewrite, its writes waited a median of 3.7
+milliseconds, and up to 9; the <code>SET</code>s’ writes waited a median
+of 2 microseconds, and the disk took a median of 162 microseconds for
+them, almost as little as with no rewrite at all. The scheduler kept the
+rewrite from crowding out the clients’ writes, and the rewrite took
+longer instead. Seastar’s <code>doc/io-tracing.md</code> shows more,
+such as how <code>bpftrace</code> measures the same times while the
+program runs, without recording a trace.</p>
+<h2 class="unnumbered" id="exercises-27">Exercises</h2>
+<ol type="1">
+<li><p>Add an operation to Shoal’s admin API that sets a logger’s level,
+such as <code>PUT /v1/loggers/shoal?level=debug</code>, and one that
+lists the loggers and their levels. What happens if the name is
+wrong?</p></li>
+<li><p>Add a histogram of how long each command takes, from when its
+request is read until its reply is ready, for <code>GET</code> and
+<code>SET</code>. How much does keeping it cost, in instructions per
+request? Measure with <code>perf stat</code>.</p></li>
+<li><p>One client sends <code>GET</code> requests for a single key, as
+fast as it can. Which of Shoal’s metrics, and Seastar’s, show which
+shard does the work? Why does <code>commands_calls</code>, even with
+<code>__aggregate__=false</code>, not show it?</p></li>
+<li><p>Seastar’s metric <code>reactor_utilization</code> is 100% minus
+the share of the last five seconds in which the shard was idle. What
+does a graph of it show, sampled every 15 seconds, when Shoal is busy
+one second in every ten? What would show it better?</p></li>
+</ol>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="part-production.html">Part VII: From development to production</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="ch-testing.html">Chapter 29: Testing</a></span>
+</nav>
+</body>
+</html>
