@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en-US" xml:lang="en-US">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Edited by Nadav Har’El" />
+  <title>Appendix C: From threads to Seastar – Asynchronous Programming with Seastar</title>
+  <link rel="prev" href="app-command-line-options.html" />
+  <link rel="next" href="colophon.html" />
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="book.css" />
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      var rel = {ArrowLeft: 'prev', ArrowRight: 'next'}[e.key];
+      var link = rel && document.querySelector('link[rel="' + rel + '"]');
+      if (link) window.location.href = link.href;
+    });
+  </script>
+</head>
+<body>
+<nav class="pagenav" aria-label="Pages">
+<span class="pagenav-prev"><a href="app-command-line-options.html" accesskey="p">Appendix B: Command-line options</a></span>
+<span class="pagenav-contents"><a href="index.html" accesskey="t">Contents</a></span>
+<span class="pagenav-next"><a href="colophon.html" accesskey="n">Colophon</a></span>
+</nav>
+<main>
+<h1 class="unnumbered" id="app-threads-to-seastar">Appendix C: From
+threads to Seastar</h1>
+<p>A programmer who knows threads already knows what most of Seastar’s
+tools are for. This appendix lists the familiar tools of multithreaded
+C++ and of Linux, what a Seastar program uses instead, the chapter that
+explains it, and the difference that most often surprises someone who
+knows the original.</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>If you know</th>
+<th>In Seastar</th>
+<th>The difference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A thread for each request</td>
+<td>A fiber (<a
+href="ch-concurrency-within-a-shard.html#ch-concurrency-within-a-shard">chapter 7</a>)</td>
+<td>It has no stack of its own, only the frames of its coroutines</td>
+</tr>
+<tr>
+<td>A blocking call</td>
+<td><code>co_await</code> (<a
+href="ch-coroutines.html#ch-coroutines">chapter 4</a>)</td>
+<td>Only the coroutine waits; its shard runs other fibers meanwhile</td>
+</tr>
+<tr>
+<td>Preemption by the kernel</td>
+<td>Preemption points, such as <code>co_await</code> and
+<code>maybe_yield()</code> (<a
+href="ch-how-seastar-runs-your-code.html#ch-how-seastar-runs-your-code">chapter 5</a>)</td>
+<td>Code that doesn’t reach one stalls its whole shard</td>
+</tr>
+<tr>
+<td><code>std::future</code>, <code>std::promise</code></td>
+<td><code>seastar::future</code>, <code>seastar::promise</code> (<a
+href="ch-futures-and-promises.html#ch-futures-and-promises">chapter 6</a>)</td>
+<td>No <code>get()</code> that blocks; one shard only, so no locks</td>
+</tr>
+<tr>
+<td><code>std::thread</code> for code that needs a stack</td>
+<td><code>seastar::thread</code> (<a
+href="ch-seastar-threads.html#ch-seastar-threads">chapter 25</a>)</td>
+<td>It runs on its shard, between other tasks, and must yield too</td>
+</tr>
+<tr>
+<td>A pool of threads that takes work from any thread</td>
+<td><code>smp::submit_to()</code> (<a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>)</td>
+<td>The work goes to the shard that owns its data, not to a thread that
+is free</td>
+</tr>
+<tr>
+<td>A thread for a library that blocks</td>
+<td>A thread outside the reactor, reached with
+<code>alien::run_on()</code> and <code>alien::submit_to()</code> (<a
+href="ch-outside-world.html#ch-outside-world">chapter 22</a>)</td>
+<td>The thread must not touch any shard’s data</td>
+</tr>
+<tr>
+<td><code>std::mutex</code></td>
+<td>Usually nothing; across a <code>co_await</code>, a semaphore of one
+unit (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>)</td>
+<td>Between two <code>co_await</code>s, no other code of the shard
+runs</td>
+</tr>
+<tr>
+<td><code>std::atomic</code></td>
+<td>A plain variable (<a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>)</td>
+<td>Only one thread ever touches it</td>
+</tr>
+<tr>
+<td><code>std::counting_semaphore</code></td>
+<td><code>seastar::semaphore</code> (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>)</td>
+<td>A wait suspends only the fiber, and waiters get their units in the
+order they asked</td>
+</tr>
+<tr>
+<td><code>std::condition_variable</code></td>
+<td><code>seastar::condition_variable</code> (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>)</td>
+<td>No mutex, and a signal doesn’t run the waiter</td>
+</tr>
+<tr>
+<td>A count of work in progress, waited for at shutdown</td>
+<td><code>gate</code> (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>)</td>
+<td><code>close()</code> refuses new work, then waits for the work
+inside</td>
+</tr>
+<tr>
+<td>A blocking queue of fixed size</td>
+<td><code>seastar::queue</code> (<a
+href="ch-coordination.html#ch-coordination">chapter 10</a>)</td>
+<td><code>push_eventually()</code> and <code>pop_eventually()</code>
+suspend a fiber</td>
+</tr>
+<tr>
+<td><code>std::this_thread::sleep_for()</code></td>
+<td><code>seastar::sleep()</code> (<a
+href="ch-time.html#ch-time">chapter 9</a>)</td>
+<td>Only the fiber sleeps</td>
+</tr>
+<tr>
+<td><code>std::stop_source</code>, <code>std::stop_callback</code></td>
+<td><code>abort_source</code> (<a
+href="ch-time.html#ch-time">chapter 9</a>)</td>
+<td><code>subscribe()</code> after an abort doesn’t call the
+function</td>
+</tr>
+<tr>
+<td><code>std::shared_ptr</code></td>
+<td><code>lw_shared_ptr</code>, <code>seastar::shared_ptr</code> (<a
+href="ch-object-lifetime.html#ch-object-lifetime">chapter 8</a>)</td>
+<td>The count isn’t atomic, so all the pointers to an object must stay
+on one shard</td>
+</tr>
+<tr>
+<td>A <code>std::unique_ptr</code> handed to another thread</td>
+<td><code>foreign_ptr</code> (<a
+href="ch-shared-nothing.html#ch-shared-nothing">chapter 13</a>)</td>
+<td>The object is destroyed on the shard that made it</td>
+</tr>
+<tr>
+<td><code>thread_local</code></td>
+<td><code>thread_local</code>, or <code>sharded&lt;T&gt;</code> for a
+service (<a
+href="ch-talking-between-shards.html#ch-talking-between-shards">chapter 14</a>)</td>
+<td>A shard is a thread, so <code>thread_local</code> already has a copy
+for each shard; <code>sharded&lt;T&gt;</code> adds starting and
+stopping</td>
+</tr>
+<tr>
+<td><code>std::generator</code></td>
+<td><code>coroutine::experimental::generator</code> (<a
+href="ch-how-coroutines-work.html#ch-how-coroutines-work">chapter 26</a>)</td>
+<td>Its body can <code>co_await</code></td>
+</tr>
+<tr>
+<td><code>malloc()</code>, jemalloc, tcmalloc</td>
+<td>Seastar’s allocator (<a
+href="ch-memory.html#ch-memory">chapter 21</a>)</td>
+<td>Each shard has memory of its own, and memory that another shard
+frees goes back to it</td>
+</tr>
+<tr>
+<td>The page cache</td>
+<td>Files read and written with <code>O_DIRECT</code> (<a
+href="ch-files-and-storage.html#ch-files-and-storage">chapter 18</a>)</td>
+<td>Nothing is cached unless the program caches it</td>
+</tr>
+<tr>
+<td><code>nice</code>, a cgroup’s <code>cpu.weight</code></td>
+<td>A scheduling group’s shares (<a
+href="ch-scheduling-groups.html#ch-scheduling-groups">chapter 20</a>)</td>
+<td>They divide one process’s work, whose tasks are never preempted</td>
+</tr>
+<tr>
+<td><code>ionice</code>, a cgroup’s <code>io.weight</code></td>
+<td>The same shares, in the I/O scheduler (<a
+href="ch-io-scheduler.html#ch-io-scheduler">chapter 19</a>)</td>
+<td>Seastar keeps its own queue in front of the disk</td>
+</tr>
+<tr>
+<td><code>main()</code></td>
+<td><code>app_template::run()</code> (<a
+href="ch-getting-started.html#ch-getting-started">chapter 3</a>)</td>
+<td>It starts the shards, and runs your function on shard 0</td>
+</tr>
+</tbody>
+</table>
+</main>
+<nav class="pagenav pagenav-bottom" aria-label="Pages">
+<span class="pagenav-prev"><a href="app-command-line-options.html">Appendix B: Command-line options</a></span>
+<span class="pagenav-contents"><a href="index.html">Contents</a></span>
+<span class="pagenav-next"><a href="colophon.html">Colophon</a></span>
+</nav>
+</body>
+</html>
